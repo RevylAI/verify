@@ -354,6 +354,21 @@ class ComputerTests(unittest.TestCase):
         self.assert_code("INVALID_ARGUMENT", lambda: session.terminate("1234"))
         self.assertEqual(len(self.api.calls), count)
 
+    def test_lifetime_above_24_hours_is_left_to_revyl(self) -> None:
+        self.api.expiry = "2099-01-01T01:00:00Z"
+        self.api.override = lambda method, path, body: (
+            (200, self.api.report()) if path.endswith("/extend") else None
+        )
+        session = ComputerSession.start(
+            self.client, "https://app.example.test", Target("mac", timeout=345_600), 30
+        )
+        session.extend(345_600)
+        self.assertEqual(obj(self.api.calls[0][2])["timeout_seconds"], 345_600)
+        self.assertEqual(
+            self.api.calls[-1],
+            ("POST", f"/api/v1/computer-runs/{self.api.id}/extend", {"timeout_seconds": 345_600}),
+        )
+
     def test_output_validation(self) -> None:
         session = self.start()
         invalid_results: list[dict[str, Json]] = [

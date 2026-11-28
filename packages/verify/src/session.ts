@@ -220,7 +220,7 @@ export interface OpenedSession extends Session {
    * computer's report (at open and on each report()): 'ready', 'unavailable' or 'unknown'. Undefined everywhere else.
    */
   readonly inference?: ComputerInferenceReadiness;
-  /** Keeps the computer running at least timeoutMs (whole seconds, 60000 to 86400000) from now, up to 24 hours after it started. Never shortens it. Computers only. */
+  /** Keeps the computer running at least timeoutMs (whole seconds, at least 60000) from now, up to Revyl's maximum lifetime after it started (24 hours today). Never shortens it. Computers only. */
   extend(timeoutMs: number): Promise<void>;
   /**
    * Taps a point in screenshot pixels, or an element Revyl locates from a description. Returns the point tapped, in screenshot pixels.

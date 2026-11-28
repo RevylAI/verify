@@ -1049,6 +1049,27 @@ func TestComputerTargetsRejectDeviceFields(t *testing.T) {
 	}
 }
 
+func TestComputerLifetimeAbove24HoursIsLeftToRevyl(t *testing.T) {
+	f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+		if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/extend") {
+			return false
+		}
+		report := f.fixture("activeWithExpiry")
+		report["computer_session_id"] = strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+		writeJSON(w, 200, report)
+		return true
+	})
+	s := f.open(verify.Target{Platform: verify.Mac, Timeout: 96 * time.Hour})
+	if err := s.Extend(context.Background(), 96*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	create := f.calls("POST", computerPath)
+	extend := f.calls("POST", computerPath+"/"+s.ID()+"/extend")
+	if len(create) != 1 || create[0].Body["timeout_seconds"] != float64(345600) || len(extend) != 1 || extend[0].Body["timeout_seconds"] != float64(345600) {
+		t.Fatalf("96-hour lifetime not sent: create %v, extend %v", create, extend)
+	}
+}
+
 func TestComputerPollingRetriesWithoutResubmission(t *testing.T) {
 	var submitted map[string]any
 	polls := 0

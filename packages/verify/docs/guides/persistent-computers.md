@@ -17,7 +17,7 @@ A computer started from a snapshot gets the same disk, except what is tied to th
 ## Lifetime, cost and limits
 
 - **Stop and reopen.** `close()` returns once the disk is saved on its Mac, so you can reopen or delete the computer right away. If you reopen while a stop is still finishing, `openPersistent()` waits for it, within `startTimeout`.
-- **Runs.** Each open is a new run with the usual computer lifetime: 2 hours by default, up to 24 hours with `timeoutMs` (Python `timeout` in seconds, Go `Timeout`), and `extend()` works as on any computer. A run starts saving its disk 3 minutes before it ends, and reaching the end keeps the disk, as `close()` does.
+- **Runs.** Each open is a new run with the usual computer lifetime: 2 hours by default, longer with `timeoutMs` (Python `timeout` in seconds, Go `Timeout`) up to Revyl's maximum (24 hours today), and `extend()` works as on any computer. A run starts saving its disk 3 minutes before it ends, and reaching the end keeps the disk, as `close()` does.
 - **Cost.** A running persistent computer bills its minutes like any Mac. Saved disks and snapshots bill at $0.04 per GB-month while Revyl stores them, so a stopped computer still bills for its disk until you delete it.
 - **How long a save lasts.** A computer's disk is kept until you delete the computer, and a snapshot until you delete it. A few saves have an end: `savedDiskExpiresAt` on `listPersistent()` and `listSnapshots()` entries (Python `saved_disk_expires_at`, Go `SavedDiskExpiresAt`) says when, if Revyl reports one. From then on that save can't start a computer, and opening it throws `SESSION_START_FAILED` (`saved_disk_expired` or `snapshot_expired`).
 - **Limits.** An organization keeps at most 100 snapshots by default (`COMPUTER_LIMIT`, `snapshot_limit`). Persistent computers are Macs only.
@@ -140,7 +140,7 @@ try {
 }
 ```
 
-Every open is a cold boot, so the agent's first step each session is to start what it needs again. A run lasts at most 24 hours from when it opened. Lifetimes over 2 hours can be refused with `COMPUTER_LIMIT` (`computer_long_limit`) when your organization already has 2 such computers running.
+Every open is a cold boot, so the agent's first step each session is to start what it needs again. A run lasts at most Revyl's maximum lifetime from when it opened, 24 hours today. Lifetimes over 2 hours can be refused with `COMPUTER_LIMIT` (`computer_long_limit`) when your organization already has 2 such computers running.
 
 ## With local inference
 

@@ -85,8 +85,8 @@ func (t *Target) validate(hosted bool) error {
 		if t.Platform == Linux && t.Inference != nil && *t.Inference {
 			return bad("Inference is for Mac computers only; open one with " + macInferenceOpen + ".")
 		}
-		if t.Timeout != 0 && (t.Timeout < time.Minute || t.Timeout > 24*time.Hour || t.Timeout%time.Second != 0) {
-			return bad("Timeout must be whole seconds from 1 minute to 24 hours.")
+		if t.Timeout != 0 && (t.Timeout < time.Minute || t.Timeout%time.Second != 0) {
+			return bad("Timeout must be whole seconds, at least 1 minute; Revyl sets the maximum.")
 		}
 		return nil
 	}

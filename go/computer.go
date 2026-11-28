@@ -1292,13 +1292,13 @@ func (s *Session) computerScreenshot(ctx context.Context, paths ...string) ([]by
 	return data, nil
 }
 
-// Extend asks Revyl to keep the computer running until at least timeout from now, at most 24 hours after it started. It never shortens the lifetime, so retrying is safe.
+// Extend asks Revyl to keep the computer running until at least timeout from now, up to Revyl's maximum lifetime after it started (24 hours today). It never shortens the lifetime, so retrying is safe.
 func (s *Session) Extend(ctx context.Context, timeout time.Duration) error {
 	if err := s.assertComputerOpen(); err != nil {
 		return err
 	}
-	if timeout < time.Minute || timeout > 24*time.Hour || timeout%time.Second != 0 {
-		return failure(ErrInvalidArgument, "Extend takes whole seconds from 1 minute to 24 hours.")
+	if timeout < time.Minute || timeout%time.Second != 0 {
+		return failure(ErrInvalidArgument, "Extend takes whole seconds, at least 1 minute; Revyl sets the maximum.")
 	}
 	r, err := s.computerRequest(ctx, "POST", "/extend", map[string]int64{"timeout_seconds": int64(timeout / time.Second)})
 	if err != nil {

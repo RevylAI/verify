@@ -867,8 +867,11 @@ class ComputerSession(Session):
 
     def extend(self, timeout: int) -> None:
         self._assert_computer_open()
-        if type(timeout) is not int or not 60 <= timeout <= 86_400:
-            raise VerifyError("INVALID_ARGUMENT", "extend() takes whole seconds from 60 to 86400.")
+        if type(timeout) is not int or timeout < 60:
+            raise VerifyError(
+                "INVALID_ARGUMENT",
+                "extend() takes whole seconds, at least 60; Revyl sets the maximum.",
+            )
         report = self._report(
             self._request("POST", "/extend", {"timeout_seconds": timeout}, Deadline(30))
         )

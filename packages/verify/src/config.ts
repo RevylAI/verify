@@ -52,7 +52,7 @@ export interface MobileTargetConfig {
 export interface ComputerTargetConfig {
   platform: ComputerPlatform;
   startTimeout?: number;
-  /** How long the computer runs from create, in milliseconds: whole seconds from 60000 to 86400000. Defaults to Revyl's 2 hours. */
+  /** How long the computer runs from create, in milliseconds: whole seconds, at least 60000. Revyl sets the maximum (24 hours today). Defaults to Revyl's 2 hours. */
   timeoutMs?: number;
   /**
    * Mac only: run the computer on a Mac whose own vision model is loaded, so validation() and extract() work on it and
@@ -190,8 +190,8 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
     if (target.inference === true && platform === 'linux') fail(`${path}.inference`, "is for Mac computers only; use { platform: 'mac', inference: true }.");
     const inference = target.inference === true ? { inference: true } : {};
     if (target.timeoutMs === undefined) return { name, startTimeout, platform, ...inference };
-    const timeoutMs = integer(target.timeoutMs, `${path}.timeoutMs`, 60_000, 86_400_000, undefined, fail);
-    if (timeoutMs % 1_000 !== 0) fail(`${path}.timeoutMs`, 'must be whole seconds.');
+    const timeoutMs = target.timeoutMs;
+    if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 60_000 || timeoutMs % 1_000 !== 0) fail(`${path}.timeoutMs`, 'must be whole seconds in milliseconds, at least 60000; Revyl sets the maximum.');
     return { name, startTimeout, platform, timeoutMs, ...inference };
   }
   const common = {

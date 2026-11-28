@@ -66,6 +66,15 @@ describe('computer lifecycle', () => {
     await expect(session.exec(['true'])).rejects.toMatchObject({ code: 'SESSION_ENDED' });
   });
 
+  it('leaves the longest lifetime to Revyl', async () => {
+    const fake = fakeMac().on('POST', /\/extend$/, ({ path }) => json({ ...contract.active, computer_session_id: path.split('/')[4], expires_at: '2099-01-01T01:00:00Z' }));
+    const session = await ComputerSession.start(fake.client(), validateTarget({ platform: 'mac', timeoutMs: 345_600_000 }) as ResolvedComputerTarget, { stepTimeout: 1000, log: undefined });
+    sessions.push(session);
+    await session.extend(345_600_000);
+    expect(fake.calls('POST', /^\/api\/v1\/computer-runs$/)[0]?.body.timeout_seconds).toBe(345_600);
+    expect(fake.calls('POST', /\/extend$/)[0]?.body).toEqual({ timeout_seconds: 345_600 });
+  });
+
   it.each(['inline', 'named'])('opens %s Linux through the public entry point', async (mode) => {
     const fake = fakeMac();
     vi.stubGlobal('fetch', fake.fetch);

@@ -59,9 +59,9 @@ type OpenPersistentOptions struct {
 	// FromSnapshot is used only when this call creates the computer: its disk starts as this snapshot's (a name or
 	// ID from ListSnapshots). If the computer already exists it opens as it is; check PersistentComputerSession.Created.
 	FromSnapshot string
-	// Timeout is how long this run may last before the computer stops itself (keeping its disk): whole seconds
-	// from 1 minute to 24 hours, otherwise ErrInvalidArgument. Zero means 2 hours. Not applied when the computer
-	// was already running. Same as Target.Timeout for Open.
+	// Timeout is how long this run may last before the computer stops itself (keeping its disk): whole seconds,
+	// at least 1 minute, otherwise ErrInvalidArgument. Revyl sets the maximum (24 hours today). Zero means 2 hours.
+	// Not applied when the computer was already running. Same as Target.Timeout for Open.
 	Timeout time.Duration
 	// Inference is used only when this call creates the computer: run it on Macs whose own vision model is loaded, as
 	// Target.Inference does for Open, so Validation and Extract work on it. The computer keeps this for every later start.
@@ -278,8 +278,8 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 	if options.FromSnapshot != "" && !persistentNamePattern.MatchString(options.FromSnapshot) {
 		return nil, false, failure(ErrInvalidArgument, "FromSnapshot takes a snapshot name or ID from ListSnapshots.")
 	}
-	if options.Timeout != 0 && (options.Timeout%time.Second != 0 || options.Timeout < time.Minute || options.Timeout > 24*time.Hour) {
-		return nil, false, failure(ErrInvalidArgument, "Timeout must be whole seconds from 1 minute to 24 hours.")
+	if options.Timeout != 0 && (options.Timeout%time.Second != 0 || options.Timeout < time.Minute) {
+		return nil, false, failure(ErrInvalidArgument, "Timeout must be whole seconds, at least 1 minute; Revyl sets the maximum.")
 	}
 	startTimeout := options.StartTimeout
 	if startTimeout == 0 {

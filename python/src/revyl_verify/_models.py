@@ -124,10 +124,8 @@ class Target:
                     'inference is for Mac computers only; use Target(platform="mac", '
                     "inference=True)."
                 )
-            if self.timeout is not None and (
-                type(self.timeout) is not int or not 60 <= self.timeout <= 86_400
-            ):
-                bad("timeout must be an integer number of seconds from 60 to 86400.")
+            if self.timeout is not None and (type(self.timeout) is not int or self.timeout < 60):
+                bad("timeout must be whole seconds, at least 60; Revyl sets the maximum.")
             return
         if self.timeout is not None:
             bad("timeout applies only to mac and linux targets.")

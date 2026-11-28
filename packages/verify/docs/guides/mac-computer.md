@@ -163,7 +163,7 @@ if recording != nil && recording.Duration != nil {
 | Revyl couldn't confirm a screen action, for example `screen_unavailable` | `ACTION_UNCERTAIN`; Verify doesn't repeat it | Take a `screenshot()` to see whether it happened, then repeat it only if it didn't |
 | `recording()` before `close()` | `SESSION_BUSY` | Close the computer first |
 
-A Mac runs at most its lifetime from create: 2 hours by default, up to 24 hours with `timeoutMs`, and `extend()` keeps a running one longer. [computers.md](../computers.md) covers everything else.
+A Mac runs at most its lifetime from create: 2 hours by default, longer with `timeoutMs`, and `extend()` keeps a running one longer, up to Revyl's maximum (24 hours today). [computers.md](../computers.md) covers everything else.
 
 ## Clean up
 

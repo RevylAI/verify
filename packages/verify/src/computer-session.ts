@@ -317,7 +317,7 @@ export class ComputerSession implements Session {
 
   async extend(timeoutMs: number): Promise<void> {
     this.assertOpen();
-    if (!Number.isInteger(timeoutMs) || timeoutMs % 1_000 !== 0 || timeoutMs < 60_000 || timeoutMs > 86_400_000) throw new VerifyError('INVALID_ARGUMENT', 'extend() takes timeoutMs as whole seconds from 60000 to 86400000.');
+    if (!Number.isInteger(timeoutMs) || timeoutMs % 1_000 !== 0 || timeoutMs < 60_000) throw new VerifyError('INVALID_ARGUMENT', 'extend() takes timeoutMs as whole seconds, at least 60000; Revyl sets the maximum.');
     const report = this.parseReport(await this.request('POST', '/extend', { timeout_seconds: timeoutMs / 1_000 }, AbortSignal.timeout(30_000)));
     if (report.expires_at == null) throw invalidResponse();
     this.log(`lifetime extended to ${report.expires_at}`);
