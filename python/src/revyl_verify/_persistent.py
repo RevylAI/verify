@@ -13,7 +13,7 @@ from typing import Literal, cast
 from urllib.parse import quote
 
 from ._cleanup import install_signal_cleanup, track
-from ._computer import ComputerSession
+from ._computer import ComputerSession, lifetime_unsupported_error
 from ._transport import (
     Client,
     Deadline,
@@ -651,6 +651,8 @@ def _call(
     detail = _detail(response)
     if detail is not None and detail in accept:
         return response
+    if response.status == 409 and detail == "lifetime_unsupported":
+        raise lifetime_unsupported_error(response)
     upgrade = mac_upgrade_message(response) if detail == "computer_not_enabled" else None
     if upgrade is not None:
         raise VerifyError(

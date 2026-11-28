@@ -9,7 +9,7 @@ Released together with Python 0.7.0 and Go v0.8.0: the three are the same releas
 - An API key whose role can't create apps gets `AUTH_REJECTED` with a message saying so and to pass `appId` of an existing Web app. When the app named `Verify: <host>` exists but isn't a web app, `open()` throws `INVALID_ARGUMENT` naming it and saying to pass the `appId` of a Web app.
 - Web sessions inside a cloud Mac (`computer.open()`) still take `app: { appId, buildId }`.
 - `init --platform web` needs no `--app-id`: it writes a web target with `app: { url }` (`--url`, default `https://example.com`) and the example script; `--app-id` still pins an app. Interactive `init` asks only for the URL for web.
-- Computer lifetimes have no client-side maximum: `timeoutMs` on a Mac or Linux target, `openPersistent()` and `extend()` still need whole seconds of at least 60000, and Revyl sets the maximum (24 hours today), so a raised server maximum works without an SDK upgrade. Above it, `open()` throws `NOT_AVAILABLE_ON_PLATFORM` with reason `lifetime_unsupported` and the longest Revyl accepts. Verify used to refuse anything over 86400000 ms itself.
+- Computer lifetimes have no client-side maximum: `timeoutMs` on a Mac or Linux target, `openPersistent()` and `extend()` still need whole seconds of at least 60000, and Revyl sets the maximum (24 hours today), so a raised server maximum works without an SDK upgrade. Above it, `open()`, `openPersistent()` and `extend()` throw `NOT_AVAILABLE_ON_PLATFORM` with reason `lifetime_unsupported` and the longest Revyl accepts; `openPersistent()` treats it as a refusal and doesn't stop the computer again. Verify used to refuse anything over 86400000 ms itself.
 - Docs, examples and the `revyl-verify` skill open web targets by URL alone; the skill no longer asks the user to create a Web app. web.md's "Create the Web app" section is now "Pin a Web app (optional)". Every example pins `@revyl/verify` 0.9.0.
 
 ## Go 0.8.0 (unreleased)
@@ -17,7 +17,7 @@ Released together with Python 0.7.0 and Go v0.8.0: the three are the same releas
 To be published as the `go/v0.8.0` tag. Same release as TypeScript 0.9.0.
 
 - `verify.Open(ctx, verify.Target{Platform: verify.Web, URL: "https://…"})` needs no `AppID`: Verify finds or creates one Revyl web app per URL origin, named `Verify: <host>`, once per process, and the `Log` callback gets `web: Revyl web app <id> for <origin> (… pin it with AppID: "<id>")`, as in TypeScript 0.9.0. `AppID` still pins an app; `BuildID` and `Branch` need it. A key that can't create apps returns `ErrAuthRejected`, and an existing app of that name that isn't a web app `ErrInvalidArgument`.
-- `Target.Timeout`, `OpenPersistentOptions.Timeout` and `Extend` no longer refuse more than 24 hours; they still need whole seconds of at least 1 minute, and Revyl sets the maximum (24 hours today); above it `Open` returns `ErrNotAvailableOnPlatform` with `lifetime_unsupported`, as in TypeScript 0.9.0.
+- `Target.Timeout`, `OpenPersistentOptions.Timeout` and `Extend` no longer refuse more than 24 hours; they still need whole seconds of at least 1 minute, and Revyl sets the maximum (24 hours today); above it `Open`, `OpenPersistent` and `Extend` return `ErrNotAvailableOnPlatform` with `lifetime_unsupported`, as in TypeScript 0.9.0.
 - `verify.Version` and the `User-Agent` report 0.8.0.
 
 ## Python 0.7.0 (unreleased)
@@ -25,7 +25,7 @@ To be published as the `go/v0.8.0` tag. Same release as TypeScript 0.9.0.
 Same release as TypeScript 0.9.0.
 
 - `open(Target(platform="web", url="https://…"))` needs no `app_id`: Verify finds or creates one Revyl web app per URL origin, named `Verify: <host>`, once per process, and logs `web: Revyl web app <id> for <origin> (… pin it with app_id="<id>")`, as in TypeScript 0.9.0. `app_id` still pins an app; `build_id` and `branch` need it. A key that can't create apps raises `AUTH_REJECTED`, and an existing app of that name that isn't a web app `INVALID_ARGUMENT`.
-- `Target(platform="mac", timeout=...)`, `open_persistent(timeout=...)` and `extend()` no longer refuse more than 86400 seconds; they still need whole seconds of at least 60, and Revyl sets the maximum (24 hours today); above it `open()` raises `NOT_AVAILABLE_ON_PLATFORM` with `lifetime_unsupported`, as in TypeScript 0.9.0.
+- `Target(platform="mac", timeout=...)`, `open_persistent(timeout=...)` and `extend()` no longer refuse more than 86400 seconds; they still need whole seconds of at least 60, and Revyl sets the maximum (24 hours today); above it `open()`, `open_persistent()` and `extend()` raise `NOT_AVAILABLE_ON_PLATFORM` with `lifetime_unsupported`, as in TypeScript 0.9.0.
 - `revyl_verify.__version__` and the `User-Agent` report 0.7.0.
 
 ## 0.8.2 (unreleased)

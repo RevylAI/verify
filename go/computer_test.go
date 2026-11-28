@@ -1070,6 +1070,30 @@ func TestComputerLifetimeAbove24HoursIsLeftToRevyl(t *testing.T) {
 	}
 }
 
+func TestPersistentStartAboveMaximumIsRefusedWithoutStop(t *testing.T) {
+	const id = "22222222-3333-4444-8555-666666666666"
+	f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+		switch {
+		case r.Method == "GET" && r.URL.Path == computerPath+"/persistent":
+			writeJSON(w, 200, map[string]any{"computers": []any{map[string]any{"computer_id": id, "state": "stopped", "durable": true, "created_at": "2026-01-01T00:00:00Z"}}, "total": 1})
+		case r.Method == "POST" && r.URL.Path == computerPath+"/"+id+"/start":
+			writeJSON(w, 409, map[string]any{"detail": "lifetime_unsupported", "max_timeout_seconds": 86400})
+		default:
+			return false
+		}
+		return true
+	})
+	_, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 96 * time.Hour})
+	requireCode(t, err, verify.ErrNotAvailableOnPlatform)
+	var typed *verify.Error
+	if !errors.As(err, &typed) || typed.Reason != verify.ReasonLifetimeUnsupported || !strings.Contains(err.Error(), "Timeout of at most 24h0m0s") {
+		t.Fatalf("wrong refusal: %v", err)
+	}
+	if len(f.calls("POST", computerPath+"/"+id+"/start")) != 1 || len(f.calls("POST", computerPath+"/"+id+"/stop")) != 0 {
+		t.Fatal("refused start was not definitive")
+	}
+}
+
 func TestComputerPollingRetriesWithoutResubmission(t *testing.T) {
 	var submitted map[string]any
 	polls := 0

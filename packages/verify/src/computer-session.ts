@@ -646,12 +646,7 @@ export class ComputerSession implements Session {
     }
     if (response.status === 429 && detail === 'computer_limit') throw new VerifyError('COMPUTER_LIMIT', `${COMPUTER_CAPACITY} See ${this.viewerUrl}`, refusal);
     if (response.status === 429 && detail === 'computer_long_limit') throw new VerifyError('COMPUTER_LIMIT', `Revyl refused a lifetime over 2 hours: the organization already has 2 computers running longer than 2 hours (computer_long_limit). Ask for 2 hours or less, or stop one of them. See ${this.viewerUrl}`, refusal);
-    if (suffix === '' && method === 'POST' && response.status === 409 && detail === 'lifetime_unsupported') {
-      let max: unknown;
-      try { max = (JSON.parse(new TextDecoder().decode(response.body)) as { max_timeout_seconds?: unknown } | null)?.max_timeout_seconds; } catch {}
-      const fix = typeof max === 'number' && Number.isInteger(max) && max > 0 ? `timeoutMs of at most ${max * 1_000}` : 'a shorter timeoutMs';
-      throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', `No host can keep this computer running that long (lifetime_unsupported); pass ${fix}.`, { reason: 'lifetime_unsupported', httpStatus: response.status });
-    }
+    if ((suffix === '' || suffix === '/extend') && method === 'POST' && response.status === 409 && detail === 'lifetime_unsupported') throw lifetimeUnsupportedError(response, suffix === '/extend');
     if (suffix === '' && method === 'POST' && detail === 'inference_not_enabled') throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', `Local inference needs a paid Revyl plan, so this API key's organization can't use it (inference_not_enabled). Upgrade the organization's plan, or open the Mac without inference: open({ platform: 'mac' }).`, { reason: 'inference_not_enabled', httpStatus: response.status });
     if (suffix === '' && method === 'POST' && detail === 'inference_unavailable') throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', `No Mac with its own vision model is up to take this computer right now (inference_unavailable), so nothing was started. Try again later, or open the Mac without inference: open({ platform: 'mac' }).`, { reason: 'inference_unavailable', httpStatus: response.status });
     if (suffix === '/steps') {
@@ -741,6 +736,15 @@ export class ComputerSession implements Session {
   protected log(line: string): void {
     this.options.log?.(`${this.target}: ${line}`);
   }
+}
+
+/** Revyl's 409 lifetime_unsupported refusal, naming the longest timeoutMs it accepts when it says. */
+export function lifetimeUnsupportedError(response: RawResponse, extend = false): VerifyError {
+  let max: unknown;
+  try { max = (JSON.parse(new TextDecoder().decode(response.body)) as { max_timeout_seconds?: unknown } | null)?.max_timeout_seconds; } catch {}
+  const fix = typeof max === 'number' && Number.isInteger(max) && max > 0 ? `timeoutMs of at most ${max * 1_000}` : 'a shorter timeoutMs';
+  const message = extend ? `Revyl can't extend this computer that long (lifetime_unsupported); pass ${fix} to extend().` : `No host can keep this computer running that long (lifetime_unsupported); pass ${fix}.`;
+  return new VerifyError('NOT_AVAILABLE_ON_PLATFORM', message, { reason: 'lifetime_unsupported', httpStatus: response.status });
 }
 
 export function computerOperationId(sessionId: string, requestId: string): string {

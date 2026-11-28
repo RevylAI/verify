@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { RevylClient, edgeBlockedError, macUpgradeMessage, responseDetail, type RawResponse } from './api/client.js';
 import type { ComputerReport } from './api/types.js';
-import { ComputerSession, computerOperationId } from './computer-session.js';
+import { ComputerSession, computerOperationId, lifetimeUnsupportedError } from './computer-session.js';
 import { trackSession } from './cleanup.js';
 import { DEFAULT_STEP_TIMEOUT_MS } from './config.js';
 import { VerifyError, type RefusalReason, type VerifyErrorCode } from './errors.js';
@@ -374,6 +374,7 @@ async function call(client: RevylClient, method: 'GET' | 'POST' | 'DELETE', path
   if (blocked) throw blocked;
   const detail = responseDetail(response);
   if (detail && options.accept?.includes(detail)) return response;
+  if (response.status === 409 && detail === 'lifetime_unsupported') throw lifetimeUnsupportedError(response);
   const refusal = { httpStatus: response.status };
   const upgrade = detail === 'computer_not_enabled' ? macUpgradeMessage(response) : undefined;
   if (upgrade) throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', upgrade, { ...refusal, reason: 'upgrade_required' });

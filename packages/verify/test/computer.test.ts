@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ComputerSession, computerOperationId } from '../src/computer-session.js';
 import { validateTarget, type ResolvedComputerTarget } from '../src/config.js';
 import { open } from '../src/open.js';
+import { openPersistent } from '../src/persistent.js';
 import type { Session } from '../src/index.js';
 import { FakeRevyl, json, png } from './helpers/fake-revyl.js';
 
@@ -73,6 +74,18 @@ describe('computer lifecycle', () => {
     await session.extend(345_600_000);
     expect(fake.calls('POST', /^\/api\/v1\/computer-runs$/)[0]?.body.timeout_seconds).toBe(345_600);
     expect(fake.calls('POST', /\/extend$/)[0]?.body).toEqual({ timeout_seconds: 345_600 });
+  });
+
+  it('refuses a persistent start above Revyl\'s maximum without stopping it', async () => {
+    const id = '22222222-3333-4444-8555-666666666666';
+    const fake = new FakeRevyl()
+      .on('GET', /\/computer-runs\/persistent$/, () => json({ computers: [{ computer_id: id, state: 'stopped', durable: true, created_at: '2026-01-01T00:00:00Z' }], total: 1 }))
+      .on('POST', /\/start$/, () => json({ detail: 'lifetime_unsupported', max_timeout_seconds: 86_400 }, 409));
+    vi.stubGlobal('fetch', fake.fetch);
+    vi.stubEnv('REVYL_API_KEY', 'test-key');
+    await expect(openPersistent(id, { timeoutMs: 345_600_000, log: false })).rejects.toMatchObject({ code: 'NOT_AVAILABLE_ON_PLATFORM', reason: 'lifetime_unsupported', message: expect.stringContaining('timeoutMs of at most 86400000') });
+    expect(fake.calls('POST', /\/start$/)).toHaveLength(1);
+    expect(fake.calls('POST', /\/stop$/)).toHaveLength(0);
   });
 
   it.each(['inline', 'named'])('opens %s Linux through the public entry point', async (mode) => {

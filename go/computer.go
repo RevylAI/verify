@@ -693,16 +693,8 @@ func (s *Session) computerRequestTimeout(ctx context.Context, method, suffix str
 	if r.status == 429 && detail == "computer_long_limit" {
 		return r, responseFailure(r, ErrComputerLimit, "Revyl refused a lifetime over 2 hours: the organization already has 2 computers running longer than 2 hours (computer_long_limit). Ask for 2 hours or less, or stop one of them. See "+s.viewer)
 	}
-	if suffix == "" && method == "POST" && r.status == 409 && detail == "lifetime_unsupported" {
-		var body struct {
-			Max any `json:"max_timeout_seconds"`
-		}
-		_ = json.Unmarshal(r.body, &body)
-		fix := "a shorter Timeout"
-		if max, ok := body.Max.(float64); ok && max > 0 && max == math.Trunc(max) && max <= float64(math.MaxInt64/int64(time.Second)) {
-			fix = "Timeout of at most " + (time.Duration(max) * time.Second).String()
-		}
-		return r, &Error{Code: ErrNotAvailableOnPlatform, Reason: ReasonLifetimeUnsupported, HTTPStatus: r.status, Message: "No host can keep this computer running that long (lifetime_unsupported); pass " + fix + "."}
+	if (suffix == "" || suffix == "/extend") && method == "POST" && r.status == 409 && detail == "lifetime_unsupported" {
+		return r, lifetimeUnsupported(r, suffix == "/extend")
 	}
 	if suffix == "" && method == "POST" && detail == "inference_not_enabled" {
 		return r, &Error{Code: ErrNotAvailableOnPlatform, Reason: ReasonInferenceNotEnabled, HTTPStatus: r.status, Message: "Local inference needs a paid Revyl plan, so this API key's organization can't use it (inference_not_enabled). Upgrade the organization's plan, or open the Mac without inference: verify.Open(ctx, verify.Target{Platform: verify.Mac})."}
@@ -846,6 +838,22 @@ func (s *Session) observationContext(ctx context.Context) (context.Context, cont
 		ctx = context.WithValue(ctx, callerContextKey{}, ctx)
 	}
 	return s.computerContext(ctx, time.Now().Add(computerObservationTimeout))
+}
+
+func lifetimeUnsupported(r response, extend bool) *Error {
+	var body struct {
+		Max any `json:"max_timeout_seconds"`
+	}
+	_ = json.Unmarshal(r.body, &body)
+	fix := "a shorter Timeout"
+	if max, ok := body.Max.(float64); ok && max > 0 && max == math.Trunc(max) && max <= float64(math.MaxInt64/int64(time.Second)) {
+		fix = "Timeout of at most " + (time.Duration(max) * time.Second).String()
+	}
+	message := "No host can keep this computer running that long (lifetime_unsupported); pass " + fix + "."
+	if extend {
+		message = "Revyl can't extend this computer that long (lifetime_unsupported); pass " + fix + " to Extend."
+	}
+	return &Error{Code: ErrNotAvailableOnPlatform, Reason: ReasonLifetimeUnsupported, HTTPStatus: r.status, Message: message}
 }
 
 // computerContext bounds ctx by deadline, the computer's expiry and its lifetime.
