@@ -1037,10 +1037,17 @@ export class DeviceSession implements Session {
   private async waitForAppReady(startDeadline: number): Promise<void> {
     const deadline = Math.min(startDeadline, Date.now() + APP_READY_TIMEOUT_MS);
     for (;;) {
-      const response = await this.client.worker(this.workflowRunId, 'health', { method: 'GET', retry: true, signal: this.readySignal });
-      const ready = response.status === 200 ? parseJson<WorkerHealth>(response, 'health').app_ready : undefined;
+      let ready: boolean | null | undefined;
+      try {
+        const response = await this.client.worker(this.workflowRunId, 'health', { method: 'GET', timeoutMs: Math.max(1, deadline - Date.now()), signal: this.readySignal });
+        ready = response.status === 200 ? parseJson<WorkerHealth>(response, 'health').app_ready : undefined;
+      } catch (error) {
+        if (this.readySignal?.aborted) throw error;
+        this.log('debug: best-effort first-screen wait skipped: the health read failed; continuing');
+        return;
+      }
       if (ready === true) return;
-      if (ready !== false) return this.waitForScreenContent(startDeadline, true);
+      if (ready !== false) return this.waitForScreenContent(deadline, true);
       if (Date.now() + 500 >= deadline) {
         this.log('debug: app_ready was still false when the first-screen wait ended; continuing');
         return;

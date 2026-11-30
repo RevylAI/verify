@@ -265,7 +265,10 @@ function reportText(result: SessionReport): string {
 
 async function logoutCommand(): Promise<number> {
   const path = revylCredentialsPath();
-  const stored = await readStoredCredentials(path).catch((): StoredRevylCredentials => ({}));
+  const stored = await readStoredCredentials(path).catch((error: unknown): StoredRevylCredentials => {
+    if ((error as { cause?: { code?: unknown } }).cause?.code) throw error;
+    return {};
+  });
   const envNote = process.env.REVYL_API_KEY?.trim() ? 'REVYL_API_KEY is still set in this environment, so Verify keeps using it.\n' : '';
   if (!stored) {
     process.stdout.write(`No saved Revyl login on this computer.\n${envNote}`);

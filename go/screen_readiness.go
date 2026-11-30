@@ -26,7 +26,7 @@ func (s *Session) waitAppReady(ctx context.Context) error {
 			AppReady *bool `json:"app_ready"`
 		}
 		if err != nil || r.status != 200 || decode(r, &health) != nil || health.AppReady == nil {
-			return s.waitFirstScreen(ctx, ctx, true)
+			return s.waitFirstScreen(waitCtx, ctx, true)
 		}
 		if *health.AppReady {
 			return nil
