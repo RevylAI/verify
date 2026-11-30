@@ -12,7 +12,7 @@ npm run build
 npm run typecheck
 npm test
 npm run check:package
-npm run check:links
+npm run check:links -- --release
 npm pack --dry-run --workspace ./packages/verify
 npm pack --dry-run --workspace ./packages/revyl-verify
 ```
@@ -31,7 +31,7 @@ uv run --frozen python -m twine check --strict dist/*
 uv run --frozen python scripts/check_package.py
 ```
 
-`check:links` fetches every http(s) link in the skill, the three READMEs, `llms.txt` and the docs index and fails unless each answers 200, and fails when a pinned link or install command names an older version than the package it belongs to (`vX.Y.Z` against `packages/verify/package.json`, `py/vX.Y.Z` against `python/pyproject.toml`, `go/vX.Y.Z` against `Version` in `go/client.go`). Its few exceptions are explicit in `scripts/check-links.mjs` and print a note: links to the version being released are checked against the checkout, because its tag doesn't exist yet; docs.revyl.com guides listed in `UNPROMOTED_GUIDES` are checked through their copy under `packages/verify/docs/guides/` until docs.revyl.com publishes them (remove each one then); and npm package pages are checked through registry.npmjs.org, because www.npmjs.com refuses scripted requests. The release and Python release workflows run it too.
+`check:links` fetches every http(s) link in the skill, the three READMEs, `llms.txt` and the docs index and fails unless each answers 200, and fails when a pinned link or install command names an older version than the package it belongs to (`vX.Y.Z` against `packages/verify/package.json`, `py/vX.Y.Z` against `python/pyproject.toml`, `go/vX.Y.Z` against `Version` in `go/client.go`). Its few exceptions are explicit in `scripts/check-links.mjs` and print a note: links to the version being released are checked against the checkout, because its tag doesn't exist yet; docs.revyl.com guides listed in `UNPROMOTED_GUIDES` are checked through their copy under `packages/verify/docs/guides/` until docs.revyl.com publishes them (remove each one then); and npm package pages are checked through registry.npmjs.org, because www.npmjs.com refuses scripted requests. It also reads every page in docs.revyl.com's `llms.txt` and checks the `@revyl/verify`, `revyl-verify` and Go module pins there, because those pages publish from cognisim-monorepo and nothing in this repository links some of them: a page may pin this checkout's version, or, while it isn't published yet, the release before it, since the docs update merges right after the release publishes. Without `--release` a page that pins anything else prints a warning; with it, the gate fails. The release and Python release workflows run it with `--release`.
 
 Review both npm archives and the Python wheel and source distribution. Package checks validate archive contents and local fake-server behavior; they do not prove publication permissions or live service behavior.
 

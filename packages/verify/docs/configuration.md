@@ -97,7 +97,8 @@ npx @revyl/verify --version
 - `init` installs Verify from the project's lockfile when needed and signs in through Revyl's browser approval flow when no credentials are available. Use `--yes` or `--no-install` to control installation. Non-interactive runs do not prompt or open a browser and require `REVYL_API_KEY`.
 - `init` checks the sign-in after it writes the files. If it can't confirm one (no key, a rejected key, or Revyl unreachable), it prints `Could not confirm a Revyl sign-in:` with the reason, makes signing in step 1 under `Next:`, and exits 0: the files are written and need no change, so don't run `init` again. Sign in with `npx @revyl/verify login` or `REVYL_API_KEY`, check it with `whoami`, then run the example.
 - `login` signs in through Revyl's browser approval flow and saves the login to `~/.revyl/credentials.json`, which the Revyl CLI shares. It needs a terminal; in CI, set `REVYL_API_KEY`.
-- `logout` deletes `~/.revyl/credentials.json`. The API key it held keeps working until you delete it in Revyl under Settings → API keys, and a `REVYL_API_KEY` in the environment still applies.
+- `logout` revokes the API key your browser sign-in created, so it stops working everywhere, then deletes `~/.revyl/credentials.json`, which the Revyl CLI shares. It says so: `Revoked its API key in Revyl`. If Revyl can't revoke the key, `logout` exits 1 and removes nothing, so you can run it again; a key that wasn't created by a sign-in here, such as one you saved yourself, keeps working until you delete it in Revyl under Settings → API keys. A `REVYL_API_KEY` in the environment still authenticates after `logout`.
+- Browser sign-in (`init`, `login` or a first `open()`) creates an API key named after Verify, the project directory and the day, such as `Verify (shop-app, 2026-11-30)`, so you can find it in Revyl under Settings → API keys.
 - `whoami` prints the Revyl account and organization your credentials belong to.
 - `report <session-id>` reads a finished session from Revyl, including after the script that ran it exited: its status, link and each step's verdict, with the first line of the reasoning or error. `--json` prints the [`SessionReport`](api.md#reportsessionid-options) as JSON. It exits 0 whenever it read the report, whatever the session's outcome, so check the status or the steps' verdicts:
 
@@ -108,7 +109,7 @@ npx @revyl/verify --version
      <first line of the reasoning or error>
   ```
 
-  A session with no steps in Revyl's report, such as a computer, prints `No steps in Revyl's report for this session.`
+  A Mac or Linux computer lists its commands, file and process operations and the app sessions it hosted, as its session page does. A session with no steps in Revyl's report yet prints `No steps in Revyl's report for this session.`
 
 Running `init` again changes nothing: it keeps the config and example, finds Verify already installed, and finds the agent setup up to date. It still checks the sign-in.
 

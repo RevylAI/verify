@@ -10,8 +10,10 @@ export interface Credentials {
   source: CredentialSource;
 }
 
-interface StoredRevylCredentials {
+export interface StoredRevylCredentials {
   api_key?: string;
+  /** The id of the API key a browser sign-in created, which logout revokes. */
+  api_key_id?: string;
   access_token?: string;
   expires_at?: string;
   local_auth_override?: boolean;
@@ -54,7 +56,7 @@ export function missingCredentialsMessage(): string {
   ].join(' ');
 }
 
-async function readStoredCredentials(path: string): Promise<StoredRevylCredentials | undefined> {
+export async function readStoredCredentials(path: string): Promise<StoredRevylCredentials | undefined> {
   let raw: string;
   try {
     raw = await readFile(path, 'utf8');

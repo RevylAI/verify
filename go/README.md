@@ -1,6 +1,6 @@
 # Verify for Go
 
-**One release, three languages.** Go `github.com/RevylAI/verify/go` v0.8.0 = TypeScript `@revyl/verify` 0.9.0 = Python `revyl-verify` 0.7.0: the same release with the same features. Each language keeps its own version line, so "since" notes name the Go version.
+**One release, three languages.** Go `github.com/RevylAI/verify/go` v0.8.1 = TypeScript `@revyl/verify` 0.9.1 = Python `revyl-verify` 0.7.1: the same release with the same features. Each language keeps its own version line, so "since" notes name the Go version.
 
 Open a Revyl cloud browser or mobile device for instruction and validation steps, or a Mac computer for commands and files. This Go SDK uses the standard library plus `gopkg.in/yaml.v3`, which reads `.revyl/config.yaml` for session profiles. It is not a test runner. It does not provide `test`, `describe`, or `expect`.
 
@@ -11,10 +11,10 @@ Use Go 1.26.9 or later and a Revyl account. Set `REVYL_API_KEY` through your she
 The module lives in the repository's `go/` subdirectory. Install the tagged release with:
 
 ```sh
-go get github.com/RevylAI/verify/go@v0.8.0
+go get github.com/RevylAI/verify/go@v0.8.1
 ```
 
-Go releases use independent repository tags such as `go/v0.8.0`; npm versions do not version this module. Commit the resulting `go.mod` and `go.sum` in your app to pin dependencies.
+Go releases use independent repository tags such as `go/v0.8.1`; npm versions do not version this module. Commit the resulting `go.mod` and `go.sum` in your app to pin dependencies.
 
 ## Set up your coding agent
 
@@ -42,7 +42,7 @@ This program opens the iOS Settings app on a cloud simulator, which every accoun
 ```sh
 mkdir verify-go && cd verify-go
 go mod init example.com/verify-go
-go get github.com/RevylAI/verify/go@v0.8.0
+go get github.com/RevylAI/verify/go@v0.8.1
 ```
 
 Save this as `main.go`:
@@ -123,7 +123,7 @@ This sketch ignores cleanup errors for brevity; the complete example below repor
 
 On web/mobile, `Close` requests a device stop (or cancels startup when no session ID was returned); success acknowledges the request, not confirmed physical release. Computers require confirmed physical release. Concurrent/repeated calls share the first close result, including an error. It does not retry a failed close as a new operation.
 
-After connection and any explicit mobile bundle launch, `Open` observes screenshots for up to 10 seconds, bounded by its startup context, looking for distinct RGB pixels in the central 80% of a PNG. This is best-effort blank-frame detection: the runtime has no rendered-readiness signal, and content does not prove that the intended app is foreground or loaded. Exhaustion, unavailable screenshots, and undecodable images produce a debug note through `OpenOptions.Log` and continue; caller cancellation still returns an error and attempts cleanup. Begin with an instruction that waits for the screen your workflow needs.
+After connection and any explicit mobile bundle launch, `Open` observes screenshots for up to 10 seconds, bounded by its startup context, looking for distinct RGB pixels in the central 80% of a PNG. This is best-effort blank-frame detection: the runtime has no rendered-readiness signal, and content does not prove that the intended app is foreground or loaded. Exhaustion, unavailable screenshots, and undecodable images produce a debug note through `OpenOptions.Log` and continue; caller cancellation still returns an error and attempts cleanup. Begin with an instruction that waits for the screen your workflow needs. Since v0.8.1, an iOS session opened inside a Mac with `computer.Open` waits up to 30 seconds and returns once the app's first screen has drawn: on Mac hosts that report it, when the device's health says `app_ready`; on older hosts, when a screenshot has content and the next one, half a second later, is the same.
 
 ## Use inside `go test`
 
@@ -845,7 +845,7 @@ func run() (err error) {
 - **Limits.** 100 snapshots per organization by default. Past that, `ErrComputerLimit` (`snapshot_limit`): delete one you no longer need, then try again.
 - **Cleanup.** `DeletePersistent(ctx, nameOrID)` stops a running computer the normal way, which saves its disk, then deletes the computer and its saved disk for good; its snapshots stay. `DeleteSnapshot(ctx, nameOrID)` deletes a snapshot; computers made from it keep their disks. Both return `ErrNotFound` when nothing has that name or ID, including one already deleted, so cleanup that may run twice checks `errors.Is(err, verify.ErrNotFound)`.
 - **Paths.** File calls take paths relative to the workspace, `/Users/computer/workspace`, which is also `$HOME` for commands. They don't expand `~` and refuse absolute paths; reach other folders, such as `/Users/computer/Desktop`, through `Exec`.
-- **In CI, budget the waits.** `OpenPersistent` waits up to 15 minutes, `Close` up to 10 for the save, `SaveSnapshot` up to 15 and a copy's start another 15. A job killed by its timeout never runs your deferred `Close`. Set `StartTimeout`, `WaitTimeout` and `Timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/go/v0.8.0/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
+- **In CI, budget the waits.** `OpenPersistent` waits up to 15 minutes, `Close` up to 10 for the save, `SaveSnapshot` up to 15 and a copy's start another 15. A job killed by its timeout never runs your deferred `Close`. Set `StartTimeout`, `WaitTimeout` and `Timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/go/v0.8.1/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
 - **Lists.** `ListPersistent(ctx)` lists your organization's persistent computers by ID, because Revyl stores no names: compare with the `ID()` of a session `OpenPersistent` returned. `ListSnapshots(ctx)` lists snapshots.
 - **Busy or unavailable.** `ErrSessionBusy` (`run_conflict`) means the last run hasn't finished stopping: its disk is kept, so try again in a few minutes. `ErrSessionStartFailed` (`saved_disk_unavailable`) means the Mac holding the save is offline or no Mac can start it right now: the disk is kept, so try again later.
 
@@ -888,7 +888,7 @@ for _, step := range report.Steps {
 }
 ```
 
-`*SessionReport` has `ID`, `ViewerURL`, `Platform` (`"web"`, `"ios"`, `"android"`, `"macos"` or `"linux"`), `Status`, `Finished` (`true` once the status is final: `completed`, `failed`, `cancelled` or `timeout`), `Error` (why the session failed), `StartedAt`, `EndedAt` and `Steps`, with JSON tags. Each `SessionReportStep` has `Type`, `Description`, `Status` (`"passed"`, `"failed"`, `"warning"`, `"pending"` or `"running"`), `Passed` (a `*bool` verdict, `nil` when Revyl recorded none), `Reasoning` and `Error`, in the order the steps ran. Computers, and sessions with no Revyl report yet, have no steps.
+`*SessionReport` has `ID`, `ViewerURL`, `Platform` (`"web"`, `"ios"`, `"android"`, `"macos"` or `"linux"`), `Status`, `Finished` (`true` once the status is final: `completed`, `failed`, `cancelled` or `timeout`), `Error` (why the session failed), `StartedAt`, `EndedAt` and `Steps`, with JSON tags. Each `SessionReportStep` has `Type`, `Description`, `Status` (`"passed"`, `"failed"`, `"warning"`, `"pending"` or `"running"`), `Passed` (a `*bool` verdict, `nil` when Revyl recorded none), `Reasoning` and `Error`, in the order the steps ran. Sessions with no Revyl report yet have no steps. Since v0.8.1, a Mac or Linux computer's steps are what its session page lists: each command (`Type` `"exec"`, its redacted command line as `Description`), file and process operation, and each app session it hosted (`Type` `"app_session"`, its ID in `Description`, so `Report` reads its own steps), in the order they started; an operation's `Status` is `"passed"`, `"failed"`, `"running"` or `"unknown"`, and `Error` is Revyl's error code, such as `exec_nonzero: exit code 1`. Revyl doesn't record screen actions or `Validation` and `Extract` on the computer itself, so they aren't listed.
 
 Credentials resolve as for `Open`. An ID that isn't a UUID returns `ErrInvalidArgument` before any request; a session that isn't in this API key's organization returns `ErrNotFound`, naming the API origin it asked. From a terminal with Node.js, `npx @revyl/verify report <session-id> [--json]` prints the same.
 

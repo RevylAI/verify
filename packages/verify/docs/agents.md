@@ -55,7 +55,7 @@ try {
 }
 ```
 
-The [Python](https://github.com/RevylAI/verify/blob/v0.9.0/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.9.0/go/README.md#exact-actions) READMEs state the same rule with each language's names. [api.md](api.md#exact-actions) lists every call and its errors.
+The [Python](https://github.com/RevylAI/verify/blob/v0.9.1/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.9.1/go/README.md#exact-actions) READMEs state the same rule with each language's names. [api.md](api.md#exact-actions) lists every call and its errors.
 
 ## Rules
 

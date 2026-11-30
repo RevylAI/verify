@@ -100,6 +100,21 @@ export const DEFAULT_STEP_TIMEOUT_MS = 180_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WEB_URL = /^https:\/\/[^/?#@\s]+(\/[^?#\s]*)?$/;
+const PRIVATE_HOST = /^(localhost|.+\.localhost|.+\.local|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$/i;
+
+/** Why a web target URL can't be opened, worded as the fix, or undefined when it can. */
+export function webUrlProblem(url: string, example = (fixed: string) => `url: '${fixed}'`): string | undefined {
+  if (url.length <= 2048 && WEB_URL.test(url)) return undefined;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase();
+  const rest = scheme === undefined ? url : url.slice(scheme.length + 3);
+  const host = (rest.split(/[/?#]/)[0] ?? '').replace(/^.*@/, '').replace(/:\d*$/, '');
+  if (PRIVATE_HOST.test(host)) return 'points at this machine or a private network, and Revyl cannot reach localhost. Open a public HTTPS URL, such as a preview deployment.';
+  const fixed = `https://${rest}`;
+  if ((scheme === undefined || scheme === 'http') && rest.length + 8 <= 2048 && WEB_URL.test(fixed)) {
+    return `${scheme === undefined ? 'has no scheme; add https://' : 'must use https://, not http://'}, as in ${example(fixed)}.`;
+  }
+  return 'must be a public HTTPS URL without credentials, query, or fragment, such as https://example.com/path.';
+}
 const TARGET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const PLATFORMS = ['web', 'ios', 'android', 'mac', 'linux'] as const;
 
@@ -242,8 +257,9 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
     }
     uuid(app.appId, `${path}.app.appId`, false, fail);
     uuid(app.buildId, `${path}.app.buildId`, false, fail);
-    if (app.url !== undefined && (typeof app.url !== 'string' || app.url.length > 2048 || !WEB_URL.test(app.url))) {
-      fail(`${path}.app.url`, 'must be a public HTTPS URL without credentials, query, or fragment. Revyl cannot reach localhost.');
+    if (app.url !== undefined) {
+      const problem = typeof app.url === 'string' ? webUrlProblem(app.url) : 'must be a public HTTPS URL, such as https://example.com/path.';
+      if (problem) fail(`${path}.app.url`, problem);
     }
     if (app.url !== undefined && app.buildId !== undefined) fail(`${path}.app`, 'takes url or buildId, not both.');
     optionalString(app.branch, `${path}.app.branch`, 255, fail);

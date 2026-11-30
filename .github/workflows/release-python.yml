@@ -36,9 +36,9 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Check the links the skill, READMEs and llms.txt hand an agent
+      - name: Check the links the skill, READMEs and llms.txt hand an agent, and docs.revyl.com's pins
         working-directory: .
-        run: node scripts/check-links.mjs
+        run: node scripts/check-links.mjs --release
       - run: uv sync --frozen
       - name: Validate release tag
         if: github.event_name == 'push'

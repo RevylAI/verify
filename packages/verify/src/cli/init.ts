@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { Platform } from '../api/types.js';
+import { webUrlProblem } from '../config.js';
 import { VerifyError } from '../errors.js';
 import { PACKAGE_NAME } from '../version.js';
 
@@ -34,9 +35,8 @@ export function validateInitAnswers(answers: InitAnswers): InitAnswers {
   }
   if (answers.url !== undefined) {
     if (answers.platform !== 'web') throw new VerifyError('INVALID_ARGUMENT', '--url applies to web targets only.');
-    if (!/^https:\/\/[^/?#@\s]+(\/[^?#\s]*)?$/.test(answers.url)) {
-      throw new VerifyError('INVALID_ARGUMENT', '--url must be a public HTTPS URL without credentials, query, or fragment.');
-    }
+    const problem = webUrlProblem(answers.url, (fixed) => `--url ${fixed}`);
+    if (problem) throw new VerifyError('INVALID_ARGUMENT', `--url ${problem}`);
   }
   return answers;
 }

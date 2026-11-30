@@ -93,7 +93,7 @@ with open(web) as session:
 
 ## Go
 
-`s.CDP(ctx)` returns the same single-use endpoint. Pass `endpoint.URL` to chromedp with `remote.NewAllocator(ctx, endpoint.URL, remote.NoModifyURL)` from `github.com/chromedp/chromedp/remote`, then attach to the session's tab. The [Go README](https://github.com/RevylAI/verify/blob/go/v0.8.0/go/README.md#cdp-playwright-puppeteer) has the complete chromedp program.
+`s.CDP(ctx)` returns the same single-use endpoint. Pass `endpoint.URL` to chromedp with `remote.NewAllocator(ctx, endpoint.URL, remote.NoModifyURL)` from `github.com/chromedp/chromedp/remote`, then attach to the session's tab. The [Go README](https://github.com/RevylAI/verify/blob/go/v0.8.1/go/README.md#cdp-playwright-puppeteer) has the complete chromedp program.
 
 ## Limits and errors
 

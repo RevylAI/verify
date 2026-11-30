@@ -17,6 +17,50 @@ def text_length(text: str) -> int:
     return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
 
+_WEB_URL = re.compile(r"https://[^/?#@\s]+(/[^?#\s]*)?")
+_PRIVATE_HOST = re.compile(
+    r"localhost|.+\.localhost|.+\.local|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]"
+    r"|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}",
+    re.IGNORECASE,
+)
+
+
+def _valid_web_url(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        _ = parsed.port
+    except ValueError:
+        return False
+    return bool(parsed.hostname) and bool(_WEB_URL.fullmatch(url)) and text_length(url) <= 2048
+
+
+def web_url_problem(url: object) -> str | None:
+    """Why a web target url can't be opened, worded as the fix, or None when it can."""
+    if not isinstance(url, str):
+        return "must be a public HTTPS URL, such as https://example.com/path."
+    if _valid_web_url(url):
+        return None
+    scheme_match = re.match(r"([a-z][a-z0-9+.-]*)://", url, re.IGNORECASE)
+    scheme = scheme_match.group(1).lower() if scheme_match else None
+    rest = url if scheme_match is None else url[scheme_match.end() :]
+    host = re.sub(r":\d*$", "", re.sub(r"^.*@", "", re.split(r"[/?#]", rest)[0]))
+    if _PRIVATE_HOST.fullmatch(host):
+        return (
+            "points at this machine or a private network, and Revyl cannot reach localhost. "
+            "Open a public HTTPS URL, such as a preview deployment."
+        )
+    fixed = "https://" + rest
+    if scheme in (None, "http") and _valid_web_url(fixed):
+        problem = (
+            "has no scheme; add https://" if scheme is None else "must use https://, not http://"
+        )
+        return f'{problem}, as in url="{fixed}".'
+    return (
+        "must be a public HTTPS URL without credentials, query, or fragment, "
+        "such as https://example.com/path."
+    )
+
+
 @dataclass(frozen=True)
 class Viewport:
     width: int
@@ -167,17 +211,9 @@ class Target:
                     'url="https://example.com"); add app_id to pin a Revyl web app.'
                 )
             if self.url is not None:
-                try:
-                    parsed = urlsplit(self.url)
-                    if (
-                        not parsed.hostname
-                        or not re.fullmatch(r"https://[^/?#@\s]+(/[^?#\s]*)?", self.url)
-                        or text_length(self.url) > 2048
-                    ):
-                        raise ValueError
-                    _ = parsed.port
-                except ValueError:
-                    bad("url must be public HTTPS without credentials, query, or fragment.")
+                problem = web_url_problem(self.url)
+                if problem is not None:
+                    bad("url " + problem)
             if self.build_id and (self.url or self.branch):
                 bad("build_id cannot be combined with url or branch.")
             if self.branch and text_length(self.branch) > 255:
@@ -328,10 +364,13 @@ class SessionReportStep:
     """One step in Revyl's report for a session, from report()."""
 
     type: str
-    """Revyl's step type, such as "instruction" or "validation"."""
+    """Revyl's step type, such as "instruction" or "validation"; on a computer "exec",
+    "file_read", "file_write", "app_session" and the like."""
     description: str | None
     status: str
-    """One of "passed", "failed", "warning", "pending" or "running"."""
+    """One of "passed", "failed", "warning", "pending" or "running". A computer's steps are
+    "passed", "failed", "running" or "unknown", and a hosted app session has that session's
+    status, such as "completed"."""
     passed: bool | None
     """Whether the validation held, or whether the step succeeded; None while Revyl doesn't say."""
     reasoning: str | None
@@ -356,4 +395,6 @@ class SessionReport:
     started_at: datetime | None
     ended_at: datetime | None
     steps: list[SessionReportStep]
-    """In the order they ran. Empty for computers and for sessions Revyl has no report for yet."""
+    """In the order they ran; empty for sessions Revyl has no report for yet. A Mac or Linux
+    computer's are what its session page lists: each command (type "exec"), file and process
+    operation, and each app session it hosted (type "app_session", its id in the description)."""

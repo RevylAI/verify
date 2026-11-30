@@ -242,7 +242,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		err = s.ready(ctx, target)
 	}
 	if err == nil && target.Platform != Web {
-		err = s.waitFirstScreen(ctx, callerCtx)
+		err = s.waitFirstScreen(ctx, callerCtx, false)
 	}
 	if errors.Is(err, ErrSessionProfileFailed) {
 		return nil, err

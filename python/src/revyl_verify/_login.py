@@ -5,7 +5,6 @@ import json
 import os
 import re
 import secrets
-import socket
 import sys
 import threading
 import webbrowser
@@ -71,7 +70,8 @@ def sign_in(backend: str, viewer: str, cancellation: Cancellation | None = None)
 
 
 def _approve(backend: str, viewer: str, deadline: Deadline) -> str:
-    label = " ".join(socket.gethostname().split())[:80] or "Revyl CLI"
+    project = " ".join(Path.cwd().name.split())[:50] or "no project"
+    label = f"Verify ({project}, {datetime.now(timezone.utc).date().isoformat()})"
     authorization = _call(
         backend,
         AUTH_PATH,
@@ -179,7 +179,7 @@ def _call(
 ) -> dict[str, Json]:
     headers = {
         "Accept": "application/json",
-        "User-Agent": "revyl-verify/0.7.0 python",
+        "User-Agent": "revyl-verify/0.7.1 python",
         "X-Revyl-Client": "verify",
     }
     data = None

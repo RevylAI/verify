@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appUrl, RevylClient } from '../api/client.js';
+import { appUrl, CLIENT_HEADER_VALUE, RevylClient } from '../api/client.js';
 import { missingCredentialsMessage, resolveCredentials, type Credentials } from '../auth.js';
 import { isVerifyError, VerifyError } from '../errors.js';
 
@@ -22,7 +22,7 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
   process.once('SIGTERM', cancel);
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]);
   try {
-    const authorization = await post(backendUrl, AUTH_PATH, { client_instance_id: await clientInstanceId(), device_label: hostname().trim().replace(/\s+/g, ' ').slice(0, 80) || 'Revyl CLI' }, signal);
+    const authorization = await post(backendUrl, AUTH_PATH, { client_instance_id: await clientInstanceId(), device_label: keyLabel() }, signal);
     const deviceCode = requiredString(authorization, 'device_code');
     const userCode = requiredString(authorization, 'user_code');
     const rawUrl = requiredString(authorization, 'verification_uri_complete');
@@ -81,7 +81,7 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
 async function post(backendUrl: string, path: string, body: Record<string, string>, signal: AbortSignal): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetch(new URL(path, backendUrl), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+    response = await fetch(new URL(path, backendUrl), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Revyl-Client': CLIENT_HEADER_VALUE }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
   } catch {
     throw new VerifyError('AUTH_MISSING', 'Could not reach Revyl to sign in. Run your script again, run npx @revyl/verify login, or set REVYL_API_KEY.');
   }
@@ -91,6 +91,12 @@ async function post(backendUrl: string, path: string, body: Record<string, strin
   try { value = await response.json(); } catch { throw invalidResponse(); }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
   return value as Record<string, unknown>;
+}
+
+/** The name of the API key the sign-in creates, as Revyl lists it: Verify, the project directory and the day, such as "Verify (shop-app, 2026-11-30)". */
+function keyLabel(): string {
+  const project = basename(process.cwd()).replace(/\s+/g, ' ').trim().slice(0, 50) || 'no project';
+  return `Verify (${project}, ${new Date().toISOString().slice(0, 10)})`;
 }
 
 function requiredString(value: Record<string, unknown>, key: string): string {

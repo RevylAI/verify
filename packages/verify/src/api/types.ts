@@ -77,6 +77,8 @@ export interface WorkerConnection {
 export interface WorkerHealth {
   status?: string;
   device_connected?: boolean;
+  /** iOS sessions inside a computer on newer Mac hosts: false while an app launch hasn't drawn its first frame. */
+  app_ready?: boolean | null;
   platform?: string;
   screen_width?: number;
   screen_height?: number;

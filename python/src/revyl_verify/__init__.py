@@ -5,7 +5,7 @@ import re
 import sys
 from collections.abc import Callable
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from ._agent import (
     CustomModel,
@@ -64,6 +64,10 @@ from ._persistent import (
     save_snapshot,
 )
 from ._session import Session
+
+if TYPE_CHECKING:
+    from ._transport import Client, Deadline
+
 from ._transport import (
     Cancellation,
     CleanupStatus,
@@ -75,7 +79,7 @@ from ._transport import (
     timestamp,
 )
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 __all__ = [
     "AsyncSession",
     "CDPEndpoint",
@@ -290,8 +294,9 @@ def report(
 ) -> SessionReport:
     """Reads a finished or running session's outcome and steps from Revyl by its ID (session.id,
     or the last part of its viewer_url), also after the process that ran it has exited. Works for
-    browser, device and computer sessions; steps is empty for computers and for sessions Revyl has
-    no report for yet. Credentials and backend_url/app_url work as for open().
+    browser, device and computer sessions; a computer lists its commands, file and process
+    operations and hosted app sessions. steps is empty for sessions Revyl has no report for yet.
+    Credentials and backend_url/app_url work as for open().
 
     Raises VerifyError INVALID_ARGUMENT for an ID that isn't a UUID, NOT_FOUND when this API key's
     organization has no session with that ID, AUTH_REJECTED and API_ERROR.
@@ -324,6 +329,30 @@ def report(
     if not 200 <= response.status < 300:
         raise http_error(response)
     detail = obj(response.json())
+    status = detail.get("status")
+    platform = _report_text(detail.get("platform"))
+    if not isinstance(status, str):
+        raise VerifyError("API_ERROR", "Revyl returned an invalid session report.")
+    session_status: str = status
+    computer = platform in ("macos", "linux")
+    finished = session_status in _FINAL_STATUSES
+
+    def session_report(steps: list[SessionReportStep]) -> SessionReport:
+        return SessionReport(
+            id=session_id,
+            viewer_url=f"{client.app}/sessions/{session_id}"
+            + ("?kind=computer" if computer else ""),
+            platform=platform,
+            status=session_status,
+            finished=finished,
+            error=_report_text(detail.get("error_message")),
+            started_at=_report_time(detail.get("started_at")),
+            ended_at=_report_time(detail.get("ended_at")),
+            steps=steps,
+        )
+
+    if computer:
+        return session_report(_computer_report_steps(client, session_id, deadline, finished))
     response = client.request(
         "GET",
         f"/api/v1/reports-v3/reports/by-session/{session_id}/context"
@@ -368,22 +397,98 @@ def report(
                 ),
             )
         )
-    status = detail.get("status")
-    platform = _report_text(detail.get("platform"))
-    if not isinstance(status, str):
-        raise VerifyError("API_ERROR", "Revyl returned an invalid session report.")
-    return SessionReport(
-        id=session_id,
-        viewer_url=f"{client.app}/sessions/{session_id}"
-        + ("?kind=computer" if platform in ("macos", "linux") else ""),
-        platform=platform,
-        status=status,
-        finished=status in _FINAL_STATUSES,
-        error=_report_text(detail.get("error_message")),
-        started_at=_report_time(detail.get("started_at")),
-        ended_at=_report_time(detail.get("ended_at")),
-        steps=[step for _, step in sorted(steps, key=lambda pair: pair[0])],
-    )
+    return session_report([step for _, step in sorted(steps, key=lambda pair: pair[0])])
+
+
+_OPERATION_TITLES = {
+    "exec": "Ran a command",
+    "file_read": "Read a file",
+    "file_write": "Wrote a file",
+    "file_stat": "Inspected a file",
+    "process_list": "Listed processes",
+    "process_inspect": "Inspected a process",
+    "process_terminate": "Terminated a process",
+}
+
+
+def _computer_report_steps(
+    client: Client, session_id: str, deadline: Deadline, finished: bool
+) -> list[SessionReportStep]:
+    """The steps the session page lists for a computer: each command, file and process
+    operation, and each app session it hosted."""
+    from ._transport import http_error, obj
+
+    def read(suffix: str, key: str) -> list[dict[str, Json]]:
+        response = client.request(
+            "GET", f"/api/v1/computer-runs/{session_id}{suffix}", deadline=deadline, retry=True
+        )
+        if not 200 <= response.status < 300:
+            raise http_error(response)
+        items = obj(response.json()).get(key) or []
+        if not isinstance(items, list):
+            raise VerifyError("API_ERROR", "Revyl returned an invalid computer report.")
+        return [obj(item) for item in items]
+
+    steps: list[tuple[str, SessionReportStep]] = []
+    for operation in read("", "steps"):
+        kind = _report_text(operation.get("kind")) or "operation"
+        outcome = operation.get("outcome") or "started"
+        summary = operation.get("summary")
+        exit_code = summary.get("exit_code") if isinstance(summary, dict) else None
+        if not isinstance(exit_code, int):
+            exit_code = operation.get("observed_exit_code")
+        error_code = _report_text(operation.get("error_code"))
+        error = None
+        if error_code:
+            error = error_code + (
+                f": exit code {exit_code}" if isinstance(exit_code, int) and exit_code else ""
+            )
+        elif outcome == "started" and finished:
+            error = "no result recorded"
+        steps.append(
+            (
+                str(operation.get("started_at") or ""),
+                SessionReportStep(
+                    type=kind,
+                    description=_report_text(operation.get("command_display"))
+                    or _OPERATION_TITLES.get(kind, kind),
+                    status="passed"
+                    if outcome == "succeeded"
+                    else ("unknown" if finished else "running")
+                    if outcome == "started"
+                    else "failed",
+                    passed=True
+                    if outcome == "succeeded"
+                    else False
+                    if outcome in ("failed", "timed_out")
+                    else None,
+                    reasoning=None,
+                    error=error,
+                ),
+            )
+        )
+    for hosted in read("/sessions", "sessions"):
+        hosted_id = _report_text(hosted.get("id"))
+        if not hosted_id:
+            continue
+        name = _report_text(hosted.get("app_name"))
+        steps.append(
+            (
+                str(hosted.get("created_at") or ""),
+                SessionReportStep(
+                    type="app_session",
+                    description=f"{_report_text(hosted.get('platform')) or 'app'} session "
+                    f"{hosted_id}" + (f": {name}" if name else ""),
+                    status=_report_text(hosted.get("status")) or "unknown",
+                    passed=None,
+                    reasoning=None,
+                    error=None,
+                ),
+            )
+        )
+    timed = [(_report_time(at or None), step) for at, step in steps]
+    timed.sort(key=lambda pair: (pair[0] is None, pair[0] or datetime.min))
+    return [step for _, step in timed]
 
 
 def _report_text(value: Json) -> str | None:

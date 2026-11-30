@@ -37,7 +37,7 @@ npx @revyl/verify init --platform web --app-id <app-id> --url https://example.co
 
 ## What it opens
 
-- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network.
+- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
 - With `app.appId` and `app.buildId`, it opens that exact build.
 - With `app.appId` alone, it opens the newest web build of the app, on `app.branch` when set and otherwise on the app's default branch.
 
@@ -63,7 +63,7 @@ Revyl runs one step at a time on a session. A step sent while another is still r
 
 ## Exact actions
 
-**Early access.** Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v0.3.0. `doubleTap`, `longPress`, `drag`, `typeFocused`, `goHome`, and Web keys and modifiers in `pressKey`, are new in TypeScript 0.5.0, Python 0.3.0 and Go v0.4.0. The [Python](https://github.com/RevylAI/verify/blob/v0.9.0/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.9.0/go/README.md#exact-actions) READMEs show them with each language's names. When you know exactly what to click, skip the agent. Exact actions run in the browser as given, with no model, and mix freely with `instruction()` and `validation()`:
+**Early access.** Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v0.3.0. `doubleTap`, `longPress`, `drag`, `typeFocused`, `goHome`, and Web keys and modifiers in `pressKey`, are new in TypeScript 0.5.0, Python 0.3.0 and Go v0.4.0. The [Python](https://github.com/RevylAI/verify/blob/v0.9.1/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.9.1/go/README.md#exact-actions) READMEs show them with each language's names. When you know exactly what to click, skip the agent. Exact actions run in the browser as given, with no model, and mix freely with `instruction()` and `validation()`:
 
 ```ts
 import { open } from '@revyl/verify';

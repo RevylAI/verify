@@ -650,7 +650,7 @@ class Client:
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json",
-            "User-Agent": "revyl-verify/0.7.0 python",
+            "User-Agent": "revyl-verify/0.7.1 python",
             "X-Revyl-Client": "verify",
         }
         if worker:

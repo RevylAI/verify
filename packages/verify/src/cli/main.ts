@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { DEFAULT_BACKEND_URL, RevylClient } from '../api/client.js';
 import type { Platform } from '../api/types.js';
-import { missingCredentialsMessage, resolveCredentials, revylCredentialsPath } from '../auth.js';
+import { missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath, type StoredRevylCredentials } from '../auth.js';
 import { VerifyError, errorMessage, isVerifyError } from '../errors.js';
 import { report, type SessionReport } from '../report.js';
 import { PACKAGE_NAME, VERSION } from '../version.js';
@@ -24,7 +24,7 @@ Usage
   npx ${PACKAGE_NAME} login
       Sign in to Revyl through your browser
   npx ${PACKAGE_NAME} logout
-      Remove the saved Revyl login from this computer
+      Revoke the API key your browser sign-in created and remove the saved login from this computer
   npx ${PACKAGE_NAME} whoami
       Check which Revyl account your credentials belong to
   npx ${PACKAGE_NAME} report <session-id> [--json]
@@ -264,15 +264,33 @@ function reportText(result: SessionReport): string {
 }
 
 async function logoutCommand(): Promise<number> {
-  try {
-    await rm(revylCredentialsPath());
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new VerifyError('AUTH_MISSING', `Could not remove ~/.revyl/credentials.json: ${errorMessage(error)}`);
-    process.stdout.write('No saved Revyl login on this computer.\n');
+  const path = revylCredentialsPath();
+  const stored = await readStoredCredentials(path).catch((): StoredRevylCredentials => ({}));
+  const envNote = process.env.REVYL_API_KEY?.trim() ? 'REVYL_API_KEY is still set in this environment, so Verify keeps using it.\n' : '';
+  if (!stored) {
+    process.stdout.write(`No saved Revyl login on this computer.\n${envNote}`);
     return 0;
   }
-  process.stdout.write('Signed out: removed ~/.revyl/credentials.json, which the Revyl CLI shares. The API key it held still works until you delete it in Revyl (Settings → API keys).\n');
-  if (process.env.REVYL_API_KEY?.trim()) process.stdout.write('REVYL_API_KEY is still set in this environment, so Verify keeps using it.\n');
+  let keyNote = '';
+  if (stored.api_key && stored.api_key_id) {
+    let status: number | string;
+    try {
+      status = (await new RevylClient({ token: stored.api_key }).send('POST', '/api/v1/entity/users/revoke_cli_api_key', { body: { api_key_id: stored.api_key_id }, retry: false, timeoutMs: 15_000 })).status;
+    } catch (error) {
+      status = errorMessage(error);
+    }
+    if (status === 401 || status === 404) keyNote = ' Its API key was already revoked or deleted in Revyl.';
+    else if (typeof status === 'number' && status >= 200 && status < 300) keyNote = ' Revoked its API key in Revyl, so the key no longer works anywhere.';
+    else {
+      throw new VerifyError('API_ERROR', `Revyl didn't revoke this login's API key (${typeof status === 'number' ? `HTTP ${status}` : status}), so the key still works and nothing was removed. Run npx ${PACKAGE_NAME} logout again, or delete the key in Revyl (Settings → API keys) and then remove ${path}.`);
+    }
+  } else if (stored.api_key) {
+    keyNote = " The API key it held didn't come from a browser sign-in here, so it still works until you delete it in Revyl (Settings → API keys).";
+  }
+  await rm(path, { force: true }).catch((error: unknown) => {
+    throw new VerifyError('AUTH_MISSING', `Could not remove ${path}: ${errorMessage(error)}`);
+  });
+  process.stdout.write(`Signed out: removed ${path}, which the Revyl CLI shares.${keyNote}\n${envNote}`);
   return 0;
 }
 

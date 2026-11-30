@@ -62,6 +62,46 @@ const macInferenceOpen = "verify.Open(ctx, verify.Target{Platform: verify.Mac, I
 
 var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var webPattern = regexp.MustCompile(`^https://[^/?#@\s]+(/[^?#\s]*)?$`)
+var (
+	schemePattern      = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://`)
+	privateHostPattern = regexp.MustCompile(`(?i)^(localhost|.+\.localhost|.+\.local|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$`)
+	hostPortPattern    = regexp.MustCompile(`:\d*$`)
+)
+
+func validWebURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && parsed.Host != "" && webPattern.MatchString(raw) && textLength(raw) <= 2048
+}
+
+// webURLProblem says why a web target URL can't be opened, worded as the fix, or "" when it can.
+func webURLProblem(raw string) string {
+	if validWebURL(raw) {
+		return ""
+	}
+	scheme, rest := "", raw
+	if match := schemePattern.FindStringSubmatch(raw); match != nil {
+		scheme, rest = strings.ToLower(match[1]), raw[len(match[0]):]
+	}
+	hostname := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		hostname = rest[:end]
+	}
+	if at := strings.LastIndex(hostname, "@"); at >= 0 {
+		hostname = hostname[at+1:]
+	}
+	if privateHostPattern.MatchString(hostPortPattern.ReplaceAllString(hostname, "")) {
+		return "points at this machine or a private network, and Revyl cannot reach localhost. Open a public HTTPS URL, such as a preview deployment."
+	}
+	if fixed := "https://" + rest; (scheme == "" || scheme == "http") && validWebURL(fixed) {
+		problem := "has no scheme; add https://"
+		if scheme == "http" {
+			problem = "must use https://, not http://"
+		}
+		return problem + `, as in URL: "` + fixed + `".`
+	}
+	return "must be a public HTTPS URL without credentials, query, or fragment, such as https://example.com/path."
+}
+
 var signInPathPattern = regexp.MustCompile(`^/[^?#\\\s]{0,511}$`)
 var personaPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
@@ -138,9 +178,8 @@ func (t *Target) validate(hosted bool) error {
 			return bad("Web needs URL, a public HTTPS URL, such as verify.Target{Platform: verify.Web, URL: \"https://example.com\"}; add AppID to pin a Revyl web app.")
 		}
 		if t.URL != "" {
-			parsed, err := url.Parse(t.URL)
-			if err != nil || parsed.Host == "" || !webPattern.MatchString(t.URL) || textLength(t.URL) > 2048 {
-				return bad("URL must be public HTTPS without credentials, query, or fragment.")
+			if problem := webURLProblem(t.URL); problem != "" {
+				return bad("URL " + problem)
 			}
 		}
 		if t.BuildID != "" && (t.URL != "" || t.Branch != "") {

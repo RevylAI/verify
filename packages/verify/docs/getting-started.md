@@ -74,10 +74,10 @@ Use manual setup when you need to control the package manager or keep the genera
 ```bash
 npx @revyl/verify login          # signs in through your browser; or: export REVYL_API_KEY=...
 npx @revyl/verify whoami         # checks the credentials without starting a session
-npx @revyl/verify logout         # removes the saved login from this computer
+npx @revyl/verify logout         # revokes the login's API key and removes the saved login
 ```
 
-`logout` deletes `~/.revyl/credentials.json`, which the Revyl CLI shares. The API key that login held keeps working until you delete it in Revyl under Settings → API keys.
+The browser sign-in creates an API key named after Verify, the project directory and the day, such as `Verify (shop-app, 2026-11-30)`. `logout` revokes that key in Revyl, so it stops working, and deletes `~/.revyl/credentials.json`, which the Revyl CLI shares.
 
 In CI, keep the key in a secret manager rather than in source, command arguments, or logs.
 

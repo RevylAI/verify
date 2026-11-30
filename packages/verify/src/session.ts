@@ -30,12 +30,13 @@ import { trackSession, untrackSession } from './cleanup.js';
 import { missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionProfilePlan } from './session-profile.js';
 import type { HostedTargetConfig, ResolvedDeviceTarget } from './config.js';
 import { VerifyError, errorMessage, isVerifyError } from './errors.js';
-import { screenHasContent } from './screen-readiness.js';
+import { screenFingerprint } from './screen-readiness.js';
 import { WEB_KEYS, checkKey, runLocalStep, type DeviceAction, type Key, type KeyModifier, type LocalAgent, type Location, type ModelRun, type Point, type SwipeDirection } from './agent/loop.js';
 import { chooseAgent, type ModelOption } from './agent/providers.js';
 
 const POLL_INTERVAL_MS = 2_000;
 const DEVICE_CONNECT_TIMEOUT_MS = 90_000;
+const APP_READY_TIMEOUT_MS = 30_000;
 const STEP_POLL_BASE_MS = 500;
 const STEP_POLL_MAX_MS = 5_000;
 // Revyl can briefly answer a just-accepted step's status with 404 "Live step not found" before its run is listed.
@@ -441,7 +442,7 @@ export class DeviceSession implements Session {
         else {
           await session.waitForDeviceReady(deadline);
           if ('bundleId' in target.app && target.app.bundleId) await session.launch(target.app.bundleId);
-          await session.waitForScreenContent(deadline);
+          await session.waitForAppReady(deadline);
         }
       });
       session.readySignal.throwIfAborted();
@@ -1029,17 +1030,38 @@ export class DeviceSession implements Session {
     }
   }
 
-  private async waitForScreenContent(startDeadline: number): Promise<void> {
-    const deadline = Math.min(startDeadline, Date.now() + 10_000);
+  /**
+   * Returns once the app's first screen has drawn, for app sessions inside a computer: on Mac hosts that report app_ready
+   * on health, when it is true; on older hosts, once the screen has content and holds still across two reads.
+   */
+  private async waitForAppReady(startDeadline: number): Promise<void> {
+    const deadline = Math.min(startDeadline, Date.now() + APP_READY_TIMEOUT_MS);
+    for (;;) {
+      const response = await this.client.worker(this.workflowRunId, 'health', { method: 'GET', retry: true, signal: this.readySignal });
+      const ready = response.status === 200 ? parseJson<WorkerHealth>(response, 'health').app_ready : undefined;
+      if (ready === true) return;
+      if (ready !== false) return this.waitForScreenContent(startDeadline, true);
+      if (Date.now() + 500 >= deadline) {
+        this.log('debug: app_ready was still false when the first-screen wait ended; continuing');
+        return;
+      }
+      await delay(500, undefined, this.readySignal ? { signal: this.readySignal } : undefined);
+    }
+  }
+
+  private async waitForScreenContent(startDeadline: number, settled = false): Promise<void> {
+    const deadline = Math.min(startDeadline, Date.now() + (settled ? APP_READY_TIMEOUT_MS : 10_000));
+    let previous: string | undefined;
     while (Date.now() < deadline) {
       try {
         const response = await this.client.worker(this.workflowRunId, 'screenshot', {
           method: 'GET', retry: false, signal: AbortSignal.any([AbortSignal.timeout(Math.max(1, deadline - Date.now())), ...(this.readySignal ? [this.readySignal] : [])]),
         });
         if (response.status === 200) {
-          const content = screenHasContent(response.body);
-          if (content === true) return;
-          if (content === undefined) break;
+          const fingerprint = screenFingerprint(response.body);
+          if (fingerprint === undefined) break;
+          if (fingerprint !== null && (!settled || fingerprint === previous)) return;
+          previous = fingerprint ?? undefined;
         } else if (response.status !== 409 && response.status !== 503) {
           break;
         }
@@ -1049,7 +1071,7 @@ export class DeviceSession implements Session {
       const remaining = deadline - Date.now();
       if (remaining > 0) await delay(Math.min(500, remaining));
     }
-    this.log('debug: best-effort first-screen wait ended without non-blank content; the runtime has no rendered-readiness signal');
+    this.log(`debug: best-effort first-screen wait ended without ${settled ? 'a settled screen' : 'non-blank content'}; the runtime has no rendered-readiness signal`);
   }
 
   private log(line: string): void {

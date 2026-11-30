@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import math
 import re
@@ -139,7 +140,9 @@ def png_size(data: bytes) -> tuple[int, int]:
     return width, height
 
 
-def non_blank_png(data: bytes) -> bool:
+def screen_fingerprint(data: bytes) -> str | None:
+    """A digest of the screenshot's interior (the middle 80% each way, so the status bar and home
+    indicator don't count), or None when that interior is one flat colour."""
     width, height = png_size(data)
     if len(data) > 16 * 1024 * 1024 or width * height > 16_000_000:
         raise VerifyError("API_ERROR", "Screenshot exceeds PNG limits.")
@@ -149,9 +152,15 @@ def non_blank_png(data: bytes) -> bool:
             interior = image.convert("RGB").crop(
                 (width // 10, height // 10, width - width // 10, height - height // 10)
             )
-            return interior.getcolors(maxcolors=1) is None
+            if interior.getcolors(maxcolors=1) is not None:
+                return None
+            return hashlib.sha256(interior.tobytes()).hexdigest()
     except (OSError, ValueError, UnidentifiedImageError):
         raise VerifyError("API_ERROR", "Screenshot PNG could not be inspected.") from None
+
+
+def non_blank_png(data: bytes) -> bool:
+    return screen_fingerprint(data) is not None
 
 
 def save_screenshot(data: bytes, path: str | Path | None) -> bytes:
@@ -473,7 +482,9 @@ class Session:
                 )
             session._start_profile(start)
             session._ready(target, deadline)
-            if target.platform != "web":
+            if target.platform != "web" and hosted:
+                session._wait_app_ready(deadline.cap(30))
+            elif target.platform != "web":
                 session._wait_first_screen(deadline.cap(10))
             if hosted:
                 deadline.remaining()
@@ -636,15 +647,38 @@ class Session:
                     f"See {self.viewer_url}",
                 )
 
-    def _wait_first_screen(self, deadline: Deadline) -> None:
+    def _wait_app_ready(self, deadline: Deadline) -> None:
+        """Returns once the app's first screen has drawn, for app sessions inside a computer: on
+        Mac hosts that report app_ready on health, when it is true; on older hosts, once the
+        screen has content and holds still across two reads."""
+        try:
+            while True:
+                response = self._client.request(
+                    "GET", self._path("health"), deadline=deadline, retry=True, worker=True
+                )
+                ready = obj(response.json()).get("app_ready") if response.status == 200 else None
+                if ready is True:
+                    return
+                if ready is not False:
+                    break
+                deadline.pause(0.5)
+        except VerifyError:
+            self._log("debug: the first-screen wait ended before app_ready; continuing")
+            return
+        self._wait_first_screen(deadline, settled=True)
+
+    def _wait_first_screen(self, deadline: Deadline, *, settled: bool = False) -> None:
+        previous: str | None = None
         try:
             while True:
                 response = self._client.request(
                     "GET", self._path("screenshot"), deadline=deadline, timeout=10, worker=True
                 )
                 if response.status == 200:
-                    if non_blank_png(response.body):
+                    fingerprint = screen_fingerprint(response.body)
+                    if fingerprint is not None and (not settled or fingerprint == previous):
                         return
+                    previous = fingerprint
                 elif response.status not in (409, 503):
                     return
                 deadline.pause(0.5)

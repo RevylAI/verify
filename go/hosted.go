@@ -193,7 +193,7 @@ func (s *Session) Open(ctx context.Context, target Target) (*Session, error) {
 		err = child.ready(ctx, target)
 	}
 	if err == nil && target.Platform != Web {
-		err = child.waitFirstScreen(ctx, ctx)
+		err = child.waitAppReady(ctx)
 	}
 	if err == nil {
 		s.mu.Lock()

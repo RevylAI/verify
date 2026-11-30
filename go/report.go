@@ -33,17 +33,20 @@ type SessionReport struct {
 	// StartedAt and EndedAt are the timestamps Revyl reports, as it formats them; empty when it reports none.
 	StartedAt string `json:"startedAt,omitempty"`
 	EndedAt   string `json:"endedAt,omitempty"`
-	// Steps are the steps in Revyl's report, in the order they ran. Empty for computers and for a session Revyl has
-	// no report for yet.
+	// Steps are the steps in Revyl's report, in the order they ran; empty for a session Revyl has no report for yet. A
+	// Mac or Linux computer's are what its session page lists: each command (Type "exec"), file and process operation,
+	// and each app session it hosted (Type "app_session", its ID in Description, for Report).
 	Steps []SessionReportStep `json:"steps"`
 }
 
 // SessionReportStep is one step in a SessionReport.
 type SessionReportStep struct {
-	// Type is the kind of step, such as "instruction" or "validation".
+	// Type is the kind of step, such as "instruction" or "validation"; on a computer "exec", "file_read",
+	// "file_write", "app_session" and the like.
 	Type        string `json:"type"`
 	Description string `json:"description,omitempty"`
-	// Status is "passed", "failed", "warning", "pending" or "running".
+	// Status is "passed", "failed", "warning", "pending" or "running". A computer's steps are "passed", "failed",
+	// "running" or "unknown", and a hosted app session has that session's status, such as "completed".
 	Status string `json:"status"`
 	// Passed is the step's verdict; nil when Revyl recorded none.
 	Passed *bool `json:"passed"`
@@ -54,7 +57,7 @@ type SessionReportStep struct {
 
 // Report reads a session from Revyl by its ID: its status, error, link and the steps in Revyl's report. Use it after
 // the process that ran the session has exited, for example to see why a CI run failed. It works for web, iOS, Android
-// and computer sessions; computers have no steps. An ID Revyl doesn't know in this API key's organization returns
+// and computer sessions; a computer lists its commands, file and process operations and hosted app sessions. An ID Revyl doesn't know in this API key's organization returns
 // ErrNotFound.
 func Report(ctx context.Context, sessionID string, options ReportOptions) (*SessionReport, error) {
 	if !uuidPattern.MatchString(sessionID) {
@@ -88,6 +91,10 @@ func Report(ctx context.Context, sessionID string, options ReportOptions) (*Sess
 		Error: session.ErrorMessage, StartedAt: session.StartedAt, EndedAt: session.EndedAt, Steps: []SessionReportStep{}}
 	if report.Platform == "macos" || report.Platform == "linux" {
 		report.ViewerURL += "?kind=computer"
+		if report.Steps, err = computerReportSteps(ctx, c, sessionID, report.Finished); err != nil {
+			return nil, err
+		}
+		return report, nil
 	}
 	r, err = c.send(ctx, http.MethodGet, "/api/v1/reports-v3/reports/by-session/"+url.PathEscape(sessionID)+"/context?include_steps=true&include_actions=false&include_llm_calls=false", nil, true, 30*time.Second, false)
 	if err != nil {
@@ -128,4 +135,125 @@ func Report(ctx context.Context, sessionID string, options ReportOptions) (*Sess
 		report.Steps = append(report.Steps, SessionReportStep{Type: step.StepType, Description: step.StepDescription, Status: status, Passed: passed, Reasoning: step.ValidationReasoning, Error: step.ErrorMessage})
 	}
 	return report, nil
+}
+
+var operationTitles = map[string]string{
+	"exec":              "Ran a command",
+	"file_read":         "Read a file",
+	"file_write":        "Wrote a file",
+	"file_stat":         "Inspected a file",
+	"process_list":      "Listed processes",
+	"process_inspect":   "Inspected a process",
+	"process_terminate": "Terminated a process",
+}
+
+// computerReportSteps returns the steps the session page lists for a computer: each command, file and process
+// operation, and each app session it hosted.
+func computerReportSteps(ctx context.Context, c *client, sessionID string, finished bool) ([]SessionReportStep, error) {
+	read := func(suffix string, into any) error {
+		r, err := c.send(ctx, http.MethodGet, "/api/v1/computer-runs/"+url.PathEscape(sessionID)+suffix, nil, true, 30*time.Second, false)
+		if err != nil {
+			return err
+		}
+		if r.status < 200 || r.status >= 300 {
+			return httpError(r)
+		}
+		return decode(r, into)
+	}
+	var run struct {
+		Steps []struct {
+			Kind             string `json:"kind"`
+			StartedAt        string `json:"started_at"`
+			Outcome          string `json:"outcome"`
+			ErrorCode        string `json:"error_code"`
+			ObservedExitCode *int   `json:"observed_exit_code"`
+			Summary          *struct {
+				ExitCode *int `json:"exit_code"`
+			} `json:"summary"`
+			CommandDisplay string `json:"command_display"`
+		} `json:"steps"`
+	}
+	var hosted struct {
+		Sessions []struct {
+			ID        string `json:"id"`
+			Platform  string `json:"platform"`
+			AppName   string `json:"app_name"`
+			Status    string `json:"status"`
+			CreatedAt string `json:"created_at"`
+		} `json:"sessions"`
+	}
+	if err := read("", &run); err != nil {
+		return nil, err
+	}
+	if err := read("/sessions", &hosted); err != nil {
+		return nil, err
+	}
+	type timedStep struct {
+		at   time.Time
+		step SessionReportStep
+	}
+	timed := []timedStep{}
+	for _, operation := range run.Steps {
+		outcome := operation.Outcome
+		if outcome == "" {
+			outcome = "started"
+		}
+		step := SessionReportStep{Type: operation.Kind, Description: operation.CommandDisplay, Status: "failed"}
+		if step.Description == "" {
+			step.Description = operationTitles[operation.Kind]
+		}
+		switch outcome {
+		case "succeeded":
+			step.Status, step.Passed = "passed", new(true)
+		case "failed", "timed_out":
+			step.Passed = new(false)
+		case "started":
+			step.Status = "running"
+			if finished {
+				step.Status, step.Error = "unknown", "no result recorded"
+			}
+		}
+		exitCode := operation.ObservedExitCode
+		if operation.Summary != nil && operation.Summary.ExitCode != nil {
+			exitCode = operation.Summary.ExitCode
+		}
+		if operation.ErrorCode != "" {
+			step.Error = operation.ErrorCode
+			if exitCode != nil && *exitCode != 0 {
+				step.Error += fmt.Sprintf(": exit code %d", *exitCode)
+			}
+		}
+		at, _ := time.Parse(time.RFC3339Nano, operation.StartedAt)
+		timed = append(timed, timedStep{at, step})
+	}
+	for _, session := range hosted.Sessions {
+		if session.ID == "" {
+			continue
+		}
+		platform := session.Platform
+		if platform == "" {
+			platform = "app"
+		}
+		description := platform + " session " + session.ID
+		if session.AppName != "" {
+			description += ": " + session.AppName
+		}
+		status := session.Status
+		if status == "" {
+			status = "unknown"
+		}
+		at, _ := time.Parse(time.RFC3339Nano, session.CreatedAt)
+		timed = append(timed, timedStep{at, SessionReportStep{Type: "app_session", Description: description, Status: status}})
+	}
+	sort.SliceStable(timed, func(i, j int) bool {
+		if timed[i].at.IsZero() || timed[j].at.IsZero() {
+			return !timed[i].at.IsZero() && timed[j].at.IsZero()
+		}
+		return timed[i].at.Before(timed[j].at)
+	})
+	steps := make([]SessionReportStep, len(timed))
+	for i, entry := range timed {
+		steps[i] = entry.step
+	}
+	return steps, nil
 }
