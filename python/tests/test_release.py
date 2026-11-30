@@ -31,7 +31,7 @@ class Opener:
         self.content = content
 
     def open(self, request: Request, *, timeout: int) -> Response:
-        assert request.full_url == "https://pypi.org/pypi/revyl-verify/0.7.0/json"
+        assert request.full_url == "https://pypi.org/pypi/revyl-verify/0.7.1/json"
         assert timeout == 30
         if isinstance(self.content, Exception):
             raise self.content
