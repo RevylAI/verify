@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { DEFAULT_BACKEND_URL, RevylClient } from '../api/client.js';
 import type { Platform } from '../api/types.js';
-import { missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath, type StoredRevylCredentials } from '../auth.js';
+import { missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath } from '../auth.js';
 import { VerifyError, errorMessage, isVerifyError } from '../errors.js';
 import { report, type SessionReport } from '../report.js';
 import { PACKAGE_NAME, VERSION } from '../version.js';
@@ -265,9 +265,8 @@ function reportText(result: SessionReport): string {
 
 async function logoutCommand(): Promise<number> {
   const path = revylCredentialsPath();
-  const stored = await readStoredCredentials(path).catch((error: unknown): StoredRevylCredentials => {
-    if ((error as { cause?: { code?: unknown } }).cause?.code) throw error;
-    return {};
+  const stored = await readStoredCredentials(path).catch((error: unknown): never => {
+    throw new VerifyError('AUTH_MISSING', `${errorMessage(error)} Verify can't revoke the API key it may hold, so nothing was removed. Delete the key in Revyl (Settings → API keys), then remove ${path}.`, { cause: error });
   });
   const envNote = process.env.REVYL_API_KEY?.trim() ? 'REVYL_API_KEY is still set in this environment, so Verify keeps using it.\n' : '';
   if (!stored) {
