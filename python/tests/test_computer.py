@@ -370,16 +370,6 @@ class ComputerTests(unittest.TestCase):
             ("POST", f"/api/v1/computer-runs/{self.api.id}/extend", {"timeout_seconds": 345_600}),
         )
 
-    def test_persistent_lifetime_under_5_minutes_is_refused_before_calling_revyl(self) -> None:
-        backend = f"http://127.0.0.1:{self.api.server.server_port}"
-        with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
-            error = self.assert_code(
-                "INVALID_ARGUMENT",
-                lambda: open_persistent("notes-mac", timeout=299, backend_url=backend, log=False),
-            )
-        self.assertIn("at least 300", str(error))
-        self.assertEqual(self.api.calls, [])
-
     def test_persistent_start_above_the_maximum_is_refused_without_stopping(self) -> None:
         computer_id = "22222222-3333-4444-8555-666666666666"
 

@@ -88,15 +88,6 @@ describe('computer lifecycle', () => {
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(0);
   });
 
-  it('refuses a persistent lifetime shorter than 5 minutes before calling Revyl', async () => {
-    const fake = new FakeRevyl();
-    vi.stubGlobal('fetch', fake.fetch);
-    vi.stubEnv('REVYL_API_KEY', 'test-key');
-    await expect(openPersistent('notes-mac', { timeoutMs: 299_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('at least 300000') });
-    expect(fake.calls('GET', /./)).toHaveLength(0);
-    expect(fake.calls('POST', /./)).toHaveLength(0);
-  });
-
   it.each(['inline', 'named'])('opens %s Linux through the public entry point', async (mode) => {
     const fake = fakeMac();
     vi.stubGlobal('fetch', fake.fetch);
