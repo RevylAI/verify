@@ -1070,6 +1070,20 @@ func TestComputerLifetimeAbove24HoursIsLeftToRevyl(t *testing.T) {
 	}
 }
 
+func TestPersistentLifetimeUnderFiveMinutesIsRefusedBeforeCallingRevyl(t *testing.T) {
+	f := newComputerFake(t, func(*fakeRevyl, http.ResponseWriter, *http.Request, map[string]any) bool { return false })
+	_, err := verify.OpenPersistent(context.Background(), "notes-mac", verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 299 * time.Second})
+	requireCode(t, err, verify.ErrInvalidArgument)
+	if !strings.Contains(err.Error(), "at least 5 minutes") {
+		t.Fatalf("wrong refusal: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) != 0 {
+		t.Fatalf("refused lifetime reached Revyl: %v", f.requests)
+	}
+}
+
 func TestPersistentStartAboveMaximumIsRefusedWithoutStop(t *testing.T) {
 	const id = "22222222-3333-4444-8555-666666666666"
 	f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
