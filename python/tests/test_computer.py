@@ -370,6 +370,16 @@ class ComputerTests(unittest.TestCase):
             ("POST", f"/api/v1/computer-runs/{self.api.id}/extend", {"timeout_seconds": 345_600}),
         )
 
+    def test_persistent_lifetime_under_6_5_minutes_is_refused_before_calling_revyl(self) -> None:
+        backend = f"http://127.0.0.1:{self.api.server.server_port}"
+        with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
+            error = self.assert_code(
+                "INVALID_ARGUMENT",
+                lambda: open_persistent("notes-mac", timeout=389, backend_url=backend, log=False),
+            )
+        self.assertIn("at least 390", str(error))
+        self.assertEqual(self.api.calls, [])
+
     def test_persistent_start_above_the_maximum_is_refused_without_stopping(self) -> None:
         computer_id = "22222222-3333-4444-8555-666666666666"
 
@@ -401,6 +411,31 @@ class ComputerTests(unittest.TestCase):
             [path for method, path, _ in self.api.calls if method == "POST"],
             [f"/api/v1/computer-runs/{computer_id}/start"],
         )
+
+    def test_persistent_start_too_short_for_revyl_names_its_minimum(self) -> None:
+        computer_id = "22222222-3333-4444-8555-666666666666"
+
+        def respond(method: str, path: str, body: Json) -> tuple[int, Json] | None:
+            if path.startswith("/api/v1/computer-runs/persistent?"):
+                computer: Json = {
+                    "computer_id": computer_id,
+                    "state": "stopped",
+                    "durable": True,
+                    "created_at": "2026-01-01T00:00:00Z",
+                }
+                return 200, {"computers": [computer], "total": 1}
+            if path.endswith("/start"):
+                return 422, {"detail": "invalid_request", "min_timeout_seconds": 600}
+            return None
+
+        self.api.override = respond
+        backend = f"http://127.0.0.1:{self.api.server.server_port}"
+        with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
+            error = self.assert_code(
+                "INVALID_ARGUMENT",
+                lambda: open_persistent(computer_id, timeout=390, backend_url=backend, log=False),
+            )
+        self.assertIn("timeout of at least 600", str(error))
 
     def test_output_validation(self) -> None:
         session = self.start()
