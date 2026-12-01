@@ -60,7 +60,9 @@ type OpenPersistentOptions struct {
 	// ID from ListSnapshots). If the computer already exists it opens as it is; check PersistentComputerSession.Created.
 	FromSnapshot string
 	// Timeout is how long this run may last before the computer stops itself (keeping its disk): whole seconds,
-	// at least 1 minute, otherwise ErrInvalidArgument. Revyl sets the maximum (24 hours today). Zero means 2 hours.
+	// at least 6m30s, since the computer starts saving its disk 3 minutes before it ends, after a start
+	// that can take 3.5 minutes, otherwise
+	// ErrInvalidArgument. Revyl sets the maximum (24 hours today). Zero means 2 hours.
 	// Not applied when the computer was already running. Same as Target.Timeout for Open.
 	Timeout time.Duration
 	// Inference is used only when this call creates the computer: run it on Macs whose own vision model is loaded, as
@@ -278,8 +280,8 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 	if options.FromSnapshot != "" && !persistentNamePattern.MatchString(options.FromSnapshot) {
 		return nil, false, failure(ErrInvalidArgument, "FromSnapshot takes a snapshot name or ID from ListSnapshots.")
 	}
-	if options.Timeout != 0 && (options.Timeout%time.Second != 0 || options.Timeout < time.Minute) {
-		return nil, false, failure(ErrInvalidArgument, "Timeout must be whole seconds, at least 1 minute; Revyl sets the maximum.")
+	if options.Timeout != 0 && (options.Timeout%time.Second != 0 || options.Timeout < 390*time.Second) {
+		return nil, false, failure(ErrInvalidArgument, "Timeout must be whole seconds, at least 6m30s (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets the maximum.")
 	}
 	startTimeout := options.StartTimeout
 	if startTimeout == 0 {
@@ -715,6 +717,14 @@ func persistentCall(ctx context.Context, c *client, method, path string, body an
 	}
 	if r.status == http.StatusConflict && detail == "lifetime_unsupported" {
 		return r, lifetimeUnsupported(r, false)
+	}
+	if detail == "invalid_request" {
+		var refusal struct {
+			Min int `json:"min_timeout_seconds"`
+		}
+		if json.Unmarshal(r.body, &refusal) == nil && refusal.Min > 0 {
+			return r, &Error{Code: ErrInvalidArgument, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl refused this persistent computer's lifetime as too short; pass a Timeout of at least %s.", time.Duration(refusal.Min)*time.Second)}
+		}
 	}
 	if detail == "computer_not_enabled" {
 		if upgrade := macUpgradeMessage(r); upgrade != "" {

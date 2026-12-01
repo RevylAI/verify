@@ -178,8 +178,10 @@ def open_persistent(
     is; check ``created``.
 
     timeout: how long this run may last before the computer stops itself (keeping its disk), in
-    whole seconds, at least 60. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not
-    applied when the computer was already running. Same as Target("mac", timeout=...).
+    whole seconds, at least 390, since it starts saving its disk 3 minutes before it ends, after a
+    start that can take 3.5 minutes. Revyl
+    sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was
+    already running. Same as Target("mac", timeout=...).
 
     inference: used only when this call creates the computer: run it on Macs whose own vision
     model is loaded, as Target("mac", inference=True) does, so validation() and extract() work on
@@ -214,11 +216,13 @@ def open_persistent(
     if from_snapshot is not None:
         _check_snapshot(from_snapshot, "from_snapshot")
     if timeout is not None and (
-        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 60
+        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 390
     ):
         raise VerifyError(
             "INVALID_ARGUMENT",
-            "timeout must be whole seconds, at least 60; Revyl sets the maximum.",
+            "timeout must be whole seconds, at least 390 (a persistent computer starts saving its "
+            "disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets "
+            "the maximum.",
         )
     if not isinstance(inference, bool):
         raise VerifyError("INVALID_ARGUMENT", "inference must be True or False.")
@@ -653,6 +657,15 @@ def _call(
         return response
     if response.status == 409 and detail == "lifetime_unsupported":
         raise lifetime_unsupported_error(response)
+    if detail == "invalid_request":
+        minimum = _min_timeout_seconds(response)
+        if minimum is not None:
+            raise VerifyError(
+                "INVALID_ARGUMENT",
+                "Revyl refused this persistent computer's lifetime as too short; pass "
+                f"timeout of at least {minimum}.",
+                http_status=response.status,
+            )
     upgrade = mac_upgrade_message(response) if detail == "computer_not_enabled" else None
     if upgrade is not None:
         raise VerifyError(
@@ -799,6 +812,16 @@ def _detail(response: Response) -> str | None:
     except VerifyError:
         return None
     return detail if isinstance(detail, str) else None
+
+
+def _min_timeout_seconds(response: Response) -> int | None:
+    try:
+        minimum = obj(response.json()).get("min_timeout_seconds")
+    except VerifyError:
+        return None
+    if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum <= 0:
+        return None
+    return minimum
 
 
 def _computer_not_found(reference: str) -> VerifyError:

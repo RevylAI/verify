@@ -24,7 +24,7 @@ export type PersistentOptions = Pick<OpenOptions, 'log' | 'backendUrl' | 'appUrl
 export interface PersistentOpenOptions extends PersistentOptions {
   /** Only when this call creates the computer: start its disk as this snapshot's (a name or ID from listSnapshots()). If the computer already exists it opens as it is; check `created`. */
   fromSnapshot?: string;
-  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 60000. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
+  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 390000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
   timeoutMs?: number;
   /**
    * Only when this call creates the computer: run it on Macs whose own vision model is loaded, as open({ platform: 'mac', inference: true })
@@ -209,7 +209,7 @@ export async function openPersistent(name: string, options: PersistentOpenOption
   if (options.fromSnapshot !== undefined) checkSnapshotReference(options.fromSnapshot, 'fromSnapshot');
   if (options.inference !== undefined && typeof options.inference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'inference must be true or false.');
   if (options.withoutInference !== undefined && typeof options.withoutInference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'withoutInference must be true or false.');
-  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs % 1_000 !== 0 || options.timeoutMs < 60_000)) throw new VerifyError('INVALID_ARGUMENT', 'timeoutMs must be whole seconds, at least 60000; Revyl sets the maximum.');
+  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs % 1_000 !== 0 || options.timeoutMs < 390_000)) throw new VerifyError('INVALID_ARGUMENT', 'timeoutMs must be whole seconds, at least 390000 (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets the maximum.');
   const startTimeout = options.startTimeout ?? 900_000;
   if (!Number.isInteger(startTimeout) || startTimeout < 10_000 || startTimeout > 1_800_000) throw new VerifyError('INVALID_ARGUMENT', 'startTimeout must be an integer from 10000 to 1800000 ms.');
   const { client, log } = await connect(options);
@@ -376,6 +376,11 @@ async function call(client: RevylClient, method: 'GET' | 'POST' | 'DELETE', path
   if (detail && options.accept?.includes(detail)) return response;
   if (response.status === 409 && detail === 'lifetime_unsupported') throw lifetimeUnsupportedError(response);
   const refusal = { httpStatus: response.status };
+  if (detail === 'invalid_request') {
+    let minimum: unknown;
+    try { minimum = (JSON.parse(new TextDecoder().decode(response.body)) as { min_timeout_seconds?: unknown } | null)?.min_timeout_seconds; } catch {}
+    if (typeof minimum === 'number' && Number.isInteger(minimum) && minimum > 0) throw new VerifyError('INVALID_ARGUMENT', `Revyl refused this persistent computer's lifetime as too short; pass timeoutMs of at least ${minimum * 1_000}.`, refusal);
+  }
   const upgrade = detail === 'computer_not_enabled' ? macUpgradeMessage(response) : undefined;
   if (upgrade) throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', upgrade, { ...refusal, reason: 'upgrade_required' });
   const known = detail ? REFUSALS[detail] : undefined;

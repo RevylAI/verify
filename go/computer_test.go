@@ -1070,6 +1070,40 @@ func TestComputerLifetimeAbove24HoursIsLeftToRevyl(t *testing.T) {
 	}
 }
 
+func TestPersistentLifetimeUnderSixAndAHalfMinutesIsRefusedBeforeCallingRevyl(t *testing.T) {
+	f := newComputerFake(t, func(*fakeRevyl, http.ResponseWriter, *http.Request, map[string]any) bool { return false })
+	_, err := verify.OpenPersistent(context.Background(), "notes-mac", verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 389 * time.Second})
+	requireCode(t, err, verify.ErrInvalidArgument)
+	if !strings.Contains(err.Error(), "at least 6m30s") {
+		t.Fatalf("wrong refusal: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) != 0 {
+		t.Fatalf("refused lifetime reached Revyl: %v", f.requests)
+	}
+}
+
+func TestPersistentStartTooShortForRevylNamesItsMinimum(t *testing.T) {
+	const id = "22222222-3333-4444-8555-666666666666"
+	f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+		switch {
+		case r.Method == "GET" && r.URL.Path == computerPath+"/persistent":
+			writeJSON(w, 200, map[string]any{"computers": []any{map[string]any{"computer_id": id, "state": "stopped", "durable": true, "created_at": "2026-01-01T00:00:00Z"}}, "total": 1})
+		case r.Method == "POST" && r.URL.Path == computerPath+"/"+id+"/start":
+			writeJSON(w, 422, map[string]any{"detail": "invalid_request", "min_timeout_seconds": 600})
+		default:
+			return false
+		}
+		return true
+	})
+	_, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 390 * time.Second})
+	requireCode(t, err, verify.ErrInvalidArgument)
+	if !strings.Contains(err.Error(), "Timeout of at least 10m0s") {
+		t.Fatalf("wrong refusal: %v", err)
+	}
+}
+
 func TestPersistentStartAboveMaximumIsRefusedWithoutStop(t *testing.T) {
 	const id = "22222222-3333-4444-8555-666666666666"
 	f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
