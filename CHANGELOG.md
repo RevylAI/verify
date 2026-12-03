@@ -13,6 +13,7 @@ Released together with Python 0.7.1 and Go v0.8.1: the three are the same releas
 - `openPersistent()` needs a `timeoutMs` of at least 390000 (Python `open_persistent(timeout=)` at least 390, Go `OpenPersistentOptions.Timeout` at least 6m30s) and throws `INVALID_ARGUMENT` below it, matching Revyl, which now refuses a shorter persistent lifetime with `invalid_request` and `min_timeout_seconds`; Verify names that minimum when Revyl sends it. A persistent computer starts saving its disk 3 minutes before its lifetime ends, after a start that can take 3.5 minutes, so a shorter run could end before it finished starting. Lifetimes on other computers, and `extend()`, still need at least 60000.
 - The release link gate (`npm run check:links`) also reads every page in docs.revyl.com's `llms.txt` and checks its Verify pins: a page may pin this checkout's version or, before it is published, the release before it. With `--release`, as the release workflows run it, any other pin fails the gate; otherwise it's a warning. It missed the `verify-in-macos-job` cookbook's `@revyl/verify@0.7.0` because it only read this repository's files. The three guides docs.revyl.com now publishes are checked there instead of through their local copies.
 - `close()` on a computer whose Mac hasn't confirmed its release yet waits for it instead of throwing `ACTION_UNCERTAIN`. When the stop answers `stopped` with release `unknown` before the computer's lifetime ends, Revyl is still retrying the release, so `close()` re-reads the report every second for up to 60 seconds and resolves once it is confirmed. Still unconfirmed after that, it throws the new `RELEASE_PENDING`, and calling `close()` again sends the stop again and checks. After the lifetime ends, or on `owner_lost`, an unconfirmed release still throws `ACTION_UNCERTAIN`. This matches `revyl computer stop`, which exits 75 in the same case.
+- `exec()` says when Revyl cut a command's output: the result has `outputTruncated`, `true` when Revyl kept only the first 1 MiB of stdout and stderr combined, and `stdoutByteCount` and `stderrByteCount`, how many bytes the command wrote to each stream, when Revyl sends them. Older backends don't say, so there `outputTruncated` is `true` when exactly 1 MiB came back. Before, a cut output looked complete.
 - Every example pins `@revyl/verify` 0.9.1.
 
 ## Go 0.8.1 (unreleased)
@@ -24,6 +25,7 @@ To be published as the `go/v0.8.1` tag. Same release as TypeScript 0.9.1.
 - `computer.Open` returns an iOS session once its app's first screen has drawn: `app_ready` on hosts that report it, otherwise a non-blank screenshot that holds still across two reads, bounded at 30 seconds, as in TypeScript 0.9.1.
 - `Target.Timeout`, `OpenPersistentOptions.Timeout` and `Extend` no longer refuse more than 24 hours; they still need whole seconds of at least 1 minute, and Revyl sets the maximum (24 hours today); above it `Open`, `OpenPersistent` and `Extend` return `ErrNotAvailableOnPlatform` with `lifetime_unsupported`, as in TypeScript 0.9.1.
 - `Close` on a computer whose Mac hasn't confirmed its release yet waits up to a minute for it and returns the new `ErrReleasePending` if it is still unconfirmed; the next `Close` checks again, as in TypeScript 0.9.1.
+- `ExecResult` has `OutputTruncated` and `StdoutByteCount`/`StderrByteCount` (`*int64`, nil when Revyl doesn't say), as in TypeScript 0.9.1.
 - `verify.Version` and the `User-Agent` report 0.8.1.
 
 ## Python 0.7.1 (unreleased)
@@ -36,6 +38,7 @@ Same release as TypeScript 0.9.1.
 - `close()` on a computer whose Mac hasn't confirmed its release yet waits up to 60 seconds for it and raises the new `RELEASE_PENDING` if it is still unconfirmed; calling `close()` again checks again, as in TypeScript 0.9.1.
 - The API key browser sign-in creates is named `Verify (<project directory>, <YYYY-MM-DD>)` instead of the host name.
 - `Target(platform="mac", timeout=...)`, `open_persistent(timeout=...)` and `extend()` no longer refuse more than 86400 seconds; they still need whole seconds of at least 60, and Revyl sets the maximum (24 hours today); above it `open()`, `open_persistent()` and `extend()` raise `NOT_AVAILABLE_ON_PLATFORM` with `lifetime_unsupported`, as in TypeScript 0.9.1.
+- `ExecResult` has `output_truncated` and `stdout_byte_count`/`stderr_byte_count` (`None` when Revyl doesn't say), as in TypeScript 0.9.1.
 - `revyl_verify.__version__` and the `User-Agent` report 0.7.1.
 
 ## 0.9.0 (unreleased)

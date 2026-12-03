@@ -214,6 +214,9 @@ export interface ComputerExecResult {
   exit_code: number;
   stdout?: string;
   stderr?: string;
+  output_truncated?: boolean | null;
+  stdout_byte_count?: number | null;
+  stderr_byte_count?: number | null;
 }
 
 export type ComputerResult =

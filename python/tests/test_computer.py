@@ -448,6 +448,31 @@ class ComputerTests(unittest.TestCase):
             )
         self.assertIn("timeout of at least 600", str(error))
 
+    def test_exec_reports_truncated_output(self) -> None:
+        session = self.start()
+        fixture_path = Path(__file__).parent / "fixtures/computer-contract.json"
+        fixture = obj(Response(200, fixture_path.read_bytes()).json())
+        one_mib = base64.b64encode(b"x" * 1_048_576).decode()
+        cases: list[tuple[dict[str, Json], tuple[bool, int | None, int | None]]] = [
+            (obj(fixture["truncatedExec"]), (True, 5_242_880, 0)),
+            (
+                {
+                    "outcome": "succeeded",
+                    "result": {"kind": "exec", "exit_code": 0, "stdout": one_mib},
+                },
+                (True, None, None),
+            ),
+            (obj(fixture["exec"]), (False, None, None)),
+        ]
+        for execution, expected in cases:
+            with self.subTest(expected=expected):
+                self.api.execution = execution
+                result = session.exec(["true"])
+                self.assertEqual(
+                    (result.output_truncated, result.stdout_byte_count, result.stderr_byte_count),
+                    expected,
+                )
+
     def test_output_validation(self) -> None:
         session = self.start()
         invalid_results: list[dict[str, Json]] = [
@@ -461,6 +486,9 @@ class ComputerTests(unittest.TestCase):
                 "stdout": base64.b64encode(b"x" * 1_048_576).decode(),
                 "stderr": "eA==",
             },
+            {"kind": "exec", "exit_code": 0, "output_truncated": "yes"},
+            {"kind": "exec", "exit_code": 0, "stdout_byte_count": -1},
+            {"kind": "exec", "exit_code": 0, "stderr_byte_count": 1.5},
         ]
         for result in invalid_results:
             self.api.execution = {"outcome": "succeeded", "result": result}

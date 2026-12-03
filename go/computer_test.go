@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -637,6 +638,39 @@ func TestComputerInvalidInputs(t *testing.T) {
 	}
 }
 
+func TestComputerExecReportsTruncatedOutput(t *testing.T) {
+	five, zero := int64(5242880), int64(0)
+	for _, tc := range []struct {
+		name      string
+		execution func(*fakeRevyl) map[string]any
+		want      verify.ExecResult
+	}{
+		{"revyl-says", func(f *fakeRevyl) map[string]any { return f.fixture("truncatedExec") }, verify.ExecResult{OutputTruncated: true, StdoutByteCount: &five, StderrByteCount: &zero}},
+		{"older-backend-exactly-1MiB", func(*fakeRevyl) map[string]any {
+			return operationResult(map[string]any{"kind": "exec", "exit_code": 0, "stdout": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 1048576))})
+		}, verify.ExecResult{OutputTruncated: true}},
+		{"not-cut", func(f *fakeRevyl) map[string]any { return f.fixture("exec") }, verify.ExecResult{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+				if !strings.HasSuffix(r.URL.Path, "/operations") {
+					return false
+				}
+				writeComputerOperation(f, w, body, tc.execution(f))
+				return true
+			})
+			s := f.open(verify.Target{Platform: verify.Mac})
+			got, err := s.Exec(context.Background(), []string{"true"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.OutputTruncated != tc.want.OutputTruncated || !reflect.DeepEqual(got.StdoutByteCount, tc.want.StdoutByteCount) || !reflect.DeepEqual(got.StderrByteCount, tc.want.StderrByteCount) {
+				t.Fatalf("exec result = %+v, want truncation %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestComputerBinaryAndMalformedResponses(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -653,6 +687,9 @@ func TestComputerBinaryAndMalformedResponses(t *testing.T) {
 		{"wrong-byte-count", "write", map[string]any{"kind": "file_write", "byte_count": 2}, verify.ErrAPI},
 		{"negative-size", "stat", map[string]any{"kind": "file_stat", "file_kind": "file", "size_bytes": -1}, verify.ErrAPI},
 		{"fractional-size", "stat", map[string]any{"kind": "file_stat", "file_kind": "file", "size_bytes": 0.5}, verify.ErrAPI},
+		{"truncated-flag-type", "exec", map[string]any{"kind": "exec", "exit_code": 0, "output_truncated": "yes"}, verify.ErrAPI},
+		{"negative-stdout-count", "exec", map[string]any{"kind": "exec", "exit_code": 0, "stdout_byte_count": -1}, verify.ErrAPI},
+		{"fractional-stderr-count", "exec", map[string]any{"kind": "exec", "exit_code": 0, "stderr_byte_count": 1.5}, verify.ErrAPI},
 		{"unconfirmed-terminate", "terminate", map[string]any{"kind": "process_terminate", "termination": "unknown"}, verify.ErrAPI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
