@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.2 (unreleased)
+
+Released together with Python 0.7.2 and Go v0.8.2: the three are the same release, with the same features.
+
+- A script that closes its session in `finally`, as every example does, now prints a failure as the docs say: a `CODE: message` line, such as `VALIDATION_FAILED: Validation failed: "…". <Revyl's reason> See <session link>`, and exit code 1. Before, `close()` removed Verify's uncaught-error handler along with the last session, so Node printed its own dump of the `VerifyError` (the throwing line, a stack, the error's fields and the Node.js version) with the code buried in it. The handler now stays installed after the last session closes, as before only when nothing else listens for uncaught errors, and it steps aside for a handler the app adds later; an error that isn't a `VerifyError` still prints with its stack. Python and Go already printed the code: an uncaught `VerifyError` ends a Python traceback with `VerifyError: CODE: message`, and a Go `*verify.Error` prints as `CODE: message`.
+- `openPersistent()` needs a `timeoutMs` of at least 390000 (Python `open_persistent(timeout=)` at least 390, Go `OpenPersistentOptions.Timeout` at least 6m30s) and throws `INVALID_ARGUMENT` below it, matching Revyl, which now refuses a shorter persistent lifetime with `invalid_request` and `min_timeout_seconds`; Verify names that minimum when Revyl sends it. A persistent computer starts saving its disk 3 minutes before its lifetime ends, after a start that can take 3.5 minutes, so a shorter run could end before it finished starting. Lifetimes on other computers, and `extend()`, still need at least 60000.
+- Every example pins `@revyl/verify` 0.9.2.
+
+## Go 0.8.2 (unreleased)
+
+To be published as the `go/v0.8.2` tag. Same release as TypeScript 0.9.2.
+
+- `OpenPersistent` needs an `OpenPersistentOptions.Timeout` of at least 6m30s and returns `ErrInvalidArgument` below it, as in TypeScript 0.9.2.
+- `verify.Version` and the `User-Agent` report 0.8.2.
+
+## Python 0.7.2 (unreleased)
+
+Same release as TypeScript 0.9.2.
+
+- `open_persistent(timeout=)` needs at least 390 seconds and raises `INVALID_ARGUMENT` below it, as in TypeScript 0.9.2.
+- `revyl_verify.__version__` and the `User-Agent` report 0.7.2.
+
 ## 0.9.1 (unreleased)
 
 Released together with Python 0.7.1 and Go v0.8.1: the three are the same release, with the same features. It fixes what a pass over every Verify user journey found.
@@ -10,7 +32,6 @@ Released together with Python 0.7.1 and Go v0.8.1: the three are the same releas
 - The API key that browser sign-in (`init`, `login` or a first `open()`) creates is named `Verify (<project directory>, <YYYY-MM-DD>)` instead of the computer's host name, and the sign-in request sends `X-Revyl-Client: verify`, so Revyl can show the approval page as Verify's.
 - `npx @revyl/verify logout` revokes that API key in Revyl before it deletes `~/.revyl/credentials.json`, and says so; a key already revoked or deleted is fine. When Revyl can't revoke it, `logout` exits 1 and removes nothing, so running it again works. A key the file holds that no browser sign-in created is left alone, as before, and the message says it still works.
 - Computer lifetimes have no client-side maximum: `timeoutMs` on a Mac or Linux target, `openPersistent()` and `extend()` still need whole seconds of at least 60000, and Revyl sets the maximum (24 hours today), so a raised server maximum works without an SDK upgrade. Above it, `open()`, `openPersistent()` and `extend()` throw `NOT_AVAILABLE_ON_PLATFORM` with reason `lifetime_unsupported` and the longest Revyl accepts; `openPersistent()` treats it as a refusal and doesn't stop the computer again. Verify used to refuse anything over 86400000 ms itself.
-- `openPersistent()` needs a `timeoutMs` of at least 390000 (Python `open_persistent(timeout=)` at least 390, Go `OpenPersistentOptions.Timeout` at least 6m30s) and throws `INVALID_ARGUMENT` below it, matching Revyl, which now refuses a shorter persistent lifetime with `invalid_request` and `min_timeout_seconds`; Verify names that minimum when Revyl sends it. A persistent computer starts saving its disk 3 minutes before its lifetime ends, after a start that can take 3.5 minutes, so a shorter run could end before it finished starting. Lifetimes on other computers, and `extend()`, still need at least 60000.
 - The release link gate (`npm run check:links`) also reads every page in docs.revyl.com's `llms.txt` and checks its Verify pins: a page may pin this checkout's version or, before it is published, the release before it. With `--release`, as the release workflows run it, any other pin fails the gate; otherwise it's a warning. It missed the `verify-in-macos-job` cookbook's `@revyl/verify@0.7.0` because it only read this repository's files. The three guides docs.revyl.com now publishes are checked there instead of through their local copies.
 - Every example pins `@revyl/verify` 0.9.1.
 
