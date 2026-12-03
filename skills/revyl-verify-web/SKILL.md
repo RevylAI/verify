@@ -5,7 +5,9 @@ description: Use after you change a website or web app, to prove the change work
 
 # Verify a web change
 
-Open the changed page in a Revyl cloud browser, do what a user would do, and check what the page shows. The `revyl-verify` skill covers setup and credentials (`npx @revyl/verify whoami`); this one is the web workflow. Sessions are billed: the user asking you to check the change is the go-ahead for the sessions it needs.
+Open the changed page in a Revyl cloud browser, do what a user would do, and check what the page shows. Sessions are billed: the user asking you to check the change is the go-ahead for the sessions it needs.
+
+**Before you start:** Node.js 22.18 or later runs a `.mts` script directly; install Verify with `npm install -D @revyl/verify`. It signs in with `REVYL_API_KEY`, or with the login `npx @revyl/verify login` saves; `npx @revyl/verify whoami` checks that and starts nothing. Never print or commit the key.
 
 ## 1. Get a URL Revyl can open
 
@@ -65,6 +67,8 @@ try {
 - A Playwright assertion that fails is a fail too, when it checks the change.
 
 ## Report one verdict
+
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure ends the script with a last line `CODE: message` and a non-zero exit, so checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 

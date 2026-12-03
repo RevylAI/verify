@@ -5,7 +5,9 @@ description: Use after you change an iOS or Android app, to prove the change wor
 
 # Verify an iOS or Android change
 
-Install the changed build on a Revyl cloud iOS simulator or Android emulator, do what a user would do to reach the change, and check the screen. The `revyl-verify` skill covers setup and credentials (`npx @revyl/verify whoami`); this one is the mobile workflow. Sessions are billed: the user asking you to check the change is the go-ahead for the sessions it needs.
+Install the changed build on a Revyl cloud iOS simulator or Android emulator, do what a user would do to reach the change, and check the screen. Sessions are billed: the user asking you to check the change is the go-ahead for the sessions it needs.
+
+**Before you start:** Node.js 22.18 or later runs a `.mts` script directly; install Verify with `npm install -D @revyl/verify`. It signs in with `REVYL_API_KEY`, or with the login `npx @revyl/verify login` saves; `npx @revyl/verify whoami` checks that and starts nothing. Never print or commit the key.
 
 ## 1. Try the script on Settings first
 
@@ -24,7 +26,7 @@ try {
 }
 ```
 
-On Android, open `{ platform: 'android', app: { bundleId: 'com.android.settings' } }` and use `instruction('Open About phone, then scroll or navigate until the Android version is visible')`.
+On Android, save it as `verify/check-android.mts`, open `{ platform: 'android', app: { bundleId: 'com.android.settings' } }`, and use `instruction('Open About phone, then scroll or navigate until the Android version is visible')` and `validation('The screen shows the Android version')`.
 
 ## 2. Put the changed build on Revyl
 
@@ -63,6 +65,8 @@ try {
 - To check iOS and Android in one run, open both targets in parallel; see the guide below.
 
 ## Report one verdict
+
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure ends the script with a last line `CODE: message` and a non-zero exit, so checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 

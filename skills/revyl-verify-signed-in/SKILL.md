@@ -5,7 +5,9 @@ description: Use when the change you need to verify sits behind a sign-in, on th
 
 # Verify a signed-in flow
 
-A session profile is a script in the project that Revyl runs while a session starts, before your first step. It signs a test user in and hands the session its cookies and first page, so your steps test the change, not the login form. The `revyl-verify` skill covers setup and credentials; the `revyl-verify-web` and `revyl-verify-ios-android` skills cover the steps.
+A session profile is a script in the project that Revyl runs while a session starts, before your first step. It signs a test user in and hands the session its cookies and first page, so your steps test the change, not the login form. The `revyl-verify-web` and `revyl-verify-ios-android` skills cover the steps after sign-in.
+
+**Before you start:** Node.js 22.18 or later runs a `.mts` script directly; install Verify with `npm install -D @revyl/verify`. It signs in with `REVYL_API_KEY`, or with the login `npx @revyl/verify login` saves; `npx @revyl/verify whoami` checks that and starts nothing. Never print or commit the key.
 
 Never put a password, key or customer data in step text, `type()` calls or a committed script: step text is sent to Revyl and printed.
 
@@ -78,6 +80,8 @@ try {
 - Profiles run on web, iOS, Android and cloud Mac sessions. A session opened inside a Mac with `mac.open()` takes no profile.
 
 ## Report one verdict
+
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure ends the script with a last line `CODE: message` and a non-zero exit, so checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 

@@ -5,7 +5,8 @@ description: Use when a change needs a Mac to verify: a web page in Safari, a ma
 
 # Verify on a cloud Mac
 
-`open({ platform: 'mac' })` gives you a whole Revyl cloud Mac: run programs with `exec()`, read and write files, click and type by description, and, on a Mac opened with `inference: true`, check the screen in a sentence with `validation()`. The `revyl-verify` skill covers setup and credentials.
+`open({ platform: 'mac' })` gives you a whole Revyl cloud Mac: run programs with `exec()`, read and write files, click and type by description, and, on a Mac opened with `inference: true`, check the screen in a sentence with `validation()`. 
+**Before you start:** Node.js 22.18 or later runs a `.mts` script directly; install Verify with `npm install -D @revyl/verify`. It signs in with `REVYL_API_KEY`, or with the login `npx @revyl/verify login` saves; `npx @revyl/verify whoami` checks that and starts nothing. Never print or commit the key.
 
 Cloud Macs, local inference and persistent computers come with paid Revyl plans. Starting a Mac is billed by the minute: ask the user before you start one, unless they asked you to check something on a Mac. If Revyl refuses with `upgrade_required`, `inference_not_enabled` or `persistent_computers_not_enabled`, tell the user their organization's plan needs an upgrade; don't retry.
 
@@ -34,8 +35,9 @@ try {
 
 ## The calls a Mac has
 
-- **Commands:** `exec(['program', 'arg'])` takes an argument array, not a shell line; for a shell, `exec(['/bin/zsh', '-lc', '…'])`. It throws `COMMAND_FAILED` on a non-zero exit unless you pass `{ check: false }`, and returns `{ exitCode, stdout, stderr }`. One command runs up to 5 minutes (`{ timeout: 300_000 }`).
+- **Commands:** `exec(['program', 'arg'])` takes an argument array, not a shell line; for a shell, `exec(['/bin/zsh', '-lc', '…'])`. It runs in the Mac's workspace folder, where `writeFile()` puts files. It throws `COMMAND_FAILED` on a non-zero exit unless you pass `{ check: false }`, and returns `{ exitCode, stdout, stderr }`. One command runs up to 5 minutes (`{ timeout: 300_000 }`).
 - **Files:** `writeFile('notes.txt', text)` (up to 64 KiB) and `readFile('notes.txt')` (the first 1 MiB), by paths relative to the Mac's workspace, which is also `$HOME` for commands. Not `~/notes.txt` or `/Users/...`.
+- **Screenshots:** `screenshot({ path })` saves on your machine, creating folders as needed.
 - **Screen:** `tap({ target: 'the Save button' })` and `type({ target: 'the search field' }, text)` find what you describe on a fresh screenshot and click it, in several seconds. They can click a look-alike, so check the point `tap()` returns or take a screenshot after. `pressKey('s', { modifiers: ['meta'] })` is Command-S.
 - **Checks:** `validation()` and `extract()` need `inference: true`; the Mac's own model answers them with no per-check fee. `instruction()` doesn't exist on a Mac: act with `tap`, `type`, `pressKey` and `exec`.
 - **Apps inside the Mac:** `mac.open({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } })` opens an iOS simulator inside the Mac, with `instruction()` and `validation()` as on any iOS session; an iOS or web build takes `app: { appId, buildId }` of a build already in Revyl. On an inference Mac, its validations and single taps run on the Mac's model first. Close it before the Mac.
@@ -44,10 +46,12 @@ try {
 
 Get the code or build onto the Mac with `exec`, such as `exec(['git', 'clone', '--depth', '1', '<public repo url>', 'app'])` or `exec(['curl', '-fsSLo', 'app.zip', '<https url>'])`, then build and run it there. Never put a token or password in a command or file.
 
-- When the change is in output, the check is an assertion on `exec()` or `readFile()`, such as `if (!run.stdout.includes('Saved')) throw new Error(...)`, or a command that exits non-zero on failure, such as the project's test command.
-- When the change is on screen, open the Mac with `inference: true`, start the app with `exec(['open', 'MyApp.app'])`, act with `tap` and `type`, and check with `validation()`. Without inference, save a `screenshot()` and look at it yourself; that alone isn't a pass.
+- When the change is in output, run the command that is your check with `{ check: false }` and assert on its result yourself, such as `if (run.exitCode !== 0 || !run.stdout.includes('Saved')) throw new Error('Check failed: ' + run.stdout)`. Then a failed check reads as a fail, while a setup command's `COMMAND_FAILED` reads as inconclusive.
+- When the change is on screen, open the Mac with `inference: true`, start the app with `exec(['open', 'MyApp.app'])` (to open a system app on a new document, write an empty file and open it: `writeFile('notes.txt', '')`, then `exec(['open', '-a', 'TextEdit', 'notes.txt'])`), act with `tap` and `type`, and check with `validation()`. Without inference, save a `screenshot()` and look at it yourself; that alone isn't a pass.
 
 ## Report one verdict
+
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure ends the script with a last line `CODE: message` and a non-zero exit, so checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 
