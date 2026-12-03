@@ -659,6 +659,9 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     [{ outcome: 'failed', error_code: 'access_denied' }, 'ACCESS_DENIED'],
     [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed' }, 'TIMEOUT'],
     [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'unknown' }, 'ACTION_UNCERTAIN'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: true }, 'NOT_STARTED'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: false }, 'TIMEOUT'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: 'yes' }, 'API_ERROR'],
     [{ outcome: 'unknown', error_code: 'lost_ack', termination: 'unknown' }, 'ACTION_UNCERTAIN'],
   ])('maps execution %j to %s', async (execution, code) => {
     const fake = result(fakeMac(), execution);

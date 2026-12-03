@@ -990,6 +990,7 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 					Outcome     string          `json:"outcome"`
 					ErrorCode   string          `json:"error_code"`
 					Termination string          `json:"termination"`
+					Queued      *bool           `json:"queued"`
 					Result      *computerResult `json:"result"`
 				} `json:"execution"`
 			}
@@ -1038,6 +1039,9 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 				}
 				if execution.Termination != "confirmed" {
 					return result, invalidComputerResponse()
+				}
+				if execution.Queued != nil && *execution.Queued {
+					return result, failure(ErrNotStarted, fmt.Sprintf("Computer %s never started: the computer stayed busy with other operations for its whole timeout, so nothing ran. It is safe to retry, with a longer timeout or after the running command ends. See %s", kind, s.viewer))
 				}
 				return result, failure(ErrTimeout, fmt.Sprintf("Computer %s timed out; termination was confirmed. See %s", kind, s.viewer))
 			case "unknown":
