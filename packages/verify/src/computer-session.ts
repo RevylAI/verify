@@ -119,7 +119,7 @@ export class ComputerSession implements Session {
         if (!plan) break;
         if (!profile) throw profileNotReportedError(this.platform, this.viewerUrl);
         if (profile.status === 'succeeded') break;
-      } else if (report.state !== 'starting') {
+      } else if (report.state !== 'starting' && !(await this.startContinues(signal))) {
         const reason = report.failure_reason === 'no_host' ? ' No host claimed the start within the 120-second unclaimed-start window.' : report.failure_reason === 'device_limit' ? ` ${COMPUTER_CAPACITY}` : '';
         throw new VerifyError('SESSION_START_FAILED', `The ${this.target} computer ended before it was ready (${report.state}).${reason} See ${this.viewerUrl}`);
       }
@@ -128,6 +128,11 @@ export class ComputerSession implements Session {
     }
     this.screenReadyUntilMs = Date.now() + 30_000;
     this.log('ready');
+  }
+
+  /** Whether a computer whose run ended before it was ready is still starting, on a run Revyl started to replace it. */
+  protected async startContinues(_signal: AbortSignal): Promise<boolean> {
+    return false;
   }
 
   get closed(): boolean {
