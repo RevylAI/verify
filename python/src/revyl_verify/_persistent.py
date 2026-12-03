@@ -46,6 +46,7 @@ _REFUSED_START_CODES: frozenset[str] = frozenset(
     }
 )
 _SAVE_WAIT_SECONDS = 600.0
+_RESTART_GRACE_SECONDS = 5.0
 _STATES = ("starting", "running", "stopping", "stopped")
 
 PersistentComputerState = Literal["starting", "running", "stopping", "stopped"]
@@ -328,7 +329,9 @@ def open_persistent(
         track(session)
         report = session._report(response)
         while report["state"] != "active":
-            if report["state"] != "starting":
+            if report["state"] != "starting" and not _start_continues(
+                client, computer_id, deadline
+            ):
                 raise VerifyError(
                     "SESSION_START_FAILED",
                     f"{name} ended before it was ready ({report['state']}). Call "
@@ -608,6 +611,17 @@ def _read_status(client: Client, computer_id: str, deadline: Deadline) -> Persis
         "persistent"
     )
     return None if persistent is None else _to_computer(persistent)
+
+
+def _start_continues(client: Client, computer_id: str, deadline: Deadline) -> bool:
+    """Whether a computer whose run ended before it was ready is still starting, on a run Revyl
+    started to replace it. An older Revyl backend stops the computer for a moment while it
+    replaces a start, so a stopped computer is read again after _RESTART_GRACE_SECONDS."""
+    status = _read_status(client, computer_id, deadline)
+    if status is not None and status.state == "stopped":
+        deadline.pause(_RESTART_GRACE_SECONDS)
+        status = _read_status(client, computer_id, deadline)
+    return status is not None and status.state in ("starting", "running")
 
 
 def _pages(

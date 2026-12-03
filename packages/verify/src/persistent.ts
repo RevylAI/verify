@@ -16,6 +16,7 @@ const NAMESPACE = 'c4c351c9-f19a-49b9-b0a9-632ef6c3f486';
 const MAX_GENERATIONS = 100;
 const STATES = new Set<string>(['starting', 'running', 'stopping', 'stopped']);
 const SAVE_WAIT_MS = 600_000;
+const RESTART_GRACE_MS = 5_000;
 const REFUSED_START_CODES = new Set<VerifyErrorCode>(['AUTH_REJECTED', 'EDGE_BLOCKED', 'NOT_AVAILABLE_ON_PLATFORM', 'INVALID_ARGUMENT', 'COMPUTER_LIMIT', 'NOT_FOUND']);
 
 /** Options shared by every persistent-computer call. */
@@ -124,6 +125,16 @@ export class PersistentComputerSession extends ComputerSession {
       if (!signal.aborted) throw error;
       throw new VerifyError('TIMEOUT', `${this.name} is stopped, but saving its disk was not confirmed within ${SAVE_WAIT_MS} ms. The save continues on its own; listPersistent() shows it as stopped once done. See ${this.viewerUrl}`);
     }
+  }
+
+  /** An older Revyl backend stops the computer for a moment while it replaces a start, so a stopped computer is read again after RESTART_GRACE_MS. */
+  protected override async startContinues(signal: AbortSignal): Promise<boolean> {
+    let status = await readStatus(this.client, this.id, signal);
+    if (status?.state === 'stopped') {
+      await delay(RESTART_GRACE_MS, undefined, { signal });
+      status = await readStatus(this.client, this.id, signal);
+    }
+    return status?.state === 'starting' || status?.state === 'running';
   }
 
   static async open(client: RevylClient, name: string, options: PersistentOpenOptions, startTimeout: number, log: ((line: string) => void) | undefined): Promise<PersistentComputerSession> {
