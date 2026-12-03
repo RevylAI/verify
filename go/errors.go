@@ -53,6 +53,7 @@ const (
 	ReasonInferenceNotEnabled               RefusalReason = "inference_not_enabled"
 	ReasonInferenceUnavailable              RefusalReason = "inference_unavailable"
 	ReasonStepEngineUnavailable             RefusalReason = "step_engine_unavailable"
+	ReasonFileTransferUnsupported           RefusalReason = "file_transfer_unsupported"
 )
 
 func (c Code) Error() string { return string(c) }

@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -630,7 +632,6 @@ func TestComputerInvalidInputs(t *testing.T) {
 		_, err := s.Exec(ctx, []string{"true"}, verify.ExecOptions{Timeout: timeout})
 		requireCode(t, err, verify.ErrInvalidArgument)
 	}
-	requireCode(t, s.WriteFile(ctx, "a", make([]byte, 65537)), verify.ErrInvalidArgument)
 	requireCode(t, s.Terminate(ctx, "123"), verify.ErrInvalidArgument)
 	if len(f.calls("POST", computerPath+"/"+s.ID()+"/operations")) != 0 {
 		t.Fatal("invalid input reached operations endpoint")
@@ -660,7 +661,11 @@ func TestComputerBinaryAndMalformedResponses(t *testing.T) {
 				if !strings.HasSuffix(r.URL.Path, "/operations") {
 					return false
 				}
-				writeComputerOperation(f, w, body, operationResult(tc.result))
+				result := tc.result
+				if body["command"].(map[string]any)["kind"] == "file_stat" && tc.kind == "read" {
+					result = map[string]any{"kind": "file_stat", "file_kind": "file", "size_bytes": 1048576}
+				}
+				writeComputerOperation(f, w, body, operationResult(result))
 				return true
 			})
 			s := f.open(verify.Target{Platform: verify.Mac})
@@ -1714,6 +1719,178 @@ func TestComputerAdmittedStartupFailureCleansUp(t *testing.T) {
 			requireCode(t, err, tc.code)
 			if len(f.calls("POST", computerPath)) != 1 || len(f.calls("POST", computerPath+"/"+id+"/stop")) != 1 {
 				t.Fatal("admitted startup failure skipped cleanup or replayed create")
+			}
+		})
+	}
+}
+
+const transferID = "33333333-4444-4555-8666-777777777777"
+
+type storageFake struct {
+	server        *httptest.Server
+	mu            sync.Mutex
+	stored        []byte
+	authorization []string
+	download      []byte
+}
+
+func newStorageFake(t *testing.T, download []byte) *storageFake {
+	t.Helper()
+	storage := &storageFake{download: download}
+	storage.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		storage.mu.Lock()
+		storage.authorization = append(storage.authorization, r.Header.Get("Authorization"))
+		if r.Method == "PUT" {
+			storage.stored = data
+		}
+		storage.mu.Unlock()
+		if r.Method == "GET" {
+			_, _ = w.Write(storage.download)
+		}
+	}))
+	t.Cleanup(storage.server.Close)
+	return storage
+}
+
+func newTransferFake(t *testing.T, storage *storageFake, settled map[string]any, missing bool) *fakeRevyl {
+	t.Helper()
+	t.Cleanup(verify.SetComputerTransferPollForTest(time.Millisecond))
+	with := func(fields map[string]any) map[string]any {
+		maps.Copy(fields, settled)
+		return fields
+	}
+	return newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+		path := r.URL.Path
+		switch {
+		case missing && r.Method == "POST" && (strings.HasSuffix(path, "/files/uploads") || strings.HasSuffix(path, "/files/downloads")):
+			writeJSON(w, 404, map[string]any{"detail": "Not Found"})
+		case strings.HasSuffix(path, "/operations"):
+			kind := body["command"].(map[string]any)["kind"].(string)
+			result := map[string]any{"kind": kind}
+			switch kind {
+			case "file_read":
+				result["data"] = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 1048576))
+			case "file_stat":
+				result["file_kind"], result["size_bytes"] = "file", 1048586
+			case "file_write":
+				result["byte_count"] = 65536
+			}
+			writeComputerOperation(f, w, body, operationResult(result))
+		case r.Method == "POST" && strings.HasSuffix(path, "/files/uploads"):
+			writeJSON(w, 200, map[string]any{"transfer_id": transferID, "size_bytes": body["size_bytes"], "upload_url": storage.server.URL + "/upload?X-Amz-Signature=fixture-only", "expires_at": "2099-01-01T00:00:00Z"})
+		case strings.HasSuffix(path, "/files/uploads/"+transferID+"/commit"):
+			writeJSON(w, 200, map[string]any{"transfer_id": transferID, "direction": "upload", "state": "pending"})
+		case r.Method == "GET" && strings.HasSuffix(path, "/files/uploads/"+transferID):
+			writeJSON(w, 200, with(map[string]any{"transfer_id": transferID, "direction": "upload"}))
+		case r.Method == "POST" && strings.HasSuffix(path, "/files/downloads"):
+			writeJSON(w, 200, with(map[string]any{"transfer_id": transferID, "direction": "download", "download_url": storage.server.URL + "/download?X-Amz-Signature=fixture-only"}))
+		case r.Method == "DELETE" && strings.HasSuffix(path, "/files/downloads/"+transferID):
+			w.WriteHeader(204)
+		default:
+			return false
+		}
+		return true
+	})
+}
+
+func TestComputerWriteFileOver64KiBGoesThroughStorageAnd64KiBOrLessAsBefore(t *testing.T) {
+	storage := newStorageFake(t, nil)
+	f := newTransferFake(t, storage, map[string]any{"state": "succeeded", "size_bytes": 65537}, false)
+	s := f.open(verify.Target{Platform: verify.Mac})
+	ctx := context.Background()
+	data := append(bytes.Repeat([]byte{7}, 65536), '!')
+	if err := s.WriteFile(ctx, "dir/big.bin", data); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(storage.stored, data) || len(storage.authorization) != 1 || storage.authorization[0] != "" {
+		t.Fatal("upload did not put the exact bytes to storage without Revyl credentials")
+	}
+	base := computerPath + "/" + s.ID()
+	if create := f.calls("POST", base+"/files/uploads"); len(create) != 1 || create[0].Body["size_bytes"] != float64(65537) {
+		t.Fatalf("upload create = %#v", create)
+	}
+	if commit := f.calls("POST", base+"/files/uploads/"+transferID+"/commit"); len(commit) != 1 || !reflectMaps(commit[0].Body, map[string]any{"path_b64": "ZGlyL2JpZy5iaW4=", "append": false}) {
+		t.Fatalf("upload commit = %#v", commit)
+	}
+	if len(f.calls("POST", base+"/operations")) != 0 {
+		t.Fatal("a large write submitted a file_write operation")
+	}
+	if err := s.WriteFile(ctx, "dir/small.bin", make([]byte, 65536)); err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.calls("POST", base+"/operations"); len(calls) != 1 || calls[0].Body["command"].(map[string]any)["kind"] != "file_write" || len(f.calls("POST", base+"/files/uploads")) != 1 {
+		t.Fatal("a 64 KiB write did not use file_write")
+	}
+}
+
+func TestComputerReadFileOver1MiBGoesThroughStorageChecksSizeAndDeletesTheCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		delivered int
+		code      verify.Code
+	}{{"whole", 1048586, ""}, {"short", 1048580, verify.ErrAPI}} {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := newStorageFake(t, bytes.Repeat([]byte{9}, tc.delivered))
+			f := newTransferFake(t, storage, map[string]any{"state": "succeeded", "size_bytes": 1048586}, false)
+			s := f.open(verify.Target{Platform: verify.Mac})
+			data, err := s.ReadFile(context.Background(), "big.bin")
+			if tc.code == "" && (err != nil || !bytes.Equal(data, storage.download)) {
+				t.Fatalf("read %d bytes, %v", len(data), err)
+			}
+			if tc.code != "" {
+				requireCode(t, err, tc.code)
+				if strings.Contains(err.Error(), "fixture-only") {
+					t.Fatal("error carries the presigned URL")
+				}
+			}
+			base := computerPath + "/" + s.ID()
+			if create := f.calls("POST", base+"/files/downloads"); len(create) != 1 || create[0].Body["path_b64"] != "YmlnLmJpbg==" {
+				t.Fatalf("download create = %#v", create)
+			}
+			if len(storage.authorization) != 1 || storage.authorization[0] != "" {
+				t.Fatal("download sent Revyl credentials to storage")
+			}
+			if len(f.calls("DELETE", base+"/files/downloads/"+transferID)) != 1 {
+				t.Fatal("staged download was not deleted")
+			}
+		})
+	}
+}
+
+func TestComputerLargeTransferFailuresAndOldBackendsMapToTypedErrors(t *testing.T) {
+	for _, tc := range []struct {
+		call, failure string
+		code          verify.Code
+		reason        verify.RefusalReason
+	}{
+		{"write", "access_denied", verify.ErrAccessDenied, ""},
+		{"write", "transfer_failed", verify.ErrAPI, ""},
+		{"read", "not_found", verify.ErrNotFound, ""},
+		{"write", "Not Found", verify.ErrNotAvailableOnPlatform, verify.ReasonFileTransferUnsupported},
+		{"read", "Not Found", verify.ErrNotAvailableOnPlatform, verify.ReasonFileTransferUnsupported},
+	} {
+		t.Run(tc.call+"/"+tc.failure, func(t *testing.T) {
+			storage := newStorageFake(t, nil)
+			f := newTransferFake(t, storage, map[string]any{"state": "failed", "error_code": tc.failure}, tc.failure == "Not Found")
+			s := f.open(verify.Target{Platform: verify.Mac})
+			var err error
+			if tc.call == "write" {
+				err = s.WriteFile(context.Background(), "big.bin", make([]byte, 65537))
+			} else {
+				_, err = s.ReadFile(context.Background(), "big.bin")
+			}
+			requireCode(t, err, tc.code)
+			var typed *verify.Error
+			if errors.As(err, &typed); typed.Reason != tc.reason {
+				t.Fatalf("reason = %q", typed.Reason)
+			}
+			wantPuts := 0
+			if tc.call == "write" && tc.failure != "Not Found" {
+				wantPuts = 1
+			}
+			if len(storage.authorization) != wantPuts {
+				t.Fatalf("storage requests = %d", len(storage.authorization))
 			}
 		})
 	}

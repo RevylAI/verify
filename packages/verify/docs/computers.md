@@ -40,8 +40,8 @@ try {
 | Call | Result |
 | --- | --- |
 | `exec(argv: string[], { timeout?, stdin?, check? }?)` | `{ exitCode: number, stdout: string, stderr: string }`. Output strings are UTF-8 decoded. Nonzero exit throws `COMMAND_FAILED` unless `check: false`. |
-| `readFile(path, { timeout? }?)` | A `Buffer`, up to the first 1 MiB. Use this for exact binary bytes. |
-| `writeFile(path, data: string \| Uint8Array, { timeout? }?)` | `void`. Strings are UTF-8 encoded. Writes up to 64 KiB. |
+| `readFile(path, { timeout? }?)` | A `Buffer` with the whole file, up to 1 GiB. Use this for exact binary bytes. A file over 1 MiB comes through Revyl's file transfer API (see [Large files](#large-files)). |
+| `writeFile(path, data: string \| Uint8Array, { timeout? }?)` | `void`. Strings are UTF-8 encoded. Writes up to 1 GiB; more than 64 KiB goes through Revyl's file transfer API (see [Large files](#large-files)). |
 | `stat(path, { timeout? }?)` | `{ kind: 'file' \| 'directory', size: number }`, with size in bytes. |
 | `processes({ timeout? }?)` | Up to 64 `{ id: string, state: 'running' \| 'exited', exitCode?: number }` entries from commands on this computer. |
 | `terminate(id, { timeout? }?)` | `void` after confirmed termination. Use an id from `processes()`, not an operating-system PID. |
@@ -53,6 +53,24 @@ try {
 Paths are relative to the computer's workspace: no leading slash, empty components, `.` or `..`, backslashes, colons, or control characters. A path is at most 1,024 UTF-8 bytes. File calls don't expand `~`, so write `notes.txt`, not `~/notes.txt`, and they refuse absolute paths such as `/Users/computer/Desktop/notes.txt`.
 
 **Where the workspace is.** The workspace is `/Users/computer/workspace`, and commands run with `$HOME` set to it, so in `exec` `~/notes.txt` and `$HOME/notes.txt` are the file `writeFile('notes.txt', …)` wrote. The Desktop and Downloads folders are `/Users/computer/Desktop` and `/Users/computer/Downloads`, outside the workspace. To put a file there, write it into the workspace and move it with a command: `exec(['mv', 'notes.txt', '/Users/computer/Desktop/'])`. To make a directory, run a command such as `['mkdir', '-p', 'output']` before writing into it. There is no recursive sync API. To keep the whole disk between runs, use a [persistent computer](#persistent-computers-and-snapshots).
+
+### Large files
+
+`writeFile()` with more than 64 KiB, and `readFile()` of a file over 1 MiB, move the bytes the way `revyl computer upload` and `revyl computer download` do: through a short-lived storage URL Revyl hands out, while the computer copies them with `curl` in an ordinary command, so a transfer can run beside your other commands. Each file can be up to 1 GiB, and is held in memory. Smaller data goes through the same single operation as before, so small files are exactly as fast as they were. When a read returns exactly 1 MiB, Verify checks the file's size with `stat()` before deciding to transfer the rest.
+
+A large write replaces the file only once every byte has arrived and its size matches. A large read checks that the bytes it received match the file's size, then deletes Revyl's staged copy; storage expires a copy a failed delete leaves after about a day. Verify sends storage requests without your API key and never logs or reports the storage URL. A transfer waits up to 10 minutes, or for `timeout` when you pass one, within the computer's remaining lifetime; Revyl bounds the copy inside the computer at 5 minutes.
+
+| What happened | Error |
+| --- | --- |
+| Nothing at the path (`not_found`) | `NOT_FOUND` |
+| The computer refused the path, it isn't a regular file, or it couldn't be written (`access_denied`, `not_a_file`, `write_failed`) | `ACCESS_DENIED` |
+| More than 1 GiB (`too_large`) | `INVALID_ARGUMENT` |
+| Storage refused or was unreachable, or the size didn't match (`transfer_failed`, `size_mismatch`); the file is unchanged, so it's safe to try again | `API_ERROR` |
+| The copy inside the computer took over 5 minutes (`timed_out`), or a read stopped waiting | `TIMEOUT` |
+| A write stopped waiting while the computer was still copying, or its outcome is unknown; check the file before you write it again | `ACTION_UNCERTAIN` |
+| The Revyl backend has no file transfer API; nothing was transferred, and data within 64 KiB written or 1 MiB read still works | `NOT_AVAILABLE_ON_PLATFORM`, reason `file_transfer_unsupported` |
+
+### Timeouts and lifetime
 
 Operation `timeout` is milliseconds, defaults to 30,000, and must be an integer from 1 to 300,000. It is also bounded by the run's remaining lifetime. A computer has a hard lifetime **from create**, not from readiness or last activity: 2 hours by default, or longer with `timeoutMs` on the target (whole seconds, at least 60000). Revyl sets the maximum, 24 hours today; a longer `timeoutMs` throws `NOT_AVAILABLE_ON_PLATFORM` with reason `lifetime_unsupported` and a message naming the longest it accepts. `extend(timeoutMs)` keeps a running computer going at least that long from now, up to Revyl's maximum after create, and updates `expiresAt`; it never shortens the lifetime, so retrying is safe. Lifetimes over 2 hours can be refused with `COMPUTER_LIMIT` (`computer_long_limit`: at most 2 such computers per organization at once) or `NOT_AVAILABLE_ON_PLATFORM` (no host can run that long, or the host can't extend). `expiresAt` is authoritative; `idleTimeoutSeconds` and the agent `stepTimeout` do not configure computer lifetime or commands. `expiresAt` is a `Date` when the API returns `expires_at`, and otherwise undefined (including on devices and older APIs). Verify refuses new operations after that deadline and bounds operation/screenshot observation by it; expiry does not prevent explicit close or recording retrieval. Revyl allows at most 256 operations per run.
 

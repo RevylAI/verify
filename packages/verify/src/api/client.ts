@@ -190,6 +190,17 @@ export class RevylClient {
     });
   }
 
+  /** Sends a request to a presigned storage URL, which is its only authority: no Revyl credentials, no redirects. Errors never carry the URL. */
+  async storage(method: 'GET' | 'PUT', url: string, body: Uint8Array | undefined, signal: AbortSignal): Promise<RawResponse> {
+    try {
+      const response = await this.fetchImpl(url, { method, body, redirect: 'error', signal });
+      return { status: response.status, headers: response.headers, body: new Uint8Array(await response.arrayBuffer()) };
+    } catch {
+      if (signal.aborted) throw new VerifyError('TIMEOUT', `Revyl's storage did not finish the ${method} before the transfer's deadline.`);
+      throw new VerifyError('API_ERROR', `Could not reach Revyl's storage for the ${method}; check the network and try again.`);
+    }
+  }
+
   private async sendOnce(method: 'GET' | 'POST' | 'DELETE', url: URL, options: RequestOptions): Promise<RawResponse | VerifyError> {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? this.requestTimeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

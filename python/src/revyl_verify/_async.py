@@ -212,10 +212,12 @@ class AsyncSession:
             functools.partial(self._session.exec, argv, stdin=stdin, timeout=timeout, check=check)
         )
 
-    async def read_file(self, path: str, *, timeout: float = 30) -> bytes:
+    async def read_file(self, path: str, *, timeout: float | None = None) -> bytes:
         return await self._call(functools.partial(self._session.read_file, path, timeout=timeout))
 
-    async def write_file(self, path: str, data: bytes | str, *, timeout: float = 30) -> None:
+    async def write_file(
+        self, path: str, data: bytes | str, *, timeout: float | None = None
+    ) -> None:
         await self._call(functools.partial(self._session.write_file, path, data, timeout=timeout))
 
     async def stat(self, path: str, *, timeout: float = 30) -> FileStat:

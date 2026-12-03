@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RevylClient, edgeBlockedError, macUpgradeMessage, responseDetail, responseErrorCode, responseRefusalReason, sessionViewerUrl, type RawResponse } from './api/client.js';
-import type { ComputerCommand, ComputerCommandResponse, ComputerInferenceReadiness, ComputerPlatform, ComputerRecordingResponse, ComputerReport, ComputerResult, ComputerScreenshot, ComputerStepResponse } from './api/types.js';
+import type { ComputerCommand, ComputerCommandResponse, ComputerFileTransfer, ComputerFileUpload, ComputerInferenceReadiness, ComputerPlatform, ComputerRecordingResponse, ComputerReport, ComputerResult, ComputerScreenshot, ComputerStepResponse } from './api/types.js';
 import { trackSession, untrackSession } from './cleanup.js';
 import { validateHostedTarget, type HostedTargetConfig, type ResolvedComputerTarget } from './config.js';
 import { VerifyError, isVerifyError, type VerifyErrorCode } from './errors.js';
@@ -14,6 +14,20 @@ import { CDP_WEB_ONLY, DeviceSession, checkLocation, checkSettle, pngSize, type 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATES = new Set(['starting', 'active', 'closing', 'stopped', 'failed', 'owner_lost']);
 const MAX_OUTPUT_BYTES = 1_048_576;
+const MAX_WRITE_BYTES = 65_536;
+const MAX_TRANSFER_BYTES = 1_073_741_824;
+const TRANSFER_WAIT_MS = 600_000;
+const TRANSFER_POLL_MS = 2_000;
+const TRANSFER_ERRORS: Record<string, [VerifyErrorCode, string]> = {
+  not_found: ['NOT_FOUND', "nothing exists at that path in the computer's workspace"],
+  access_denied: ['ACCESS_DENIED', 'the computer refused access to that path'],
+  not_a_file: ['ACCESS_DENIED', 'that path is not a regular file'],
+  write_failed: ['ACCESS_DENIED', 'the computer could not write that path; check the path and free space'],
+  too_large: ['INVALID_ARGUMENT', `the file is larger than ${MAX_TRANSFER_BYTES} bytes`],
+  transfer_failed: ['API_ERROR', "the computer could not reach Revyl's storage, and the file was left as it was; it is safe to try again"],
+  size_mismatch: ['API_ERROR', "the bytes that arrived did not match the file's size, and the file was left as it was; it is safe to try again"],
+  timed_out: ['TIMEOUT', 'the copy took longer than 5 minutes inside the computer'],
+};
 const COMPUTER_AVAILABILITY = 'Mac computers need a current paid Revyl plan, and Linux computers are not generally available. Ask support@revyl.ai about access.';
 const COMPUTER_CAPACITY = 'Computer admission was refused because of queued work (including iOS) or the concurrency limit. Verify will not retry the start.';
 const ERROR_CODES = new Set(['computer_not_enabled', 'run_closed', 'inaccessible', 'invalid_handle', 'operation_not_found', 'owner_unavailable', 'invalid_request', 'unauthenticated', 'forbidden', 'runtime_unavailable', 'start_failed', 'computer_limit', 'request_conflict', 'run_conflict', 'evidence_conflict', 'evidence_unavailable', 'authentication_unavailable', 'operation_limit', 'screen_starting', 'screen_unavailable', 'screen_control_held', 'screen_control_lost', 'screen_input_unavailable', 'screen_input_uncertain', 'screen_key_unsupported', 'screen_text_unsupported', 'screen_target_not_found', 'screen_target_unavailable', 'step_engine_unavailable', 'step_engine_busy', 'inference_unavailable', 'inference_not_enabled']);
@@ -473,14 +487,72 @@ export class ComputerSession implements Session {
   async readFile(path: string, options: OperationOptions = {}): Promise<Buffer> {
     const result = await this.operation({ kind: 'file_read', path: guestPath(path), timeout_ms: operationTimeout(options) });
     if (result.kind !== 'file_read') throw invalidResponse();
-    return decodeBytes(result.data, MAX_OUTPUT_BYTES);
+    const data = decodeBytes(result.data, MAX_OUTPUT_BYTES);
+    if (data.length < MAX_OUTPUT_BYTES) return data;
+    const { kind, size } = await this.stat(path, options);
+    if (kind !== 'file' || size <= MAX_OUTPUT_BYTES) return data;
+    return this.download(path, options);
   }
 
   async writeFile(path: string, data: string | Uint8Array, options: OperationOptions = {}): Promise<void> {
     const bytes = inputBytes(data);
-    if (bytes.length > 65_536) throw new VerifyError('INVALID_ARGUMENT', 'writeFile() takes at most 65536 bytes.');
+    if (bytes.length > MAX_WRITE_BYTES) return this.upload(guestPath(path), bytes, options);
     const result = await this.operation({ kind: 'file_write', path: guestPath(path), data: bytes.toString('base64'), timeout_ms: operationTimeout(options) });
     if (result.kind !== 'file_write' || result.byte_count !== bytes.length) throw invalidResponse();
+  }
+
+  private async upload(path: string, bytes: Buffer, options: OperationOptions): Promise<void> {
+    if (bytes.length > MAX_TRANSFER_BYTES) throw new VerifyError('INVALID_ARGUMENT', `writeFile() takes at most ${MAX_TRANSFER_BYTES} bytes.`);
+    const signal = this.transferSignal(options);
+    this.assertOpen();
+    const upload = parseComputerJson<ComputerFileUpload | null>(await this.request('POST', '/files/uploads', { size_bytes: bytes.length }, signal));
+    if (!upload || typeof upload.transfer_id !== 'string' || !UUID.test(upload.transfer_id) || upload.size_bytes !== bytes.length) throw invalidResponse();
+    const stored = await this.client.storage('PUT', storageUrl(upload.upload_url), bytes, signal);
+    if (stored.status !== 200) throw new VerifyError('API_ERROR', `Revyl's storage refused the upload with HTTP ${stored.status}, so nothing was written; it is safe to try again. See ${this.viewerUrl}`);
+    const committed = await this.request('POST', `/files/uploads/${upload.transfer_id}/commit`, { path_b64: encodeWireText(path), append: false }, signal);
+    const transfer = await this.awaitTransfer('upload', committed, signal, upload.transfer_id);
+    if (transfer.size_bytes != null && transfer.size_bytes !== bytes.length) throw invalidResponse();
+  }
+
+  private async download(path: string, options: OperationOptions): Promise<Buffer> {
+    const signal = this.transferSignal(options);
+    const transfer = await this.awaitTransfer('download', await this.request('POST', '/files/downloads', { path_b64: encodeWireText(path) }, signal), signal);
+    try {
+      if (!Number.isSafeInteger(transfer.size_bytes)) throw invalidResponse();
+      const response = await this.client.storage('GET', storageUrl(transfer.download_url), undefined, signal);
+      if (response.status !== 200) throw new VerifyError('API_ERROR', `Revyl's storage refused the download with HTTP ${response.status}; it is safe to try again. See ${this.viewerUrl}`);
+      if (response.body.length !== transfer.size_bytes) throw new VerifyError('API_ERROR', `The downloaded bytes did not match the file's size in the computer; it is safe to try again. See ${this.viewerUrl}`);
+      return Buffer.from(response.body.buffer, response.body.byteOffset, response.body.length);
+    } finally {
+      await this.request('DELETE', `/files/downloads/${transfer.transfer_id}`, undefined, AbortSignal.timeout(30_000)).catch(() => {
+        this.log("the download's staged copy was not deleted; Revyl's storage expires it after about a day");
+      });
+    }
+  }
+
+  private async awaitTransfer(direction: 'upload' | 'download', response: RawResponse, signal: AbortSignal, transferId?: string): Promise<ComputerFileTransfer> {
+    let transfer = parseTransfer(response, direction, transferId);
+    while (transfer.state === 'pending') {
+      try {
+        await delay(TRANSFER_POLL_MS, undefined, { signal });
+        transfer = parseTransfer(await this.request('GET', `/files/${direction}s/${transfer.transfer_id}`, undefined, signal), direction, transfer.transfer_id);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+        throw direction === 'upload'
+          ? new VerifyError('ACTION_UNCERTAIN', `The upload was still being written into the computer when writeFile() stopped waiting, so the file may still change. Verify will not repeat it; check the file with stat() before you do. See ${this.viewerUrl}`, { cause: error })
+          : new VerifyError('TIMEOUT', `The file was still being copied out of the computer when readFile() stopped waiting; nothing in the computer changed. Pass a larger timeout. See ${this.viewerUrl}`, { cause: error });
+      }
+    }
+    if (transfer.state === 'failed') {
+      const code = transfer.error_code ?? 'unknown';
+      const [verifyCode, why] = TRANSFER_ERRORS[code] ?? (direction === 'upload' ? ['ACTION_UNCERTAIN', "its outcome is unknown; check the file before you try again"] : ['API_ERROR', 'nothing in the computer changed; it is safe to try again']);
+      throw new VerifyError(verifyCode, `Computer file ${direction} failed (${code}): ${why}. See ${this.viewerUrl}`);
+    }
+    return transfer;
+  }
+
+  private transferSignal(options: OperationOptions): AbortSignal {
+    return this.observationSignal(options.timeout === undefined ? TRANSFER_WAIT_MS : operationTimeout(options));
   }
 
   async stat(path: string, options: OperationOptions = {}): Promise<FileStat> {
@@ -613,14 +685,14 @@ export class ComputerSession implements Session {
     }
   }
 
-  protected async request(method: 'GET' | 'POST', suffix: string, body: unknown, callSignal: AbortSignal, timeoutMs?: number): Promise<RawResponse> {
+  protected async request(method: 'GET' | 'POST' | 'DELETE', suffix: string, body: unknown, callSignal: AbortSignal, timeoutMs?: number): Promise<RawResponse> {
     let signal = callSignal;
     const path = `/api/v1/computer-runs${suffix === '' ? '' : `/${this.id}${suffix}`}`;
     let response: RawResponse;
     let profileDeadline: number | undefined;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        response = await this.client.send(method, path, { body, signal, timeoutMs: timeoutMs ?? (suffix === '/stop' || suffix.startsWith('/operations') ? 310_000 : 30_000), retry: method === 'GET' && suffix !== '/screen/screenshot', headers: suffix === '/operations' ? { Prefer: 'respond-async' } : undefined });
+        response = await this.client.send(method, path, { body, signal, timeoutMs: timeoutMs ?? (suffix === '/stop' || suffix.startsWith('/operations') || (method === 'POST' && suffix.startsWith('/files/')) ? 310_000 : 30_000), retry: method === 'GET' && suffix !== '/screen/screenshot', headers: suffix === '/operations' ? { Prefer: 'respond-async' } : undefined });
       } catch (error) {
         if (suffix === '/screen/actions') throw new VerifyError('ACTION_UNCERTAIN', `The screen action may have happened: Revyl's answer never arrived. Verify will not repeat it; take a screenshot() to check before you do. See ${this.viewerUrl}`);
         if (method === 'POST' || suffix.startsWith('/operations/')) throw new VerifyError('ACTION_UNCERTAIN', `Computer request outcome is unconfirmed. Verify will not repeat it. See ${this.viewerUrl}`);
@@ -646,6 +718,7 @@ export class ComputerSession implements Session {
     if (profileRefusal) throw profileRefusal;
     if (suffix === '/recording' && response.status === 404 && responseErrorCode(response) === 'recording_unavailable') return response;
     const detail = responseRefusalReason(response) ?? responseDetail(response);
+    if (suffix.startsWith('/files/') && (response.status === 405 || (response.status === 404 && detail === 'Not Found'))) throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', `This Revyl backend has no file transfer API, so it can't write more than ${MAX_WRITE_BYTES} bytes or read more than ${MAX_OUTPUT_BYTES} bytes of a file in a computer; nothing was transferred. Keep each writeFile() to ${MAX_WRITE_BYTES} bytes or less, or fetch a large file from inside the computer with exec(). See ${this.viewerUrl}`, { reason: 'file_transfer_unsupported', httpStatus: response.status });
     const refusal = { reason: responseRefusalReason(response), httpStatus: response.status };
     const reason = detail && ERROR_CODES.has(detail) ? detail : `HTTP ${response.status}`;
     if (suffix === '/screen/screenshot') {
@@ -795,6 +868,23 @@ function decodeBytes(value: unknown, maxBytes: number): Buffer {
   const bytes = Buffer.from(value, 'base64');
   if (bytes.length > maxBytes || bytes.toString('base64') !== value.replaceAll('-', '+').replaceAll('_', '/')) throw invalidResponse();
   return bytes;
+}
+
+function parseTransfer(response: RawResponse, direction: 'upload' | 'download', transferId?: string): ComputerFileTransfer {
+  const raw = parseComputerJson<ComputerFileTransfer | null>(response);
+  if (!raw || raw.direction !== direction || typeof raw.transfer_id !== 'string' || !UUID.test(raw.transfer_id) || (transferId !== undefined && raw.transfer_id !== transferId) || !['pending', 'succeeded', 'failed'].includes(raw.state) || (raw.size_bytes != null && (!Number.isSafeInteger(raw.size_bytes) || raw.size_bytes < 0))) throw invalidResponse();
+  return raw;
+}
+
+function storageUrl(value: unknown): string {
+  let url: URL;
+  try {
+    url = new URL(String(value));
+  } catch {
+    throw invalidResponse();
+  }
+  if (typeof value !== 'string' || url.username || url.password || !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw invalidResponse();
+  return value;
 }
 
 function isProfileRunning(response: RawResponse): boolean {

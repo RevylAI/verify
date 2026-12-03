@@ -67,6 +67,7 @@ RefusalReason = Literal[
     "inference_not_enabled",
     "inference_unavailable",
     "step_engine_unavailable",
+    "file_transfer_unsupported",
 ]
 SessionProfileOutcome = Literal[
     "succeeded",

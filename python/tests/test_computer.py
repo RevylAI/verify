@@ -20,6 +20,7 @@ from revyl_verify._persistent import open_persistent
 from revyl_verify._transport import Client, Deadline, Json, Response, VerifyError, obj
 
 PROCESS_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+TRANSFER_ID = "33333333-4444-4555-8666-777777777777"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
 
 
@@ -60,6 +61,9 @@ class ComputerAPI:
             },
         )
         self.override: Callable[[str, str, Json], tuple[int, Json] | None] | None = None
+        self.stored: bytes = b""
+        self.download: bytes = b""
+        self.storage_authorization: list[str | None] = []
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -69,11 +73,28 @@ class ComputerAPI:
             def do_POST(self) -> None:
                 self.respond("POST")
 
+            def do_PUT(self) -> None:
+                self.respond("PUT")
+
+            def do_DELETE(self) -> None:
+                self.respond("DELETE")
+
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
             def respond(self, method: str) -> None:
                 data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                if self.path.startswith("/storage/"):
+                    api.calls.append((method, self.path, None))
+                    api.storage_authorization.append(self.headers.get("Authorization"))
+                    if method == "PUT":
+                        api.stored = data
+                    payload = api.download if method == "GET" else b""
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 body = Response(200, data).json() if data else None
                 api.calls.append((method, self.path, body))
                 api.headers.append(self.headers.get("Prefer"))
@@ -361,10 +382,138 @@ class ComputerTests(unittest.TestCase):
             self.assert_code("INVALID_ARGUMENT", lambda: session.exec(["true"], timeout=timeout))
         for path in ("", "/file", "a//b", "a/./b", "../b", "x\\y", "a:b", "x\x7f", "é" * 513):
             self.assert_code("INVALID_ARGUMENT", lambda: session.read_file(path))
-        self.assert_code("INVALID_ARGUMENT", lambda: session.write_file("file", b"x" * 65_537))
         self.assert_code("INVALID_ARGUMENT", lambda: session.exec(["true"], stdin=b"x" * 16_384))
         self.assert_code("INVALID_ARGUMENT", lambda: session.terminate("1234"))
         self.assertEqual(len(self.api.calls), count)
+
+    def serve_transfers(
+        self,
+        upload: dict[str, Json] | None = None,
+        download: dict[str, Json] | None = None,
+        missing: bool = False,
+    ) -> None:
+        storage = f"http://127.0.0.1:{self.api.server.server_port}/storage"
+        results: dict[str, dict[str, Json]] = {
+            "file_read": {
+                "kind": "file_read",
+                "data": base64.b64encode(b"\t" * 1_048_576).decode(),
+            },
+            "file_stat": {"kind": "file_stat", "file_kind": "file", "size_bytes": 1_048_586},
+            "file_write": {"kind": "file_write", "byte_count": 65_536},
+        }
+
+        def respond(method: str, path: str, body: Json) -> tuple[int, Json] | None:
+            suffix = path.removeprefix(f"/api/v1/computer-runs/{self.api.id}")
+            if missing and suffix in ("/files/uploads", "/files/downloads"):
+                return 404, {"detail": "Not Found"}
+            if suffix == "/operations":
+                request = obj(body)
+                command = obj(request["command"])
+                self.api.operation_id = str(
+                    uuid.uuid5(uuid.UUID(self.api.id), str(request["request_id"]))
+                )
+                self.api.execution = {
+                    "outcome": "succeeded",
+                    "result": results[str(command["kind"])],
+                }
+                return 200, self.api.envelope()
+            if suffix == "/files/uploads":
+                return 200, {
+                    "transfer_id": TRANSFER_ID,
+                    "size_bytes": obj(body)["size_bytes"],
+                    "upload_url": f"{storage}/upload?X-Amz-Signature=fixture-only",
+                    "expires_at": "2099-01-01T00:00:00Z",
+                }
+            if suffix == f"/files/uploads/{TRANSFER_ID}/commit":
+                return 200, {"transfer_id": TRANSFER_ID, "direction": "upload", "state": "pending"}
+            if suffix == f"/files/uploads/{TRANSFER_ID}":
+                return 200, {"transfer_id": TRANSFER_ID, "direction": "upload", **(upload or {})}
+            if suffix == "/files/downloads":
+                return 200, {
+                    "transfer_id": TRANSFER_ID,
+                    "direction": "download",
+                    "download_url": f"{storage}/download?X-Amz-Signature=fixture-only",
+                    **(download or {}),
+                }
+            if suffix == f"/files/downloads/{TRANSFER_ID}" and method == "DELETE":
+                return 200, None
+            return None
+
+        self.api.override = respond
+
+    def wire_calls(self, method: str, suffix: str) -> list[Json]:
+        path = f"/api/v1/computer-runs/{self.api.id}{suffix}"
+        return [body for call, called, body in self.api.calls if call == method and called == path]
+
+    def test_write_over_64_kib_goes_through_storage_and_64_kib_or_less_as_before(self) -> None:
+        self.serve_transfers(upload={"state": "succeeded", "size_bytes": 65_537})
+        session = self.start()
+        data = bytes(range(256)) * 256 + b"!"
+        with patch.object(Deadline, "pause"):
+            session.write_file("dir/big.bin", data)
+        self.assertEqual(self.api.stored, data)
+        self.assertEqual(self.api.storage_authorization, [None])
+        self.assertEqual(self.wire_calls("POST", "/files/uploads"), [{"size_bytes": 65_537}])
+        self.assertEqual(
+            self.wire_calls("POST", f"/files/uploads/{TRANSFER_ID}/commit"),
+            [{"path_b64": "ZGlyL2JpZy5iaW4=", "append": False}],
+        )
+        self.assertEqual(self.wire_calls("POST", "/operations"), [])
+        session.write_file("dir/small.bin", b"x" * 65_536)
+        self.assertEqual(
+            [obj(obj(body)["command"])["kind"] for body in self.wire_calls("POST", "/operations")],
+            ["file_write"],
+        )
+        self.assertEqual(len(self.wire_calls("POST", "/files/uploads")), 1)
+
+    def test_read_over_1_mib_goes_through_storage_checks_size_and_deletes_the_copy(self) -> None:
+        for delivered, code in ((1_048_586, None), (1_048_580, "API_ERROR")):
+            with self.subTest(delivered=delivered):
+                self.api.calls.clear()
+                self.serve_transfers(download={"state": "succeeded", "size_bytes": 1_048_586})
+                self.api.download = b"\t" * delivered
+                session = self.start()
+                if code is None:
+                    self.assertEqual(session.read_file("big.bin"), self.api.download)
+                else:
+                    error = self.assert_code(code, lambda: session.read_file("big.bin"))
+                    self.assertNotIn("fixture-only", error.message)
+                self.assertEqual(
+                    self.wire_calls("POST", "/files/downloads"), [{"path_b64": "YmlnLmJpbg=="}]
+                )
+                self.assertEqual(self.api.storage_authorization[-1], None)
+                self.assertEqual(
+                    len(self.wire_calls("DELETE", f"/files/downloads/{TRANSFER_ID}")), 1
+                )
+
+    def test_large_transfer_failures_and_old_backends_map_to_typed_errors(self) -> None:
+        cases: list[tuple[str, str, str, str | None]] = [
+            ("write", "access_denied", "ACCESS_DENIED", None),
+            ("write", "transfer_failed", "API_ERROR", None),
+            ("read", "not_found", "NOT_FOUND", None),
+            ("write", "Not Found", "NOT_AVAILABLE_ON_PLATFORM", "file_transfer_unsupported"),
+            ("read", "Not Found", "NOT_AVAILABLE_ON_PLATFORM", "file_transfer_unsupported"),
+        ]
+        for call, failure, code, reason in cases:
+            with self.subTest(call=call, failure=failure):
+                failed: dict[str, Json] = {"state": "failed", "error_code": failure}
+                self.serve_transfers(failed, failed, missing=failure == "Not Found")
+                self.api.storage_authorization.clear()
+                session = self.start()
+                with patch.object(Deadline, "pause"):
+                    error = self.assert_code(
+                        code,
+                        lambda: (
+                            session.write_file("big.bin", b"x" * 65_537)
+                            if call == "write"
+                            else session.read_file("big.bin")
+                        ),
+                    )
+                self.assertEqual(error.reason, reason)
+                self.assertEqual(
+                    len(self.api.storage_authorization),
+                    1 if call == "write" and failure != "Not Found" else 0,
+                )
 
     def test_lifetime_above_24_hours_is_left_to_revyl(self) -> None:
         self.api.expiry = "2099-01-01T01:00:00Z"
