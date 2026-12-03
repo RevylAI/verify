@@ -23,6 +23,17 @@ PROCESS_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
 
 
+class FakeClock:
+    def __init__(self) -> None:
+        self.now: float = 1_000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
 class ComputerAPI:
     def __init__(self) -> None:
         self.id: str = ""
@@ -535,6 +546,45 @@ class ComputerTests(unittest.TestCase):
         self.assertIs(error, again)
         self.assertEqual(sum(path.endswith("/stop") for _, path, _ in self.api.calls), 1)
         self.assert_code("SESSION_BUSY", session.recording)
+
+    def test_close_waits_for_a_release_its_mac_confirms_during_the_wait(self) -> None:
+        self.api.expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        session = self.start()
+        self.api.release = "unknown"
+        reads: list[str] = []
+
+        def confirm_on_second_read(method: str, path: str, body: Json) -> None:
+            if path.endswith("/report"):
+                reads.append(path)
+                if len(reads) == 2:
+                    self.api.release = "confirmed"
+
+        self.api.override = confirm_on_second_read
+        with patch("revyl_verify._computer.time", FakeClock()):
+            session.close()
+        self.assertEqual(len(reads), 2)
+
+    def test_close_reports_a_release_still_settling_after_the_wait_as_pending_and_retryable(
+        self,
+    ) -> None:
+        self.api.expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        session = self.start()
+        self.api.release = "unknown"
+        with patch("revyl_verify._computer.time", FakeClock()):
+            self.assert_code("RELEASE_PENDING", session.close)
+        self.assertTrue(session.closed)
+        self.assertEqual(sum(path.endswith("/report") for _, path, _ in self.api.calls), 60)
+        self.api.release = "confirmed"
+        session.close()
+        session.close()
+        self.assertEqual(sum(path.endswith("/stop") for _, path, _ in self.api.calls), 2)
+
+    def test_close_reports_an_unknown_release_past_the_lifetime_as_uncertain_at_once(self) -> None:
+        self.api.expiry = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        session = self.start()
+        self.api.release = "unknown"
+        self.assert_code("ACTION_UNCERTAIN", session.close)
+        self.assertFalse(any(path.endswith("/report") for _, path, _ in self.api.calls[1:]))
 
     def test_expiry_prevents_work_but_allows_close_and_recording(self) -> None:
         self.api.expiry = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()

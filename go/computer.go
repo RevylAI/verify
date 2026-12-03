@@ -64,6 +64,11 @@ var computerRefusalNextSteps = map[Code]string{
 const maxComputerOutput = 1048576
 const computerObservationTimeout = 310 * time.Second
 
+var (
+	computerReleaseSettleWait   = time.Minute
+	computerReleasePollInterval = time.Second
+)
+
 type OperationOptions struct{ Timeout time.Duration }
 
 type ExecOptions struct {
@@ -804,16 +809,12 @@ func isProfileRunning(r response) bool {
 func (s *Session) closeComputer(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, computerObservationTimeout)
 	defer cancel()
-	r, err := s.computerRequest(ctx, "POST", "/stop", nil)
+	report, err := s.stopAndSettleRelease(ctx)
 	if err == nil {
-		var report computerReport
-		report, err = s.readComputerReport(r)
-		if err == nil {
-			if report.Release != "confirmed" {
-				err = failure(ErrActionUncertain, "Computer stop was requested, but physical release is unconfirmed. Inspect "+s.viewer)
-			} else if report.State != "stopped" && report.State != "failed" && report.State != "owner_lost" {
-				err = invalidComputerResponse()
-			}
+		if report.Release != "confirmed" {
+			err = failure(ErrActionUncertain, "Computer stop was requested, but physical release is unconfirmed. Inspect "+s.viewer)
+		} else if report.State != "stopped" && report.State != "failed" && report.State != "owner_lost" {
+			err = invalidComputerResponse()
 		}
 	}
 	if err == nil {
@@ -827,6 +828,35 @@ func (s *Session) closeComputer(ctx context.Context) error {
 	}
 	s.logLine("close failed; inspect " + s.viewer)
 	return err
+}
+
+func (s *Session) stopAndSettleRelease(ctx context.Context) (computerReport, error) {
+	r, err := s.computerRequest(ctx, "POST", "/stop", nil)
+	if err != nil {
+		return computerReport{}, err
+	}
+	report, err := s.readComputerReport(r)
+	settleBy := time.Now().Add(computerReleaseSettleWait)
+	for err == nil && s.releaseSettling(report) && time.Now().Before(settleBy) {
+		if err = pause(ctx, computerReleasePollInterval); err != nil {
+			return report, err
+		}
+		if r, err = s.computerRequest(ctx, "GET", "/report", nil); err == nil {
+			report, err = s.readComputerReport(r)
+		}
+	}
+	if err == nil && s.releaseSettling(report) {
+		err = failure(ErrReleasePending, "The computer is stopped, but its Mac hasn't confirmed the cleanup yet; Revyl keeps retrying it until the computer's lifetime ends. Call Close again to check. See "+s.viewer)
+	}
+	return report, err
+}
+
+func (s *Session) releaseSettling(report computerReport) bool {
+	expiresAt := s.ExpiresAt()
+	if report.ExpiresAt != nil && report.ExpiresAt.After(expiresAt) {
+		expiresAt = *report.ExpiresAt
+	}
+	return report.State == "stopped" && report.Release == "unknown" && !expiresAt.IsZero() && time.Now().Before(expiresAt)
 }
 
 // callerContextKey holds the context a computer call was made with, before observationContext bounded it, so a

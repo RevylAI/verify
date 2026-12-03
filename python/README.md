@@ -765,6 +765,7 @@ Use an empty `dist/` before building; the package checker rejects stale or extra
 - **Blank initial screen:** first-frame observation is best effort. Start with an instruction; a transport-level connection does not prove rendered readiness.
 - **Validation failed with successful HTTP:** use the validation verdict, not transport counters, to decide success. `soft=True` changes throwing behavior, not the verdict.
 - **`ACTION_UNCERTAIN`:** an operation or cleanup outcome was not confirmed. Do not blindly retry mutations or assume a computer has been released.
+- **`RELEASE_PENDING` from `close()`:** the computer is stopped, but its Mac hadn't confirmed the release after `close()` waited 60 seconds, re-reading every second. Revyl keeps retrying it until the computer's lifetime ends, so call `close()` again to check; it returns once the release is confirmed. An unconfirmed release after the lifetime ends still raises `ACTION_UNCERTAIN`.
 
 ## License
 

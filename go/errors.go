@@ -73,6 +73,7 @@ const (
 	ErrNotAvailableOnPlatform Code = "NOT_AVAILABLE_ON_PLATFORM"
 	ErrActionFailed           Code = "ACTION_FAILED"
 	ErrActionUncertain        Code = "ACTION_UNCERTAIN"
+	ErrReleasePending         Code = "RELEASE_PENDING"
 	ErrInstructionFailed      Code = "INSTRUCTION_FAILED"
 	ErrValidationFailed       Code = "VALIDATION_FAILED"
 	ErrStepFailed             Code = "STEP_FAILED"

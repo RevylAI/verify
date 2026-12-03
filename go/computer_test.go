@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -798,6 +799,84 @@ func TestComputerAdmissionAndStartup(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestComputerCloseWaitsForAReleaseItsMacIsStillConfirming(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		settleWait    time.Duration
+		confirmAtRead int64
+		code          verify.Code
+	}{
+		{"confirms during the wait", time.Minute, 2, ""},
+		{"still settling after the wait", 20 * time.Millisecond, 0, verify.ErrReleasePending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer verify.SetComputerReleaseSettleForTest(tc.settleWait, time.Millisecond)()
+			var reads, confirmed atomic.Int64
+			expiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+			f := newComputerFake(t, func(_ *fakeRevyl, w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+				id := strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+				release := "unknown"
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/report"):
+					if reads.Add(1) == tc.confirmAtRead || confirmed.Load() == 1 {
+						release = "confirmed"
+					}
+				case strings.HasSuffix(r.URL.Path, "/stop"):
+					if confirmed.Load() == 1 {
+						release = "confirmed"
+					}
+				default:
+					return false
+				}
+				writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "stopped", "release": release, "expires_at": expiry})
+				return true
+			})
+			s := f.open(verify.Target{Platform: verify.Mac})
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := s.Close(ctx)
+			if tc.code == "" {
+				if err != nil || reads.Load() != 2 {
+					t.Fatalf("close = %v after %d report reads, want nil after 2", err, reads.Load())
+				}
+				return
+			}
+			requireCode(t, err, tc.code)
+			if reads.Load() == 0 {
+				t.Fatal("close did not re-read the report while the release settled")
+			}
+			confirmed.Store(1)
+			if err := s.Close(ctx); err != nil {
+				t.Fatalf("retried close = %v, want nil", err)
+			}
+			if err := s.Close(ctx); err != nil {
+				t.Fatalf("close after confirmation = %v, want nil", err)
+			}
+			if stops := len(f.calls("POST", computerPath+"/"+s.ID()+"/stop")); stops != 2 {
+				t.Fatalf("stop count %d, want 2", stops)
+			}
+		})
+	}
+	t.Run("past the lifetime", func(t *testing.T) {
+		f := newComputerFake(t, func(_ *fakeRevyl, w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+			if !strings.HasSuffix(r.URL.Path, "/stop") {
+				return false
+			}
+			id := strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+			writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "stopped", "release": "unknown", "expires_at": "2000-01-01T00:00:00Z"})
+			return true
+		})
+		s, err := verify.Open(context.Background(), verify.Target{Platform: verify.Mac}, verify.OpenOptions{BackendURL: f.server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireCode(t, s.Close(context.Background()), verify.ErrActionUncertain)
+		if reads := len(f.calls("GET", computerPath+"/"+s.ID()+"/report")); reads != 0 {
+			t.Fatalf("report reads %d, want 0", reads)
+		}
+	})
 }
 
 func TestComputerCloseReleaseAndInflightCancellation(t *testing.T) {

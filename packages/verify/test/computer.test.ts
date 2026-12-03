@@ -224,6 +224,40 @@ describe('computer lifecycle', () => {
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(1);
   });
 
+  it.each([
+    ['confirms during the wait', ['unknown', 'unknown', 'confirmed'], undefined],
+    ['still settling after the wait', ['unknown'], 'RELEASE_PENDING'],
+  ] as const)('waits for a stopped computer whose Mac is still confirming its release (%s)', async (_scenario, releases, code) => {
+    let reads = 0;
+    const fake = fakeMac()
+      .on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release: 'unknown', expires_at: '2099-01-01T01:00:00Z' }))
+      .on('GET', /\/report$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'stopped', release: releases[Math.min(reads++, releases.length - 1)], expires_at: '2099-01-01T01:00:00Z' }));
+    const lines: string[] = [];
+    const session = await start(fake, lines);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.mocked(delay).mockImplementation(async (ms) => { vi.setSystemTime(Date.now() + Number(ms)); });
+    const outcome = await session.close().then(() => undefined, (error: unknown) => error);
+    if (code === undefined) {
+      expect(outcome).toBeUndefined();
+      expect(lines).toContain('mac: closed');
+      expect(fake.calls('GET', /\/report$/)).toHaveLength(3);
+      return;
+    }
+    expect(outcome).toMatchObject({ code });
+    expect(fake.calls('GET', /\/report$/)).toHaveLength(60);
+    fake.on('GET', /\/report$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'stopped', release: 'confirmed' }))
+      .on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ ...contract.stopped, computer_session_id: match[1] }));
+    await expect(session.close()).resolves.toBeUndefined();
+    expect(fake.calls('POST', /\/stop$/)).toHaveLength(2);
+  });
+
+  it('reports an unconfirmed release past the computer\'s lifetime as uncertain without waiting', async () => {
+    const fake = fakeMac().on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release: 'unknown', expires_at: '2000-01-01T00:00:00Z' }));
+    const session = await start(fake);
+    await expect(session.close()).rejects.toMatchObject({ code: 'ACTION_UNCERTAIN' });
+    expect(fake.calls('GET', /\/report$/)).toHaveLength(0);
+  });
+
   it.each(['mac', 'linux'] as const)('reads and saves the supported %s screenshot endpoint', async (platform) => {
     const bytes = png(800, 600);
     const fake = fakeMac().on('GET', /\/screen\/screenshot$/, () => json({ width: 800, height: 600, png: Buffer.from(bytes).toString('base64') }));
