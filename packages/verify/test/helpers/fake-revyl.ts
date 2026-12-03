@@ -13,6 +13,7 @@ export interface RecordedRequest {
   query: URLSearchParams;
   headers: Headers;
   body: any;
+  bytes?: Uint8Array;
 }
 
 type Reply = Response | Promise<Response>;
@@ -55,6 +56,7 @@ export class FakeRevyl {
       query: url.searchParams,
       headers: new Headers(init?.headers),
       body: typeof raw === 'string' && raw !== '' ? JSON.parse(raw) : undefined,
+      bytes: raw instanceof Uint8Array ? raw : undefined,
     };
     if (init?.signal?.aborted) throw init.signal.reason ?? new Error('aborted');
     this.requests.push(request);

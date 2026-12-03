@@ -1714,10 +1714,10 @@ class Session:
     ) -> ExecResult:
         self._computer_only()
 
-    def read_file(self, path: str, *, timeout: float = 30) -> bytes:
+    def read_file(self, path: str, *, timeout: float | None = None) -> bytes:
         self._computer_only()
 
-    def write_file(self, path: str, data: bytes | str, *, timeout: float = 30) -> None:
+    def write_file(self, path: str, data: bytes | str, *, timeout: float | None = None) -> None:
         self._computer_only()
 
     def stat(self, path: str, *, timeout: float = 30) -> FileStat:

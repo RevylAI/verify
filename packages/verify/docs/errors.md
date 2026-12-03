@@ -20,6 +20,7 @@
 | Session profile script missing | `SESSION_PROFILE_FAILED` (`outcome: 'script_unavailable'`) | `session_profile_script_unavailable` |
 | Repository unreadable after 3 attempts | `API_ERROR` | `repository_unavailable` |
 | Computer HTTP 409 on `open()`, `openPersistent()` or `extend()`: the requested `timeoutMs` is above Revyl's maximum, or no host can keep it running that long | `NOT_AVAILABLE_ON_PLATFORM` | `lifetime_unsupported` |
+| `writeFile()` over 64 KiB or `readFile()` of a file over 1 MiB on a Revyl backend without the file transfer API (HTTP 404 or 405); nothing was transferred | `NOT_AVAILABLE_ON_PLATFORM` | `file_transfer_unsupported` |
 | Computer HTTP 403 `computer_not_enabled` that Pro would lift (`unlocks_with_card: true`) | `NOT_AVAILABLE_ON_PLATFORM` | `upgrade_required` |
 | HTTP 409 on `typeFocused` (Web, iOS or Android): no text field has focus, and nothing was typed | `ACTION_FAILED` | `no_focused_input` |
 | HTTP 409 on `typeFocused` on iOS or Android: the device can't tell which field has focus, such as a real iPhone, and nothing was typed | `NOT_AVAILABLE_ON_PLATFORM` | `focused_input_unavailable` |
