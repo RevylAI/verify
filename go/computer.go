@@ -1297,7 +1297,7 @@ func (s *Session) downloadComputerFile(ctx context.Context, path string, options
 		if ctx.Err() != nil {
 			return nil, s.readStoppedWaiting(ctx.Err())
 		}
-		return nil, &Error{Code: ErrAPI, Message: "Revyl's answer to starting the download never arrived; reading changes nothing in the computer, so it is safe to try again. See " + s.viewer, Cause: err}
+		return nil, &Error{Code: ErrAPI, Message: "Revyl's answer to starting the download never arrived; reading changes nothing in the computer, so it is safe to try again. See " + s.viewer, Cause: errors.Unwrap(err)}
 	}
 	if err != nil {
 		return nil, err
@@ -1339,7 +1339,7 @@ func (s *Session) awaitComputerTransfer(ctx context.Context, direction string, r
 			transfer, err = parseComputerTransfer(r, direction, transfer.TransferID)
 		}
 		if err != nil && direction == "upload" {
-			return transfer, &Error{Code: ErrActionUncertain, Message: "The upload was still being written into the computer when WriteFile lost track of it, so the file may still change. Verify will not repeat it; check the file with Stat before you do. See " + s.viewer, Cause: err}
+			return transfer, &Error{Code: ErrActionUncertain, Message: "The upload was still being written into the computer when WriteFile lost track of it, so the file may still change. Verify will not repeat it; check the file with Stat before you do. See " + s.viewer, Cause: errors.Unwrap(err)}
 		}
 		if err != nil && ctx.Err() != nil {
 			return transfer, s.readStoppedWaiting(ctx.Err())

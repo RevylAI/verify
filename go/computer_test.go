@@ -1885,6 +1885,11 @@ func TestComputerLargeTransferFailuresAndOldBackendsMapToTypedErrors(t *testing.
 				_, err = s.ReadFile(context.Background(), "big.bin")
 			}
 			requireCode(t, err, tc.code)
+			for _, other := range []verify.Code{verify.ErrActionUncertain, verify.ErrAPI} {
+				if other != tc.code && errors.Is(err, other) {
+					t.Fatalf("error also matches %s", other)
+				}
+			}
 			var typed *verify.Error
 			if errors.As(err, &typed); typed.Reason != tc.reason {
 				t.Fatalf("reason = %q", typed.Reason)
