@@ -1,5 +1,12 @@
 # Changelog
 
+## Verify plugin 1.3.0
+
+The plugin ships from this repository's `main` branch, not in the npm package, and `init` still writes only the `revyl-verify` skill, which covers every platform.
+
+- Six task skills sit beside `revyl-verify`: `revyl-verify-ios-android`, `revyl-verify-web` (a URL, or Playwright over CDP), `revyl-verify-signed-in` (session profiles), `revyl-verify-mac` (Safari, desktop apps and apps inside a cloud Mac), `revyl-verify-ci` and `revyl-verify-report` (read and triage a finished run with `verify report`). Each has a script that runs as written, links its guide on docs.revyl.com, and ends in one verdict: pass when every check passed, fail when a check about the change came out false, and inconclusive when anything else stopped the run.
+- `npm run check:links` checks the new skills' links, and the npm package still bundles only `skills/revyl-verify/`.
+
 ## 0.9.1 (unreleased)
 
 Released together with Python 0.7.1 and Go v0.8.1: the three are the same release, with the same features. It fixes what a pass over every Verify user journey found.

@@ -1,0 +1,67 @@
+---
+name: revyl-verify-report
+description: Use when a Verify run or Revyl session has finished, often failed, and you need to say what happened and whether the change passed, failed or is inconclusive. For example, "why did the verify check fail?", "what happened in this session?" with a Revyl session link or id, or a CI job that failed in a Verify step. You read the script's output or run npx @revyl/verify report <session-id>, sort the outcome by its error code, and say what to fix.
+---
+
+# Read and triage a Verify run
+
+A Verify run leaves two records: the script's output, and the session in Revyl, which keeps its recording and each step's verdict after the script exits. Read them, sort the outcome into one verdict, and name the next fix. The `revyl-verify` skill covers writing and running scripts.
+
+## 1. Read the script's output
+
+The first `[verify]` line has the session link. Each step prints `✓` or `✗` with its text and time. A failure's last line is `CODE: message`, and the message says what to do. Exit code 0 means every step passed.
+
+## 2. Read the session's report
+
+With only a link or an id, as from a CI log or the user, read the report. The id is the UUID at the end of the session link, before any `?`:
+
+```bash
+npx @revyl/verify report <session-id>
+```
+
+```text
+Session <session-id> (ios): completed
+Link: https://app.revyl.ai/sessions/<session-id>
+1. passed  instruction  Open General, then About
+   The About screen is now open …
+2. failed  validation  The screen shows the iOS version
+   The screen shows General, not About …
+```
+
+It starts nothing, works after the script exited, and exits 0 whenever it read the report, whatever the session's outcome. `--json` prints `{ id, viewerUrl, platform, status, finished, error, steps }`, and each step has `type`, `description`, `status`, `passed` (`true`, `false` or `null` when Revyl recorded no verdict), `reasoning` and `error`. In a script, `report(sessionId)` from `@revyl/verify` returns the same object.
+
+- Judge by each validation's `passed`, never by the session's `status`: a session that completed can hold a failed validation.
+- `finished: false` means the session is still running; wait, then read it again.
+- A cloud Mac's report lists its commands, file operations and the app sessions it hosted (`type: 'app_session'`, with the session's id in `description`); read an app session's own report with that id.
+- `NOT_FOUND` means no such session in this API key's organization: check the id, and that the key belongs to the organization that ran it.
+
+## 3. Sort it into one verdict
+
+| Verdict | When | Next |
+| --- | --- | --- |
+| **Pass** | The script exited 0, or every validation in the report has `passed: true` | Report it with the link. |
+| **Fail** | `VALIDATION_FAILED`, or a validation with `passed: false` | The change doesn't do what the check says. Quote the reasoning, look at the recording or a saved screenshot, and fix the app; if the check was wrong, fix its wording. |
+| **Inconclusive** | `INSTRUCTION_FAILED` | The agent couldn't do the step. Make it more specific or split it; if the thing it needs may be missing, check for it with a validation. |
+| | `STEP_FAILED`, a validation with `passed: null` | Revyl couldn't finish the step, which says nothing about the app. Watch the link, then run once more. |
+| | `TIMEOUT`, `SESSION_START_FAILED`, `SESSION_BUSY`, `ACTION_UNCERTAIN` | Look at the session before you retry. A start failure on web usually means the URL didn't answer 200. |
+| | `AUTH_MISSING`, `AUTH_REJECTED` | Ask the user to run `npx @revyl/verify login` or set `REVYL_API_KEY`. |
+| | `CONFIG_NOT_FOUND`, `CONFIG_INVALID`, `INVALID_ARGUMENT`, `NOT_AVAILABLE_ON_PLATFORM` | The call is wrong: fix what the message names. |
+| | `upgrade_required`, `inference_not_enabled`, `persistent_computers_not_enabled` | The organization's plan needs an upgrade; tell the user, don't retry. |
+| | `SESSION_PROFILE_FAILED` | The sign-in profile failed; see the `revyl-verify-signed-in` skill. |
+
+An inconclusive run is never reported as a pass or a fail. Say what stopped it and what would unblock it.
+
+## Rules
+
+- Don't catch errors or pass `{ soft: true }` to make a check pass.
+- Don't rerun a whole script again and again to probe one step: every step runs Revyl's agent again and is billed. Change one thing, then run once.
+- Give the user the session link with every verdict, so they can watch the recording.
+
+## Python and Go
+
+Python: `from revyl_verify import report`, then `report("<session-id>")`. Go: `verify.Report(ctx, "<session-id>", verify.ReportOptions{})`. Both return the same fields.
+
+## Guides
+
+- [Errors: every code and what to do](https://github.com/RevylAI/verify/blob/v0.9.1/packages/verify/docs/errors.md)
+- [Verify guides](https://docs.revyl.com/verify/guides)

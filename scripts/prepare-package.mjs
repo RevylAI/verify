@@ -22,5 +22,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   writeFileSync(new URL('README.md', output), packageReadme(readFileSync(new URL('README.md', root), 'utf8'), version));
   for (const file of ['LICENSE', 'CHANGELOG.md', 'SECURITY.md']) copyFileSync(new URL(file, root), new URL(file, output));
   rmSync(new URL('skills', output), { recursive: true, force: true });
-  cpSync(new URL('skills', root), new URL('skills', output), { recursive: true });
+  cpSync(new URL('skills/revyl-verify', root), new URL('skills/revyl-verify', output), { recursive: true });
 }
