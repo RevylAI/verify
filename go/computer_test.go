@@ -847,6 +847,12 @@ func TestComputerCloseWaitsForAReleaseItsMacIsStillConfirming(t *testing.T) {
 			if reads.Load() == 0 {
 				t.Fatal("close did not re-read the report while the release settled")
 			}
+			cancelled, cancelNow := context.WithCancel(context.Background())
+			cancelNow()
+			requireCode(t, s.Close(cancelled), verify.ErrTimeout)
+			if stops := len(f.calls("POST", computerPath+"/"+s.ID()+"/stop")); stops != 1 {
+				t.Fatalf("a cancelled close sent stop again (%d stops)", stops)
+			}
 			confirmed.Store(1)
 			if err := s.Close(ctx); err != nil {
 				t.Fatalf("retried close = %v, want nil", err)

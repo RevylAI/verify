@@ -761,6 +761,9 @@ func (s *Session) confirmPendingRelease(ctx context.Context) error {
 	if !errors.Is(err, ErrReleasePending) {
 		return err
 	}
+	if ctx.Err() != nil {
+		return contextError(ctx)
+	}
 	select {
 	case retry <- struct{}{}:
 	case <-ctx.Done():
@@ -776,6 +779,9 @@ func (s *Session) confirmPendingRelease(ctx context.Context) error {
 	err = s.closeComputer(ctx)
 	if err == nil && s.persistentName != "" {
 		err = s.awaitPersistentSave(ctx)
+	}
+	if err != nil && ctx.Err() != nil {
+		return err
 	}
 	s.mu.Lock()
 	s.closeErr = err
