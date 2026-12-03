@@ -325,6 +325,12 @@ class ExecResult:
     exit_code: int
     stdout: str
     stderr: str
+    output_truncated: bool = False
+    """True when Revyl kept only the first 1 MiB of stdout and stderr combined."""
+    stdout_byte_count: int | None = None
+    """Bytes the command wrote to stdout, including any Revyl didn't keep, when Revyl says."""
+    stderr_byte_count: int | None = None
+    """Bytes the command wrote to stderr, including any Revyl didn't keep, when Revyl says."""
 
 
 @dataclass(frozen=True)

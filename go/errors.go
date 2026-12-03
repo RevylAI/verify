@@ -75,6 +75,7 @@ const (
 	ErrActionFailed           Code = "ACTION_FAILED"
 	ErrActionUncertain        Code = "ACTION_UNCERTAIN"
 	ErrReleasePending         Code = "RELEASE_PENDING"
+	ErrNotStarted             Code = "NOT_STARTED"
 	ErrInstructionFailed      Code = "INSTRUCTION_FAILED"
 	ErrValidationFailed       Code = "VALIDATION_FAILED"
 	ErrStepFailed             Code = "STEP_FAILED"

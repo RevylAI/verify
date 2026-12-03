@@ -317,6 +317,9 @@ class ComputerTests(unittest.TestCase):
             ({"outcome": "timed_out", "termination": "confirmed"}, "TIMEOUT"),
             ({"outcome": "timed_out", "termination": "unknown"}, "ACTION_UNCERTAIN"),
             ({"outcome": "timed_out", "termination": "bad"}, "API_ERROR"),
+            ({"outcome": "timed_out", "termination": "confirmed", "queued": True}, "NOT_STARTED"),
+            ({"outcome": "timed_out", "termination": "confirmed", "queued": False}, "TIMEOUT"),
+            ({"outcome": "timed_out", "termination": "confirmed", "queued": "yes"}, "API_ERROR"),
             ({"outcome": "unknown"}, "ACTION_UNCERTAIN"),
             ({"outcome": "bad"}, "API_ERROR"),
             ({"outcome": "succeeded", "result": {"kind": "file_read"}}, "API_ERROR"),
@@ -543,14 +546,14 @@ class ComputerTests(unittest.TestCase):
             ("POST", f"/api/v1/computer-runs/{self.api.id}/extend", {"timeout_seconds": 345_600}),
         )
 
-    def test_persistent_lifetime_under_6_5_minutes_is_refused_before_calling_revyl(self) -> None:
+    def test_persistent_lifetime_under_9_minutes_is_refused_before_calling_revyl(self) -> None:
         backend = f"http://127.0.0.1:{self.api.server.server_port}"
         with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
             error = self.assert_code(
                 "INVALID_ARGUMENT",
-                lambda: open_persistent("notes-mac", timeout=389, backend_url=backend, log=False),
+                lambda: open_persistent("notes-mac", timeout=539, backend_url=backend, log=False),
             )
-        self.assertIn("at least 390", str(error))
+        self.assertIn("at least 540", str(error))
         self.assertEqual(self.api.calls, [])
 
     def test_persistent_start_above_the_maximum_is_refused_without_stopping(self) -> None:
@@ -606,9 +609,34 @@ class ComputerTests(unittest.TestCase):
         with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
             error = self.assert_code(
                 "INVALID_ARGUMENT",
-                lambda: open_persistent(computer_id, timeout=390, backend_url=backend, log=False),
+                lambda: open_persistent(computer_id, timeout=540, backend_url=backend, log=False),
             )
         self.assertIn("timeout of at least 600", str(error))
+
+    def test_exec_reports_truncated_output(self) -> None:
+        session = self.start()
+        fixture_path = Path(__file__).parent / "fixtures/computer-contract.json"
+        fixture = obj(Response(200, fixture_path.read_bytes()).json())
+        one_mib = base64.b64encode(b"x" * 1_048_576).decode()
+        cases: list[tuple[dict[str, Json], tuple[bool, int | None, int | None]]] = [
+            (obj(fixture["truncatedExec"]), (True, 5_242_880, 0)),
+            (
+                {
+                    "outcome": "succeeded",
+                    "result": {"kind": "exec", "exit_code": 0, "stdout": one_mib},
+                },
+                (True, None, None),
+            ),
+            (obj(fixture["exec"]), (False, None, None)),
+        ]
+        for execution, expected in cases:
+            with self.subTest(expected=expected):
+                self.api.execution = execution
+                result = session.exec(["true"])
+                self.assertEqual(
+                    (result.output_truncated, result.stdout_byte_count, result.stderr_byte_count),
+                    expected,
+                )
 
     def test_output_validation(self) -> None:
         session = self.start()
@@ -623,6 +651,9 @@ class ComputerTests(unittest.TestCase):
                 "stdout": base64.b64encode(b"x" * 1_048_576).decode(),
                 "stderr": "eA==",
             },
+            {"kind": "exec", "exit_code": 0, "output_truncated": "yes"},
+            {"kind": "exec", "exit_code": 0, "stdout_byte_count": -1},
+            {"kind": "exec", "exit_code": 0, "stderr_byte_count": 1.5},
         ]
         for result in invalid_results:
             self.api.execution = {"outcome": "succeeded", "result": result}

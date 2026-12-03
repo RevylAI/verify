@@ -179,8 +179,8 @@ def open_persistent(
     is; check ``created``.
 
     timeout: how long this run may last before the computer stops itself (keeping its disk), in
-    whole seconds, at least 390, since it starts saving its disk 3 minutes before it ends, after a
-    start that can take 3.5 minutes. Revyl
+    whole seconds, at least 540, since it starts saving its disk 3 minutes before it ends, after a
+    start that can take 6 minutes. Revyl
     sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was
     already running. Same as Target("mac", timeout=...).
 
@@ -217,12 +217,12 @@ def open_persistent(
     if from_snapshot is not None:
         _check_snapshot(from_snapshot, "from_snapshot")
     if timeout is not None and (
-        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 390
+        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 540
     ):
         raise VerifyError(
             "INVALID_ARGUMENT",
-            "timeout must be whole seconds, at least 390 (a persistent computer starts saving its "
-            "disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets "
+            "timeout must be whole seconds, at least 540 (a persistent computer starts saving its "
+            "disk 3 minutes before it ends, after a start that can take 6 minutes); Revyl sets "
             "the maximum.",
         )
     if not isinstance(inference, bool):
