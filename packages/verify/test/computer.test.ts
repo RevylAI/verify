@@ -276,6 +276,24 @@ describe('computer lifecycle', () => {
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(2);
   });
 
+  it.each([
+    ['confirmed', 'SESSION_ENDED'],
+    ['pending', 'ACTION_UNCERTAIN'],
+  ] as const)('ends an operation that close() interrupts with release %s as %s', async (release, code) => {
+    const fake = fakeMac()
+      .on('POST', /\/operations$/, () => json(null, 202))
+      .on('GET', /\/operations\/[^/]+$/, () => json(null, 202))
+      .on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release }));
+    const session = await start(fake);
+    const pending = session.exec(['sleep', '300']).then(() => undefined, (error: unknown) => error);
+    await vi.waitFor(() => expect(fake.calls('POST', /\/operations$/)).toHaveLength(1));
+    await session.close().catch(() => undefined);
+    const error = await pending;
+    expect(error).toMatchObject({ code });
+    expect((error as Error).message.includes('close()')).toBe(code === 'SESSION_ENDED');
+    expect(fake.calls('POST', /\/operations$/)).toHaveLength(1);
+  });
+
   it('reports an unconfirmed release past the computer\'s lifetime as uncertain without waiting', async () => {
     const fake = fakeMac().on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release: 'unknown', expires_at: '2000-01-01T00:00:00Z' }));
     const session = await start(fake);

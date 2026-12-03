@@ -766,6 +766,7 @@ Use an empty `dist/` before building; the package checker rejects stale or extra
 - **Validation failed with successful HTTP:** use the validation verdict, not transport counters, to decide success. `soft=True` changes throwing behavior, not the verdict.
 - **`ACTION_UNCERTAIN`:** an operation or cleanup outcome was not confirmed. Do not blindly retry mutations or assume a computer has been released.
 - **`NOT_STARTED` from a computer command or file call:** the operation waited for the computer's other operations for its whole timeout and never started, so nothing ran: a Mac that runs one command at a time, more concurrent commands than the computer allows, or `write_file()` waiting for running commands. It's safe to retry with a longer `timeout`, or after the running command ends. Older Revyl backends report this as `TIMEOUT`.
+- **`SESSION_ENDED` from a computer command:** the command was still running when `close()`, for example from another thread or `atexit`, stopped the computer, and `close()` confirmed the stop and release, so the command was stopped. If `close()` can't confirm them, the command raises `ACTION_UNCERTAIN` instead.
 - **`RELEASE_PENDING` from `close()`:** the computer is stopped, but its Mac hadn't confirmed the release after `close()` waited 60 seconds, re-reading every second. Revyl keeps retrying it until the computer's lifetime ends, so call `close()` again to check; it returns once the release is confirmed. An unconfirmed release after the lifetime ends still raises `ACTION_UNCERTAIN`.
 
 ## License

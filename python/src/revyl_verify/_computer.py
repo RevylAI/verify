@@ -1026,16 +1026,21 @@ class ComputerSession(Session):
             assert isinstance(path, str)
             wire_command["path_b64"] = _wire_text(path)
             del wire_command["path"]
-        response = self._request(
-            "POST",
-            "/operations",
-            {
-                "computer_session_id": self.id,
-                "request_id": request_id,
-                "command": wire_command,
-            },
-            self._observation_deadline(310),
-        )
+        try:
+            response = self._request(
+                "POST",
+                "/operations",
+                {
+                    "computer_session_id": self.id,
+                    "request_id": request_id,
+                    "command": wire_command,
+                },
+                self._observation_deadline(310),
+            )
+        except VerifyError as error:
+            if error.code != "ACTION_UNCERTAIN":
+                raise
+            raise self._closed_by_close(error) from error
         deadline = self._observation_deadline(310)
         try:
             while True:
@@ -1125,12 +1130,29 @@ class ComputerSession(Session):
             try:
                 self._observe(deadline)
             except VerifyError:
-                raise VerifyError(
-                    "ACTION_UNCERTAIN",
-                    f"Computer operation {operation_id} stopped being observed; "
-                    f"its outcome is unconfirmed. See {self.viewer_url}",
+                raise self._closed_by_close(
+                    VerifyError(
+                        "ACTION_UNCERTAIN",
+                        f"Computer operation {operation_id} stopped being observed; "
+                        f"its outcome is unconfirmed. See {self.viewer_url}",
+                    )
                 ) from None
             raise
+
+    def _closed_by_close(self, interrupted: VerifyError) -> VerifyError:
+        with self._lock:
+            closing = self._closed
+        if not closing or not self._stop_on_close:
+            return interrupted
+        with self._close_lock:
+            confirmed = self._cleanup_status == "confirmed"
+        if not confirmed:
+            return interrupted
+        return VerifyError(
+            "SESSION_ENDED",
+            "The computer was closed by close(), so the command was stopped: Revyl confirmed "
+            f"the computer's stop and release. See {self.viewer_url}",
+        )
 
     def _decode_exec(self, result: dict[str, Json]) -> ExecResult:
         exit_code = _integer(result.get("exit_code"), -255, 255)
