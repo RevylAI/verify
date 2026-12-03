@@ -1074,10 +1074,20 @@ class ComputerSession(Session):
         stderr = decode_bytes(result.get("stderr", ""), _MAX_OUTPUT)
         if len(stdout) + len(stderr) > _MAX_OUTPUT:
             raise _invalid()
+        truncated = result.get("output_truncated")
+        if truncated is None:
+            truncated = len(stdout) + len(stderr) == _MAX_OUTPUT
+        if not isinstance(truncated, bool):
+            raise _invalid()
+        stdout_count = result.get("stdout_byte_count")
+        stderr_count = result.get("stderr_byte_count")
         return ExecResult(
             exit_code,
             stdout.decode("utf-8", errors="replace"),
             stderr.decode("utf-8", errors="replace"),
+            truncated,
+            None if stdout_count is None else _integer(stdout_count, 0, 2**53 - 1),
+            None if stderr_count is None else _integer(stderr_count, 0, 2**53 - 1),
         )
 
     def exec(
