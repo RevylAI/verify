@@ -79,7 +79,6 @@ Same release as TypeScript 0.9.1.
 The plugin ships from this repository's `main` branch, not in the npm package, and `init` still writes only the `revyl-verify` skill.
 
 - New `verify` skill: run `/verify` and your agent checks the current change end to end. It reads the diff to see what changed (an iOS or Android app, a website, a signed-in flow, or an app or tool that runs on a Mac), picks the platform, writes and runs one script, and ends with one verdict, pass, fail or inconclusive, with the session link and what was checked. On a fail or inconclusive it reads the session with `verify report`. Each platform links its guide on docs.revyl.com.
-- `revyl-verify` describes how a failure prints as it does in 0.9.1: after `close()` in `finally`, Node prints the `VerifyError` with its `code` below; a `CODE: message` line appears only while a session is still open.
 - `npm run check:links` checks the new skill's links, and the npm package still bundles only `skills/revyl-verify/`.
 
 ## 0.9.0 (unreleased)
