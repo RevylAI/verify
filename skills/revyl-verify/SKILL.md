@@ -134,9 +134,9 @@ A call a platform lacks throws `NOT_AVAILABLE_ON_PLATFORM` naming what to use in
 
 ## Run it and read the result
 
-Name scripts `.mts` and run them with `node path/to/script.mts`: a `.mts` file runs as an ES module in any project. The first `[verify]` line has the session link; give it to the user. Each step prints `✓` or `✗`, and exit code 0 means every step passed.
+Name scripts `.mts` and run them with `node path/to/script.mts`: a `.mts` file runs as an ES module in any project. The `[verify] … starting … session` line has the session link; give it to the user. Each step prints `✓` or `✗`, and exit code 0 means every step passed.
 
-When a script fails, its last line is `CODE: message`, and the message says what to do:
+When a script fails, it exits non-zero and prints the error's code and message. After `close()` in `finally`, Node prints the error as `VerifyError: …` with `code: 'VALIDATION_FAILED'` (or another code) below; while a session is still open, as a line `CODE: message` followed by `[verify] Closing …`. The message says what to do:
 
 | Code | Meaning | Do this |
 | --- | --- | --- |

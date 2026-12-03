@@ -53,6 +53,14 @@ Same release as TypeScript 0.9.1.
 - `write_file()` takes up to 1 GiB and `read_file()` returns the whole file, up to 1 GiB, through Revyl's file transfer API above 64 KiB written or 1 MiB read, as in TypeScript 0.9.1. Their `timeout` now defaults to `None`: 30 seconds for the single operation as before, and 600 seconds for a transfer. A backend without the transfer API raises `NOT_AVAILABLE_ON_PLATFORM` with the new reason `file_transfer_unsupported`.
 - `revyl_verify.__version__` and the `User-Agent` report 0.7.1.
 
+## Verify plugin 1.3.0
+
+The plugin ships from this repository's `main` branch, not in the npm package, and `init` still writes only the `revyl-verify` skill.
+
+- New `verify` skill: run `/verify` and your agent checks the current change end to end. It reads the diff to see what changed (an iOS or Android app, a website, a signed-in flow, or an app or tool that runs on a Mac), picks the platform, writes and runs one script, and ends with one verdict, pass, fail or inconclusive, with the session link and what was checked. On a fail or inconclusive it reads the session with `verify report`. Each platform links its guide on docs.revyl.com.
+- `revyl-verify` describes how a failure prints as it does in 0.9.1: after `close()` in `finally`, Node prints the `VerifyError` with its `code` below; a `CODE: message` line appears only while a session is still open.
+- `npm run check:links` checks the new skill's links, and the npm package still bundles only `skills/revyl-verify/`.
+
 ## 0.9.0 (unreleased)
 
 Released together with Python 0.7.0 and Go v0.8.0: the three are the same release, with the same features.
