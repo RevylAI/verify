@@ -32,6 +32,7 @@ Link: https://app.revyl.ai/sessions/<session-id>
 
 It starts nothing, works after the script exited, and exits 0 whenever it read the report, whatever the session's outcome. `--json` prints `{ id, viewerUrl, platform, status, finished, error, steps }`, and each step has `type`, `description`, `status`, `passed` (`true`, `false` or `null` when Revyl recorded no verdict), `reasoning` and `error`. In a script, `report(sessionId)` from `@revyl/verify` returns the same object.
 
+- Instructions always have `passed: null`; only validations carry a verdict. The text report shows each reasoning's first line, so use `--json` to quote it in full.
 - Judge by the validations, never by the session's `status`: a session that completed can hold a failed validation.
 - A validation's `passed` is a verdict only when its `reasoning` says what the screen showed against the check: `passed` can come from whether the step ran rather than from a verdict. With an `error`, or no such reasoning, read it as inconclusive. When you have the script's output, it decides.
 - `finished: false` means the session is still running; wait, then read it again.
@@ -43,7 +44,7 @@ It starts nothing, works after the script exited, and exits 0 whenever it read t
 | Verdict | When | Next |
 | --- | --- | --- |
 | **Pass** | The script exited 0. From a report alone: every check the run was meant to make is there with `passed: true` and reasoning that confirms it, the session has no `error`, and no step after them failed. A report with no validations is never a pass. | Report it with the link. |
-| **Fail** | `VALIDATION_FAILED` in the script's output; an error the script's own check threw, such as `Error: Check failed: …` with a stack trace instead of a code; or, from a report alone, a validation with `passed: false` whose reasoning describes the screen | The change doesn't do what the check says. Quote the reasoning, look at the recording or a saved screenshot, and fix the app; if the check was wrong, fix its wording. |
+| **Fail** | `VALIDATION_FAILED` in the script's output; an error the script's own check threw, such as `Error: Check failed: …` with a stack trace instead of a code; or, from a report alone, a validation with `passed: false` whose reasoning describes the screen | The change doesn't do what the check says. Quote the reasoning, look at the recording or a saved screenshot, and fix the app. If the reasoning shows the app doing the right thing for the steps that ran, the check is wrong: fix its steps or its expected value, not the app. |
 | **Inconclusive** | `INSTRUCTION_FAILED` | The agent couldn't do the step. Make it more specific or split it; if the thing it needs may be missing, check for it with a validation. |
 | | `STEP_FAILED`; a validation with `passed: null`, an `error`, or no reasoning that states a verdict | Revyl couldn't finish the step, which says nothing about the app. Watch the link, then run once more. |
 | | `TIMEOUT`, `SESSION_START_FAILED`, `SESSION_BUSY`, `ACTION_UNCERTAIN` | Look at the session before you retry. A start failure on web usually means the URL didn't answer 200. |
