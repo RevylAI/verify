@@ -4,7 +4,7 @@ import type { ComputerReport } from './api/types.js';
 import { ComputerSession, computerOperationId, lifetimeUnsupportedError } from './computer-session.js';
 import { trackSession } from './cleanup.js';
 import { DEFAULT_STEP_TIMEOUT_MS } from './config.js';
-import { VerifyError, type RefusalReason, type VerifyErrorCode } from './errors.js';
+import { VerifyError, isVerifyError, type RefusalReason, type VerifyErrorCode } from './errors.js';
 import { credentialsForUse, type OpenOptions } from './open.js';
 import type { SessionOptions } from './session.js';
 
@@ -98,7 +98,10 @@ export class PersistentComputerSession extends ComputerSession {
    * A snapshot of this disk can be saved about 5-6 minutes after close() returns; saveSnapshot() waits for that.
    */
   override close(): Promise<void> {
-    this.stopPromise ??= super.close().then(() => this.awaitSaved());
+    this.stopPromise ??= super.close().then(() => this.awaitSaved(), (error: unknown) => {
+      if (isVerifyError(error) && error.code === 'RELEASE_PENDING') this.stopPromise = undefined;
+      throw error;
+    });
     return this.stopPromise;
   }
 

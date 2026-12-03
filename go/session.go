@@ -77,7 +77,7 @@ type Session struct {
 	stepRunning              bool
 	closeDone                chan struct{}
 	closeErr                 error
-	releaseRetry             sync.Mutex
+	releaseRetry             chan struct{}
 	lifetime                 context.Context
 	stopLifetime             context.CancelFunc
 	log                      func(string)
@@ -751,10 +751,24 @@ func (s *Session) Close(ctx context.Context) error {
 }
 
 func (s *Session) confirmPendingRelease(ctx context.Context) error {
-	s.releaseRetry.Lock()
-	defer s.releaseRetry.Unlock()
 	s.mu.Lock()
 	err := s.closeErr
+	if s.releaseRetry == nil {
+		s.releaseRetry = make(chan struct{}, 1)
+	}
+	retry := s.releaseRetry
+	s.mu.Unlock()
+	if !errors.Is(err, ErrReleasePending) {
+		return err
+	}
+	select {
+	case retry <- struct{}{}:
+	case <-ctx.Done():
+		return contextError(ctx)
+	}
+	defer func() { <-retry }()
+	s.mu.Lock()
+	err = s.closeErr
 	s.mu.Unlock()
 	if !errors.Is(err, ErrReleasePending) {
 		return err
