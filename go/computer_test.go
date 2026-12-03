@@ -1213,6 +1213,58 @@ func TestPersistentStartAboveMaximumIsRefusedWithoutStop(t *testing.T) {
 	}
 }
 
+func TestPersistentStartFollowsARunReplacingItsFailedStartOnlyWhileTheComputerIsStarting(t *testing.T) {
+	const id = "22222222-3333-4444-8555-666666666666"
+	computer := func(state string) map[string]any {
+		return map[string]any{"computer_id": id, "state": state, "durable": true, "created_at": "2026-01-01T00:00:00Z"}
+	}
+	for _, state := range []string{"starting", "stopped"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				t.Setenv("REVYL_API_KEY", "test-token")
+				reports := []string{"failed", "active"}
+				transport := screenshotTransport(func(r *http.Request) (*http.Response, error) {
+					var body any
+					switch r.URL.Path {
+					case computerPath + "/persistent":
+						body = map[string]any{"computers": []any{computer("stopped")}, "total": 1}
+					case computerPath + "/" + id:
+						body = map[string]any{"persistent": computer(state)}
+					case computerPath + "/" + id + "/start":
+						body = computer("starting")
+					case computerPath + "/" + id + "/report":
+						body = map[string]any{"computer_session_id": id, "state": reports[0], "release": "confirmed"}
+						if len(reports) > 1 {
+							reports = reports[1:]
+						}
+					case computerPath + "/" + id + "/stop":
+						body = map[string]any{"computer_session_id": id, "state": "stopped", "release": "confirmed"}
+					default:
+						t.Fatalf("unexpected computer request: %s %s", r.Method, r.URL.Path)
+					}
+					data, err := json.Marshal(body)
+					if err != nil {
+						return nil, err
+					}
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data))}, nil
+				})
+				s, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: "https://revyl.test", HTTPClient: &http.Client{Transport: transport}}})
+				if state == "starting" {
+					if err != nil || s.ID() != id {
+						t.Fatalf("open of a computer still starting on a replacement run = %v", err)
+					}
+					defer s.Close(context.Background())
+				} else {
+					requireCode(t, err, verify.ErrSessionStartFailed)
+				}
+				if len(reports) != 1 {
+					t.Fatalf("reports left unread: %v", reports)
+				}
+			})
+		})
+	}
+}
+
 func TestComputerPollingRetriesWithoutResubmission(t *testing.T) {
 	var submitted map[string]any
 	polls := 0

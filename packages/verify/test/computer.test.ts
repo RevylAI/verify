@@ -107,6 +107,30 @@ describe('computer lifecycle', () => {
     await expect(openPersistent(id, { timeoutMs: 540_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('timeoutMs of at least 600000') });
   });
 
+  it.each([['starting', true], ['stopped', false]])('follows a run replacing a failed persistent start only while the computer is starting (%s)', async (state, opens) => {
+    const id = '22222222-3333-4444-8555-666666666666';
+    const computer = (computerState: string) => ({ computer_id: id, state: computerState, durable: true, created_at: '2026-01-01T00:00:00Z' });
+    const reports = ['failed', 'active'];
+    const fake = new FakeRevyl()
+      .on('GET', /\/computer-runs\/persistent$/, () => json({ computers: [computer('stopped')], total: 1 }))
+      .on('POST', /\/start$/, () => json(computer('starting'), 202))
+      .on('GET', new RegExp(`/computer-runs/${id}$`), () => json({ persistent: computer(state) }))
+      .on('GET', /\/report$/, () => json({ computer_session_id: id, state: reports.length > 1 ? reports.shift() : reports[0], release: 'confirmed' }))
+      .on('POST', /\/stop$/, () => json({ ...contract.stopped, computer_session_id: id }));
+    vi.mocked(delay).mockResolvedValue(undefined);
+    vi.stubGlobal('fetch', fake.fetch);
+    vi.stubEnv('REVYL_API_KEY', 'test-key');
+    const opening = openPersistent(id, { log: false });
+    if (opens) {
+      const session = await opening;
+      sessions.push(session);
+      expect(session.id).toBe(id);
+    } else {
+      await expect(opening).rejects.toMatchObject({ code: 'SESSION_START_FAILED' });
+    }
+    expect(reports).toEqual(['active']);
+  });
+
   it.each(['inline', 'named'])('opens %s Linux through the public entry point', async (mode) => {
     const fake = fakeMac();
     vi.stubGlobal('fetch', fake.fetch);
