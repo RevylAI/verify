@@ -51,12 +51,12 @@ Get the code or build onto the Mac with `exec`, such as `exec(['git', 'clone', '
 
 ## Report one verdict
 
-Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure ends the script with a last line `CODE: message` and a non-zero exit, so checks after the first failed one don't run.
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A Verify error ends the script with a last line `CODE: message`, and an error your own check throws ends it with that error's message and a stack trace; both exit non-zero, so checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 
 - **Pass:** the script exited 0 and every check passed.
-- **Fail:** a check about the change came out false: a `validation()` threw `VALIDATION_FAILED` (quote its reason), your assertion threw, or the command that is your check exited non-zero.
+- **Fail:** a check about the change came out false: a `validation()` threw `VALIDATION_FAILED` (quote its reason), or your own check threw, as `Error: Check failed: …` does above (quote its message).
 - **Inconclusive:** anything else ended the script first, such as a setup command's `COMMAND_FAILED`, `STEP_FAILED` (the model couldn't confirm an answer), `ACTION_UNCERTAIN`, `TIMEOUT`, `COMPUTER_LIMIT` or a plan refusal. Say what stopped it and what would unblock it.
 
 ## When it goes wrong
