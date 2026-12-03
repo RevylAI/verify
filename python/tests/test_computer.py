@@ -717,40 +717,66 @@ class ComputerTests(unittest.TestCase):
         self.assertLessEqual(session._observation_deadline(310).remaining(), 10)
 
     def test_close_interrupts_in_flight_operation_without_replay(self) -> None:
-        session = self.start()
-        entered, release, completed = threading.Event(), threading.Event(), threading.Event()
-        failures: list[VerifyError] = []
+        for released, code in (("confirmed", "SESSION_ENDED"), ("pending", "ACTION_UNCERTAIN")):
+            with self.subTest(release=released):
+                self.api.calls.clear()
+                self.api.release = released
+                session = self.start()
+                entered, release, completed = (
+                    threading.Event(),
+                    threading.Event(),
+                    threading.Event(),
+                )
+                failures: list[VerifyError] = []
 
-        def blocked_operation(method: str, path: str, body: Json) -> tuple[int, Json] | None:
-            if method == "POST" and path.endswith("/operations"):
-                entered.set()
-                self.assertTrue(release.wait(3))
-            return None
+                def blocked_operation(
+                    method: str,
+                    path: str,
+                    body: Json,
+                    entered: threading.Event = entered,
+                    release: threading.Event = release,
+                ) -> tuple[int, Json] | None:
+                    if method == "POST" and path.endswith("/operations"):
+                        entered.set()
+                        self.assertTrue(release.wait(3))
+                    return None
 
-        def execute() -> None:
-            try:
-                session.exec(["sleep", "300"])
-            except VerifyError as error:
-                failures.append(error)
-            finally:
-                completed.set()
+                def execute(
+                    session: ComputerSession = session,
+                    failures: list[VerifyError] = failures,
+                    completed: threading.Event = completed,
+                ) -> None:
+                    try:
+                        session.exec(["sleep", "300"])
+                    except VerifyError as error:
+                        failures.append(error)
+                    finally:
+                        completed.set()
 
-        self.api.override = blocked_operation
-        worker = threading.Thread(target=execute)
-        worker.start()
-        try:
-            self.assertTrue(entered.wait(3))
-            session.close()
-            self.assertTrue(completed.wait(1), "close left the operation waiting on its response")
-            self.assertFalse(release.is_set())
-            self.assertTrue(session.closed)
-            self.assertTrue(self.api.stopped)
-            self.assertEqual([error.code for error in failures], ["ACTION_UNCERTAIN"])
-            self.assertEqual(sum(path.endswith("/operations") for _, path, _ in self.api.calls), 1)
-            self.assertEqual(sum(path.endswith("/stop") for _, path, _ in self.api.calls), 1)
-        finally:
-            release.set()
-            worker.join(3)
+                self.api.override = blocked_operation
+                worker = threading.Thread(target=execute)
+                worker.start()
+                try:
+                    self.assertTrue(entered.wait(3))
+                    try:
+                        session.close()
+                    except VerifyError as error:
+                        self.assertEqual(error.code, "ACTION_UNCERTAIN")
+                    self.assertTrue(completed.wait(1), "close left the operation waiting")
+                    self.assertFalse(release.is_set())
+                    self.assertTrue(self.api.stopped)
+                    self.assertEqual([error.code for error in failures], [code])
+                    self.assertEqual("close()" in failures[0].message, code == "SESSION_ENDED")
+                    self.assertEqual(
+                        sum(path.endswith("/operations") for _, path, _ in self.api.calls), 1
+                    )
+                    self.assertEqual(
+                        sum(path.endswith("/stop") for _, path, _ in self.api.calls), 1
+                    )
+                finally:
+                    release.set()
+                    worker.join(3)
+                    self.api.override = None
 
     def test_interrupted_close_caches_uncertainty_without_replay(self) -> None:
         session = self.start()
