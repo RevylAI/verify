@@ -597,7 +597,8 @@ export class ComputerSession implements Session {
           }
           if (execution.outcome === 'timed_out') {
             if (execution.termination === 'unknown') throw new VerifyError('ACTION_UNCERTAIN', `Computer ${command.kind} timed out; termination is unconfirmed. Verify will not repeat it. See ${this.viewerUrl}`);
-            if (execution.termination !== 'confirmed') throw invalidResponse();
+            if (execution.termination !== 'confirmed' || (execution.queued != null && typeof execution.queued !== 'boolean')) throw invalidResponse();
+            if (execution.queued) throw new VerifyError('NOT_STARTED', `Computer ${command.kind} never started: the computer stayed busy with other operations for its whole timeout, so nothing ran. It is safe to retry, with a longer timeout or after the running command ends. See ${this.viewerUrl}`);
             throw new VerifyError('TIMEOUT', `Computer ${command.kind} timed out; termination was confirmed. See ${this.viewerUrl}`);
           }
           if (execution.outcome !== 'unknown') throw invalidResponse();

@@ -592,6 +592,9 @@ func TestComputerExecutionMapping(t *testing.T) {
 		{"denied", map[string]any{"outcome": "failed", "error_code": "access_denied"}, verify.ErrAccessDenied},
 		{"timeout-confirmed", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed"}, verify.ErrTimeout},
 		{"timeout-unknown", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "unknown"}, verify.ErrActionUncertain},
+		{"timeout-queued", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": true}, verify.ErrNotStarted},
+		{"timeout-not-queued", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": false}, verify.ErrTimeout},
+		{"timeout-queued-invalid", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": "yes"}, verify.ErrAPI},
 		{"unknown", map[string]any{"outcome": "unknown", "error_code": "lost_ack", "termination": "unknown"}, verify.ErrActionUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
