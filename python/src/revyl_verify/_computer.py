@@ -1029,8 +1029,17 @@ class ComputerSession(Session):
                                 f"Computer {kind} timed out; termination is unconfirmed. "
                                 f"Verify will not repeat it. See {self.viewer_url}",
                             )
-                        if termination != "confirmed":
+                        queued = execution.get("queued")
+                        if termination != "confirmed" or not isinstance(queued, (bool, type(None))):
                             raise _invalid()
+                        if queued:
+                            raise VerifyError(
+                                "NOT_STARTED",
+                                f"Computer {kind} never started: the computer stayed busy with "
+                                "other operations for its whole timeout, so nothing ran. It is "
+                                "safe to retry, with a longer timeout or after the running "
+                                f"command ends. See {self.viewer_url}",
+                            )
                         raise VerifyError(
                             "TIMEOUT",
                             f"Computer {kind} timed out; termination was confirmed. "

@@ -593,6 +593,9 @@ func TestComputerExecutionMapping(t *testing.T) {
 		{"denied", map[string]any{"outcome": "failed", "error_code": "access_denied"}, verify.ErrAccessDenied},
 		{"timeout-confirmed", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed"}, verify.ErrTimeout},
 		{"timeout-unknown", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "unknown"}, verify.ErrActionUncertain},
+		{"timeout-queued", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": true}, verify.ErrNotStarted},
+		{"timeout-not-queued", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": false}, verify.ErrTimeout},
+		{"timeout-queued-invalid", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": "yes"}, verify.ErrAPI},
 		{"unknown", map[string]any{"outcome": "unknown", "error_code": "lost_ack", "termination": "unknown"}, verify.ErrActionUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1192,11 +1195,11 @@ func TestComputerLifetimeAbove24HoursIsLeftToRevyl(t *testing.T) {
 	}
 }
 
-func TestPersistentLifetimeUnderSixAndAHalfMinutesIsRefusedBeforeCallingRevyl(t *testing.T) {
+func TestPersistentLifetimeUnderNineMinutesIsRefusedBeforeCallingRevyl(t *testing.T) {
 	f := newComputerFake(t, func(*fakeRevyl, http.ResponseWriter, *http.Request, map[string]any) bool { return false })
-	_, err := verify.OpenPersistent(context.Background(), "notes-mac", verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 389 * time.Second})
+	_, err := verify.OpenPersistent(context.Background(), "notes-mac", verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 539 * time.Second})
 	requireCode(t, err, verify.ErrInvalidArgument)
-	if !strings.Contains(err.Error(), "at least 6m30s") {
+	if !strings.Contains(err.Error(), "at least 9m0s") {
 		t.Fatalf("wrong refusal: %v", err)
 	}
 	f.mu.Lock()
@@ -1219,7 +1222,7 @@ func TestPersistentStartTooShortForRevylNamesItsMinimum(t *testing.T) {
 		}
 		return true
 	})
-	_, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 390 * time.Second})
+	_, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 9 * time.Minute})
 	requireCode(t, err, verify.ErrInvalidArgument)
 	if !strings.Contains(err.Error(), "Timeout of at least 10m0s") {
 		t.Fatalf("wrong refusal: %v", err)

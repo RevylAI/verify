@@ -24,7 +24,7 @@ export type PersistentOptions = Pick<OpenOptions, 'log' | 'backendUrl' | 'appUrl
 export interface PersistentOpenOptions extends PersistentOptions {
   /** Only when this call creates the computer: start its disk as this snapshot's (a name or ID from listSnapshots()). If the computer already exists it opens as it is; check `created`. */
   fromSnapshot?: string;
-  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 390000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
+  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 540000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
   timeoutMs?: number;
   /**
    * Only when this call creates the computer: run it on Macs whose own vision model is loaded, as open({ platform: 'mac', inference: true })
@@ -212,7 +212,7 @@ export async function openPersistent(name: string, options: PersistentOpenOption
   if (options.fromSnapshot !== undefined) checkSnapshotReference(options.fromSnapshot, 'fromSnapshot');
   if (options.inference !== undefined && typeof options.inference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'inference must be true or false.');
   if (options.withoutInference !== undefined && typeof options.withoutInference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'withoutInference must be true or false.');
-  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs % 1_000 !== 0 || options.timeoutMs < 390_000)) throw new VerifyError('INVALID_ARGUMENT', 'timeoutMs must be whole seconds, at least 390000 (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets the maximum.');
+  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs % 1_000 !== 0 || options.timeoutMs < 540_000)) throw new VerifyError('INVALID_ARGUMENT', 'timeoutMs must be whole seconds, at least 540000 (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes); Revyl sets the maximum.');
   const startTimeout = options.startTimeout ?? 900_000;
   if (!Number.isInteger(startTimeout) || startTimeout < 10_000 || startTimeout > 1_800_000) throw new VerifyError('INVALID_ARGUMENT', 'startTimeout must be an integer from 10000 to 1800000 ms.');
   const { client, log } = await connect(options);
