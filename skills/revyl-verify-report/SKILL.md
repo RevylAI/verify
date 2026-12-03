@@ -32,7 +32,7 @@ Link: https://app.revyl.ai/sessions/<session-id>
 
 It starts nothing, works after the script exited, and exits 0 whenever it read the report, whatever the session's outcome. `--json` prints `{ id, viewerUrl, platform, status, finished, error, steps }`, and each step has `type`, `description`, `status`, `passed` (`true`, `false` or `null` when Revyl recorded no verdict), `reasoning` and `error`. In a script, `report(sessionId)` from `@revyl/verify` returns the same object.
 
-- Instructions always have `passed: null`; only validations carry a verdict. The text report shows each reasoning's first line, so use `--json` to quote it in full.
+- Only validations carry a verdict. An instruction's `passed`, often `null`, says at most whether the step ran. The text report shows one line per step, its error or else its reasoning, so use `--json` to quote the reasoning in full.
 - Judge by the validations, never by the session's `status`: a session that completed can hold a failed validation.
 - A validation's `passed` is a verdict only when its `reasoning` says what the screen showed against the check: `passed` can come from whether the step ran rather than from a verdict. With an `error`, or no such reasoning, read it as inconclusive. When you have the script's output, it decides.
 - `finished: false` means the session is still running; wait, then read it again.
