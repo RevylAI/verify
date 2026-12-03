@@ -21,7 +21,7 @@ Invoking /verify is the go-ahead for the sessions this check needs, one at a tim
 | A page or screen behind sign-in | The same platform, started signed in with a session profile |
 | A macOS app, a command-line tool or build that runs on macOS, or a page that must be checked in Safari | A cloud Mac |
 
-3. Write 1 to 4 checks before you start. Each one names where to start, what to do and the visible result that counts as a pass. Check what the change is meant to do for a user, not what the code says.
+3. Write 1 to 4 checks before you start. Each one names where to start, what to do and the visible result that counts as a pass, and becomes one `validation()`, or on a Mac possibly your own assertion. Check what the change is meant to do for a user, not what the code says.
 
 ## 2. Set up
 
@@ -61,11 +61,11 @@ try {
 | Signed in | `open(target, { profile: 'signed-in' })` |
 | Cloud Mac | `open({ platform: 'mac', inference: true, timeoutMs: 15 * 60_000 })` |
 
-- Write each step as one sentence about what is visible: `instruction()` acts and `validation()` checks. Start with an instruction that reaches the changed screen, then one validation per check.
+- Write each step as one sentence about what is visible: `instruction()` acts and `validation()` checks. Reach the changed screen with instructions (none when the page opens on it), then run one validation per check, each right after the steps it needs.
 - On a Mac there is no `instruction()`. Act with `exec(['program', 'arg'])`, `tap({ target: 'the Save button' })`, `type({ target: 'the search field' }, text)` and `pressKey`, and open Safari with `exec(['open', '-a', 'Safari', url])`. Check the screen with `validation()`, which the Mac's own model answers. Check a command's output yourself: run it with `{ check: false }` and `throw new Error('Check failed: …')` when `exitCode` or `stdout` is wrong.
 - Never put passwords, keys or customer data in step text: it is sent to Revyl and printed.
 
-Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure exits non-zero and prints the error's code and message: after `close()` in `finally`, Node prints it as `VerifyError: …` with `code: 'VALIDATION_FAILED'` (or another code) below; while a session is still open, as a line `CODE: message` followed by `[verify] Closing …`. Checks after the first failed one don't run.
+Every script prints the session link on its `[verify] … starting … session` line, and `✓` or `✗` for each step. On the web, the line before it names the Revyl web app Verify found or created for the URL; that needs nothing from you. Screenshots go to `.verify/`, which you can gitignore; don't commit the script unless the user asks. A failure exits non-zero and prints the error's code and message: after `close()` in `finally`, Node prints it as `VerifyError: …` with `code: 'VALIDATION_FAILED'` (or another code) below; while a session is still open, as a line `CODE: message` followed by `[verify] Closing …`. Checks after the first failed one don't run.
 
 ## 5. Report one verdict
 
@@ -80,14 +80,14 @@ Report it like this:
 ```markdown
 **Verdict: PASS | FAIL | INCONCLUSIVE**: <one sentence>
 - Change: <branch or pull request>, <commit>
-- Session: <the link from the first [verify] line>
+- Session: <the session link>
 - Checked: <each check, ✓ or ✗, with Revyl's reason for a ✗>
 - Not covered: <anything you couldn't check, and why>
 ```
 
 ## 6. On a fail or inconclusive, read the session's report
 
-`npx @revyl/verify report <session-id>` prints the session's status and each step with its verdict and reasoning, after the script exited; `--json` prints all of it. The id is the end of the session link.
+`npx @revyl/verify report <session-id>` prints the session's status and each step with its verdict and reasoning, after the script exited; `--json` prints all of it. The id is the end of the session link. It opens no session, so it's also a safe way to confirm a session ended.
 
 | What stopped it | Next |
 | --- | --- |
