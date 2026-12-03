@@ -71,7 +71,7 @@ Every script prints the session link on its first `[verify]` line and `✓` or `
 
 Only a check decides the verdict, never a step that merely ran.
 
-- **Pass:** the script exited 0 and every check passed.
+- **Pass:** the script exited 0, at least one `validation()` or check of your own ran, and every check passed. A script that only acts, takes screenshots or runs commands without asserting on them is never a pass.
 - **Fail:** a check about the change came out false: `VALIDATION_FAILED`, or the script's own `Check failed` error. Quote the reason.
 - **Inconclusive:** anything else stopped the run before its checks answered, such as `INSTRUCTION_FAILED`, `STEP_FAILED`, `TIMEOUT`, a sign-in or config error, a plan refusal, or no URL or build to open. Never report it as a pass or a fail.
 
