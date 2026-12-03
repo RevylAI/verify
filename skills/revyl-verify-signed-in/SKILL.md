@@ -81,7 +81,7 @@ try {
 
 ## Report one verdict
 
-Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure ends the script with a last line `CODE: message` and a non-zero exit, so checks after the first failed one don't run.
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure exits non-zero and prints the error's code and message: after `close()` in `finally`, Node prints it as `VerifyError: …` with `code: 'VALIDATION_FAILED'` (or another code) below; while a session is still open, as a last line `CODE: message`. Checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 

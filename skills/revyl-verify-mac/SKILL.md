@@ -51,7 +51,7 @@ Get the code or build onto the Mac with `exec`, such as `exec(['git', 'clone', '
 
 ## Report one verdict
 
-Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A Verify error ends the script with a last line `CODE: message`, and an error your own check throws ends it with that error's message and a stack trace; both exit non-zero, so checks after the first failed one don't run.
+Every script prints the session link on its first `[verify]` line and `✓` or `✗` for each step. A failure exits non-zero and prints the error's code and message: after `close()` in `finally`, Node prints it as `VerifyError: …` with `code: 'VALIDATION_FAILED'` (or another code) below; while a session is still open, as a last line `CODE: message`. An error your own check throws prints as `Error: …` with no code. Checks after the first failed one don't run.
 
 Only a check decides the verdict, never a step that merely ran. Report exactly one, with the session link from the first `[verify]` line:
 

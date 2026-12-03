@@ -67,7 +67,7 @@ In a test runner instead of a script, open and close the session inside the test
 
 ## 3. Read a failed job
 
-The job fails on any error, but only some are verdicts on the change. Read the step's log: each check prints `✓` or `✗`, the first `[verify]` line has the session link, and a failure's last line is `CODE: message`.
+The job fails on any error, but only some are verdicts on the change. Read the step's log: each check prints `✓` or `✗`, the first `[verify]` line has the session link, and a failure prints its code, as `code: 'VALIDATION_FAILED'` under Node's `VerifyError: …` output, or as a last line `CODE: message`.
 
 - **Pass:** the step exited 0 and every `validation()` printed `✓`.
 - **Fail:** `VALIDATION_FAILED`: the change doesn't do what the check says. Quote Revyl's reason and give the link.

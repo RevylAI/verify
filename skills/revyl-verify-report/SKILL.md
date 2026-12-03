@@ -11,7 +11,7 @@ A Verify run leaves two records: the script's output, and the session in Revyl, 
 
 ## 1. Read the script's output
 
-The first `[verify]` line has the session link. Each step prints `✓` or `✗` with its text and time. A failure's last line is `CODE: message`, and the message says what to do. Exit code 0 means every step passed.
+The first `[verify]` line has the session link. Each step prints `✓` or `✗` with its text and time. A failure exits non-zero and prints the error's code and message: after `close()` in `finally`, Node prints it as `VerifyError: …` with `code: 'VALIDATION_FAILED'` (or another code) below; while a session is still open, as a last line `CODE: message`. The message says what to do. Exit code 0 means every step passed.
 
 ## 2. Read the session's report
 
