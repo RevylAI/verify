@@ -81,6 +81,11 @@ type ExecResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+	// OutputTruncated is true when Revyl kept only the first 1 MiB of stdout and stderr combined.
+	OutputTruncated bool
+	// StdoutByteCount and StderrByteCount are the bytes the command wrote to each stream, including any Revyl didn't keep, when Revyl says.
+	StdoutByteCount *int64
+	StderrByteCount *int64
 }
 
 type FileStat struct {
@@ -145,6 +150,9 @@ type computerResult struct {
 	ExitCode    *int    `json:"exit_code"`
 	Stdout      string  `json:"stdout"`
 	Stderr      string  `json:"stderr"`
+	Truncated   *bool   `json:"output_truncated"`
+	StdoutBytes *int64  `json:"stdout_byte_count"`
+	StderrBytes *int64  `json:"stderr_byte_count"`
 	Data        *string `json:"data"`
 	ByteCount   *int    `json:"byte_count"`
 	FileKind    string  `json:"file_kind"`
@@ -1114,10 +1122,14 @@ func decodeExec(result computerResult) (ExecResult, error) {
 		return ExecResult{}, err
 	}
 	stderr, err := decodeComputerBytes(result.Stderr, maxComputerOutput)
-	if err != nil || len(stdout)+len(stderr) > maxComputerOutput {
+	if err != nil || len(stdout)+len(stderr) > maxComputerOutput || (result.StdoutBytes != nil && *result.StdoutBytes < 0) || (result.StderrBytes != nil && *result.StderrBytes < 0) {
 		return ExecResult{}, invalidComputerResponse()
 	}
-	return ExecResult{ExitCode: *result.ExitCode, Stdout: computerText(stdout), Stderr: computerText(stderr)}, nil
+	truncated := len(stdout)+len(stderr) == maxComputerOutput
+	if result.Truncated != nil {
+		truncated = *result.Truncated
+	}
+	return ExecResult{ExitCode: *result.ExitCode, Stdout: computerText(stdout), Stderr: computerText(stderr), OutputTruncated: truncated, StdoutByteCount: result.StdoutBytes, StderrByteCount: result.StderrBytes}, nil
 }
 
 func computerText(data []byte) string {

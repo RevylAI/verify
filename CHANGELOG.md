@@ -15,6 +15,7 @@ Released together with Python 0.7.1 and Go v0.8.1: the three are the same releas
 - `close()` on a computer whose Mac hasn't confirmed its release yet waits for it instead of throwing `ACTION_UNCERTAIN`. When the stop answers `stopped` with release `unknown` before the computer's lifetime ends, Revyl is still retrying the release, so `close()` re-reads the report every second for up to 60 seconds and resolves once it is confirmed. Still unconfirmed after that, it throws the new `RELEASE_PENDING`, and calling `close()` again sends the stop again and checks. After the lifetime ends, or on `owner_lost`, an unconfirmed release still throws `ACTION_UNCERTAIN`. This matches `revyl computer stop`, which exits 75 in the same case.
 - A computer command or file call whose timeout ran out while it was still waiting for the computer's other operations throws the new `NOT_STARTED` instead of `TIMEOUT` "termination was confirmed": nothing ran, so it's safe to retry with a longer timeout or after the running command ends. This happens on a Mac that runs one command at a time, with more concurrent commands than the computer allows, or when `writeFile()` waits for running commands. Revyl marks such an operation `queued`; older backends don't, and those still give `TIMEOUT`.
 - A computer command, file or process operation still running when you call `close()` on the same computer, or leave its `await using` block, throws `SESSION_ENDED` with `The computer was closed by close(), so the command was stopped` once `close()` has confirmed the computer's stop and release. It threw `ACTION_UNCERTAIN` before, though the computer was confirmed stopped. When `close()` can't confirm the stop and release, including `RELEASE_PENDING`, the operation still throws `ACTION_UNCERTAIN`.
+- `exec()` says when Revyl cut a command's output: the result has `outputTruncated`, `true` when Revyl kept only the first 1 MiB of stdout and stderr combined, and `stdoutByteCount` and `stderrByteCount`, how many bytes the command wrote to each stream, when Revyl sends them. Older backends don't say, so there `outputTruncated` is `true` when exactly 1 MiB came back. Before, a cut output looked complete.
 - Every example pins `@revyl/verify` 0.9.1.
 
 ## Go 0.8.1 (unreleased)
@@ -28,6 +29,7 @@ To be published as the `go/v0.8.1` tag. Same release as TypeScript 0.9.1.
 - `Close` on a computer whose Mac hasn't confirmed its release yet waits up to a minute for it and returns the new `ErrReleasePending` if it is still unconfirmed; the next `Close` checks again, as in TypeScript 0.9.1.
 - A computer operation whose timeout ran out while it was still waiting for the computer's other operations returns the new `ErrNotStarted` instead of `ErrTimeout`: nothing ran, so it's safe to retry, as in TypeScript 0.9.1.
 - An `Exec`, file or process operation that `Close` interrupts returns `ErrSessionEnded`, saying `Close` stopped the command, once `Close` has confirmed the stop and release, as in TypeScript 0.9.1; otherwise it still returns `ErrActionUncertain`. An operation cut off by its own `ctx` still returns `ErrActionUncertain`, and the message now says the command may still be running in the computer and to call `Processes` and `Terminate`.
+- `ExecResult` has `OutputTruncated` and `StdoutByteCount`/`StderrByteCount` (`*int64`, nil when Revyl doesn't say), as in TypeScript 0.9.1.
 - `verify.Version` and the `User-Agent` report 0.8.1.
 
 ## Python 0.7.1 (unreleased)
@@ -42,6 +44,7 @@ Same release as TypeScript 0.9.1.
 - The API key browser sign-in creates is named `Verify (<project directory>, <YYYY-MM-DD>)` instead of the host name.
 - `Target(platform="mac", timeout=...)`, `open_persistent(timeout=...)` and `extend()` no longer refuse more than 86400 seconds; they still need whole seconds of at least 60, and Revyl sets the maximum (24 hours today); above it `open()`, `open_persistent()` and `extend()` raise `NOT_AVAILABLE_ON_PLATFORM` with `lifetime_unsupported`, as in TypeScript 0.9.1.
 - A computer command or file call whose timeout ran out while it was still waiting for the computer's other operations raises the new `NOT_STARTED` instead of `TIMEOUT`: nothing ran, so it's safe to retry, as in TypeScript 0.9.1.
+- `ExecResult` has `output_truncated` and `stdout_byte_count`/`stderr_byte_count` (`None` when Revyl doesn't say), as in TypeScript 0.9.1.
 - `revyl_verify.__version__` and the `User-Agent` report 0.7.1.
 
 ## 0.9.0 (unreleased)

@@ -39,7 +39,7 @@ try {
 
 | Call | Result |
 | --- | --- |
-| `exec(argv: string[], { timeout?, stdin?, check? }?)` | `{ exitCode: number, stdout: string, stderr: string }`. Output strings are UTF-8 decoded. Nonzero exit throws `COMMAND_FAILED` unless `check: false`. |
+| `exec(argv: string[], { timeout?, stdin?, check? }?)` | `{ exitCode: number, stdout: string, stderr: string, outputTruncated: boolean, stdoutByteCount?: number, stderrByteCount?: number }`. Output strings are UTF-8 decoded. Revyl keeps the first 1 MiB of stdout and stderr combined; `outputTruncated` is `true` when it cut the rest, and `stdoutByteCount`/`stderrByteCount` are how many bytes the command wrote to each stream, when Revyl says. On older Revyl backends, which don't say, `outputTruncated` is `true` when exactly 1 MiB came back. Nonzero exit throws `COMMAND_FAILED` unless `check: false`. |
 | `readFile(path, { timeout? }?)` | A `Buffer`, up to the first 1 MiB. Use this for exact binary bytes. |
 | `writeFile(path, data: string \| Uint8Array, { timeout? }?)` | `void`. Strings are UTF-8 encoded. Writes up to 64 KiB. |
 | `stat(path, { timeout? }?)` | `{ kind: 'file' \| 'directory', size: number }`, with size in bytes. |
