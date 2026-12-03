@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from revyl_verify._cleanup import untrack
 from revyl_verify._computer import ComputerSession
 from revyl_verify._models import Target
 from revyl_verify._persistent import open_persistent
@@ -450,6 +451,58 @@ class ComputerTests(unittest.TestCase):
                 lambda: open_persistent(computer_id, timeout=540, backend_url=backend, log=False),
             )
         self.assertIn("timeout of at least 600", str(error))
+
+    def test_persistent_start_follows_a_run_replacing_its_failed_start_while_it_is_starting(
+        self,
+    ) -> None:
+        computer_id = "22222222-3333-4444-8555-666666666666"
+        base = f"/api/v1/computer-runs/{computer_id}"
+        backend = f"http://127.0.0.1:{self.api.server.server_port}"
+        for computer_state, opens in (("starting", True), ("stopped", False)):
+            with self.subTest(computer_state=computer_state):
+                reports = ["failed", "active"]
+
+                def computer(state: str) -> Json:
+                    return {
+                        "computer_id": computer_id,
+                        "state": state,
+                        "durable": True,
+                        "created_at": "2026-01-01T00:00:00Z",
+                    }
+
+                def respond(
+                    method: str, path: str, body: Json, state: str = computer_state
+                ) -> tuple[int, Json] | None:
+                    if path.startswith("/api/v1/computer-runs/persistent?"):
+                        return 200, {"computers": [computer("stopped")], "total": 1}
+                    if path == base:
+                        return 200, {"persistent": computer(state)}
+                    if path == f"{base}/start":
+                        return 202, computer("starting")
+                    run_state = "stopped" if path == f"{base}/stop" else reports[0]
+                    if path == f"{base}/report" and len(reports) > 1:
+                        reports.pop(0)
+                    return 200, {
+                        "computer_session_id": computer_id,
+                        "state": run_state,
+                        "release": "confirmed",
+                    }
+
+                self.api.override = respond
+                with (
+                    patch("revyl_verify._transport.credentials", return_value="fixture-token"),
+                    patch("revyl_verify._transport.time", FakeClock()),
+                ):
+                    if opens:
+                        session = open_persistent(computer_id, backend_url=backend, log=False)
+                        untrack(session)
+                        self.assertEqual(session.id, computer_id)
+                    else:
+                        self.assert_code(
+                            "SESSION_START_FAILED",
+                            lambda: open_persistent(computer_id, backend_url=backend, log=False),
+                        )
+                self.assertEqual(reports, ["active"])
 
     def test_exec_reports_truncated_output(self) -> None:
         session = self.start()
