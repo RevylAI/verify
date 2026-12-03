@@ -4,7 +4,7 @@ import type { ComputerReport } from './api/types.js';
 import { ComputerSession, computerOperationId, lifetimeUnsupportedError } from './computer-session.js';
 import { trackSession } from './cleanup.js';
 import { DEFAULT_STEP_TIMEOUT_MS } from './config.js';
-import { VerifyError, type RefusalReason, type VerifyErrorCode } from './errors.js';
+import { VerifyError, isVerifyError, type RefusalReason, type VerifyErrorCode } from './errors.js';
 import { credentialsForUse, type OpenOptions } from './open.js';
 import type { SessionOptions } from './session.js';
 
@@ -16,6 +16,7 @@ const NAMESPACE = 'c4c351c9-f19a-49b9-b0a9-632ef6c3f486';
 const MAX_GENERATIONS = 100;
 const STATES = new Set<string>(['starting', 'running', 'stopping', 'stopped']);
 const SAVE_WAIT_MS = 600_000;
+const RESTART_GRACE_MS = 5_000;
 const REFUSED_START_CODES = new Set<VerifyErrorCode>(['AUTH_REJECTED', 'EDGE_BLOCKED', 'NOT_AVAILABLE_ON_PLATFORM', 'INVALID_ARGUMENT', 'COMPUTER_LIMIT', 'NOT_FOUND']);
 
 /** Options shared by every persistent-computer call. */
@@ -24,7 +25,7 @@ export type PersistentOptions = Pick<OpenOptions, 'log' | 'backendUrl' | 'appUrl
 export interface PersistentOpenOptions extends PersistentOptions {
   /** Only when this call creates the computer: start its disk as this snapshot's (a name or ID from listSnapshots()). If the computer already exists it opens as it is; check `created`. */
   fromSnapshot?: string;
-  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 390000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
+  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 540000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
   timeoutMs?: number;
   /**
    * Only when this call creates the computer: run it on Macs whose own vision model is loaded, as open({ platform: 'mac', inference: true })
@@ -98,7 +99,10 @@ export class PersistentComputerSession extends ComputerSession {
    * A snapshot of this disk can be saved about 5-6 minutes after close() returns; saveSnapshot() waits for that.
    */
   override close(): Promise<void> {
-    this.stopPromise ??= super.close().then(() => this.awaitSaved());
+    this.stopPromise ??= super.close().then(() => this.awaitSaved(), (error: unknown) => {
+      if (isVerifyError(error) && error.code === 'RELEASE_PENDING') this.stopPromise = undefined;
+      throw error;
+    });
     return this.stopPromise;
   }
 
@@ -121,6 +125,16 @@ export class PersistentComputerSession extends ComputerSession {
       if (!signal.aborted) throw error;
       throw new VerifyError('TIMEOUT', `${this.name} is stopped, but saving its disk was not confirmed within ${SAVE_WAIT_MS} ms. The save continues on its own; listPersistent() shows it as stopped once done. See ${this.viewerUrl}`);
     }
+  }
+
+  /** An older Revyl backend stops the computer for a moment while it replaces a start, so a stopped computer is read again after RESTART_GRACE_MS. */
+  protected override async startContinues(signal: AbortSignal): Promise<boolean> {
+    let status = await readStatus(this.client, this.id, signal);
+    if (status?.state === 'stopped') {
+      await delay(RESTART_GRACE_MS, undefined, { signal });
+      status = await readStatus(this.client, this.id, signal);
+    }
+    return status?.state === 'starting' || status?.state === 'running';
   }
 
   static async open(client: RevylClient, name: string, options: PersistentOpenOptions, startTimeout: number, log: ((line: string) => void) | undefined): Promise<PersistentComputerSession> {
@@ -209,7 +223,7 @@ export async function openPersistent(name: string, options: PersistentOpenOption
   if (options.fromSnapshot !== undefined) checkSnapshotReference(options.fromSnapshot, 'fromSnapshot');
   if (options.inference !== undefined && typeof options.inference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'inference must be true or false.');
   if (options.withoutInference !== undefined && typeof options.withoutInference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'withoutInference must be true or false.');
-  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs % 1_000 !== 0 || options.timeoutMs < 390_000)) throw new VerifyError('INVALID_ARGUMENT', 'timeoutMs must be whole seconds, at least 390000 (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets the maximum.');
+  if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs % 1_000 !== 0 || options.timeoutMs < 540_000)) throw new VerifyError('INVALID_ARGUMENT', 'timeoutMs must be whole seconds, at least 540000 (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes); Revyl sets the maximum.');
   const startTimeout = options.startTimeout ?? 900_000;
   if (!Number.isInteger(startTimeout) || startTimeout < 10_000 || startTimeout > 1_800_000) throw new VerifyError('INVALID_ARGUMENT', 'startTimeout must be an integer from 10000 to 1800000 ms.');
   const { client, log } = await connect(options);

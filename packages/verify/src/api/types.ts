@@ -188,6 +188,23 @@ export interface ComputerStepResponse {
   engine: 'local' | 'hosted';
 }
 
+export interface ComputerFileUpload {
+  transfer_id: string;
+  size_bytes: number;
+  upload_url: string;
+  expires_at: string;
+}
+
+export interface ComputerFileTransfer {
+  transfer_id: string;
+  direction: 'upload' | 'download';
+  state: 'pending' | 'succeeded' | 'failed';
+  size_bytes?: number | null;
+  error_code?: string | null;
+  download_url?: string | null;
+  download_expires_at?: string | null;
+}
+
 export interface ComputerRecordingResponse {
   url: string;
   duration_seconds?: number | null;
@@ -214,6 +231,9 @@ export interface ComputerExecResult {
   exit_code: number;
   stdout?: string;
   stderr?: string;
+  output_truncated?: boolean | null;
+  stdout_byte_count?: number | null;
+  stderr_byte_count?: number | null;
 }
 
 export type ComputerResult =
@@ -227,7 +247,7 @@ export type ComputerResult =
 export type ComputerExecution =
   | { outcome: 'succeeded'; result: ComputerResult }
   | { outcome: 'failed'; error_code: 'not_found' | 'access_denied' | 'exec_nonzero'; result?: ComputerExecResult | null }
-  | { outcome: 'timed_out'; error_code: 'timed_out'; termination: 'confirmed' | 'unknown'; observed_exit_code?: number | null }
+  | { outcome: 'timed_out'; error_code: 'timed_out'; termination: 'confirmed' | 'unknown'; observed_exit_code?: number | null; queued?: boolean | null }
   | { outcome: 'unknown'; error_code: string; termination: 'confirmed' | 'unknown' };
 
 export interface ComputerCommandResponse {

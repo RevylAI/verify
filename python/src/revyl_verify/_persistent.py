@@ -46,6 +46,7 @@ _REFUSED_START_CODES: frozenset[str] = frozenset(
     }
 )
 _SAVE_WAIT_SECONDS = 600.0
+_RESTART_GRACE_SECONDS = 5.0
 _STATES = ("starting", "running", "stopping", "stopped")
 
 PersistentComputerState = Literal["starting", "running", "stopping", "stopped"]
@@ -119,8 +120,9 @@ class PersistentComputerSession(ComputerSession):
                 super().close()
                 self._await_saved()
             except VerifyError as error:
-                self._save_error = error
-                self._save_settled = True
+                if error.code != "RELEASE_PENDING":
+                    self._save_error = error
+                    self._save_settled = True
                 raise
             self._save_settled = True
 
@@ -178,8 +180,8 @@ def open_persistent(
     is; check ``created``.
 
     timeout: how long this run may last before the computer stops itself (keeping its disk), in
-    whole seconds, at least 390, since it starts saving its disk 3 minutes before it ends, after a
-    start that can take 3.5 minutes. Revyl
+    whole seconds, at least 540, since it starts saving its disk 3 minutes before it ends, after a
+    start that can take 6 minutes. Revyl
     sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was
     already running. Same as Target("mac", timeout=...).
 
@@ -216,12 +218,12 @@ def open_persistent(
     if from_snapshot is not None:
         _check_snapshot(from_snapshot, "from_snapshot")
     if timeout is not None and (
-        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 390
+        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 540
     ):
         raise VerifyError(
             "INVALID_ARGUMENT",
-            "timeout must be whole seconds, at least 390 (a persistent computer starts saving its "
-            "disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets "
+            "timeout must be whole seconds, at least 540 (a persistent computer starts saving its "
+            "disk 3 minutes before it ends, after a start that can take 6 minutes); Revyl sets "
             "the maximum.",
         )
     if not isinstance(inference, bool):
@@ -327,7 +329,9 @@ def open_persistent(
         track(session)
         report = session._report(response)
         while report["state"] != "active":
-            if report["state"] != "starting":
+            if report["state"] != "starting" and not _start_continues(
+                client, computer_id, deadline
+            ):
                 raise VerifyError(
                     "SESSION_START_FAILED",
                     f"{name} ended before it was ready ({report['state']}). Call "
@@ -607,6 +611,17 @@ def _read_status(client: Client, computer_id: str, deadline: Deadline) -> Persis
         "persistent"
     )
     return None if persistent is None else _to_computer(persistent)
+
+
+def _start_continues(client: Client, computer_id: str, deadline: Deadline) -> bool:
+    """Whether a computer whose run ended before it was ready is still starting, on a run Revyl
+    started to replace it. An older Revyl backend stops the computer for a moment while it
+    replaces a start, so a stopped computer is read again after _RESTART_GRACE_SECONDS."""
+    status = _read_status(client, computer_id, deadline)
+    if status is not None and status.state == "stopped":
+        deadline.pause(_RESTART_GRACE_SECONDS)
+        status = _read_status(client, computer_id, deadline)
+    return status is not None and status.state in ("starting", "running")
 
 
 def _pages(

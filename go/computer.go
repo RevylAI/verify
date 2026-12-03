@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -64,6 +66,44 @@ var computerRefusalNextSteps = map[Code]string{
 const maxComputerOutput = 1048576
 const computerObservationTimeout = 310 * time.Second
 
+const (
+	maxComputerWrite    = 65536
+	maxComputerTransfer = 1 << 30
+)
+
+var (
+	computerTransferWait         = 10 * time.Minute
+	computerTransferPollInterval = 2 * time.Second
+)
+
+var computerTransferErrors = map[string]struct {
+	code Code
+	why  string
+}{
+	"not_found":       {ErrNotFound, "nothing exists at that path in the computer's workspace"},
+	"access_denied":   {ErrAccessDenied, "the computer refused access to that path"},
+	"not_a_file":      {ErrAccessDenied, "that path is not a regular file"},
+	"write_failed":    {ErrAccessDenied, "the computer could not write that path; check the path and free space"},
+	"too_large":       {ErrInvalidArgument, fmt.Sprintf("the file is larger than %d bytes", maxComputerTransfer)},
+	"transfer_failed": {ErrAPI, "the computer could not reach Revyl's storage, and the file was left as it was; it is safe to try again"},
+	"size_mismatch":   {ErrAPI, "the bytes that arrived did not match the file's size, and the file was left as it was; it is safe to try again"},
+	"timed_out":       {ErrTimeout, "the copy took longer than 5 minutes inside the computer"},
+}
+
+type computerTransfer struct {
+	TransferID  string  `json:"transfer_id"`
+	Direction   string  `json:"direction"`
+	State       string  `json:"state"`
+	SizeBytes   *int64  `json:"size_bytes"`
+	ErrorCode   *string `json:"error_code"`
+	DownloadURL *string `json:"download_url"`
+}
+
+var (
+	computerReleaseSettleWait   = time.Minute
+	computerReleasePollInterval = time.Second
+)
+
 type OperationOptions struct{ Timeout time.Duration }
 
 type ExecOptions struct {
@@ -76,6 +116,11 @@ type ExecResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+	// OutputTruncated is true when Revyl kept only the first 1 MiB of stdout and stderr combined.
+	OutputTruncated bool
+	// StdoutByteCount and StderrByteCount are the bytes the command wrote to each stream, including any Revyl didn't keep, when Revyl says.
+	StdoutByteCount *int64
+	StderrByteCount *int64
 }
 
 type FileStat struct {
@@ -140,6 +185,9 @@ type computerResult struct {
 	ExitCode    *int    `json:"exit_code"`
 	Stdout      string  `json:"stdout"`
 	Stderr      string  `json:"stderr"`
+	Truncated   *bool   `json:"output_truncated"`
+	StdoutBytes *int64  `json:"stdout_byte_count"`
+	StderrBytes *int64  `json:"stderr_byte_count"`
 	Data        *string `json:"data"`
 	ByteCount   *int    `json:"byte_count"`
 	FileKind    string  `json:"file_kind"`
@@ -676,6 +724,9 @@ func (s *Session) computerRequestTimeout(ctx context.Context, method, suffix str
 	if reason := refusalReason(r); reason != "" {
 		detail = string(reason)
 	}
+	if strings.HasPrefix(suffix, "/files/") && (r.status == 405 || (r.status == 404 && detail == "Not Found")) {
+		return r, &Error{Code: ErrNotAvailableOnPlatform, Reason: ReasonFileTransferUnsupported, HTTPStatus: r.status, Message: fmt.Sprintf("This Revyl backend has no file transfer API, so it can't write more than %d bytes or read more than %d bytes of a file in a computer; nothing was transferred. Keep each WriteFile to %d bytes or less, or fetch a large file from inside the computer with Exec. See %s", maxComputerWrite, maxComputerOutput, maxComputerWrite, s.viewer)}
+	}
 	if suffix == "/screen/screenshot" && ((detail == "screen_unavailable" && (r.status == 409 || r.status == 503)) || (detail == "screen_starting" && r.status == 409)) {
 		return r, nil
 	}
@@ -804,16 +855,12 @@ func isProfileRunning(r response) bool {
 func (s *Session) closeComputer(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, computerObservationTimeout)
 	defer cancel()
-	r, err := s.computerRequest(ctx, "POST", "/stop", nil)
+	report, err := s.stopAndSettleRelease(ctx)
 	if err == nil {
-		var report computerReport
-		report, err = s.readComputerReport(r)
-		if err == nil {
-			if report.Release != "confirmed" {
-				err = failure(ErrActionUncertain, "Computer stop was requested, but physical release is unconfirmed. Inspect "+s.viewer)
-			} else if report.State != "stopped" && report.State != "failed" && report.State != "owner_lost" {
-				err = invalidComputerResponse()
-			}
+		if report.Release != "confirmed" {
+			err = failure(ErrActionUncertain, "Computer stop was requested, but physical release is unconfirmed. Inspect "+s.viewer)
+		} else if report.State != "stopped" && report.State != "failed" && report.State != "owner_lost" {
+			err = invalidComputerResponse()
 		}
 	}
 	if err == nil {
@@ -827,6 +874,35 @@ func (s *Session) closeComputer(ctx context.Context) error {
 	}
 	s.logLine("close failed; inspect " + s.viewer)
 	return err
+}
+
+func (s *Session) stopAndSettleRelease(ctx context.Context) (computerReport, error) {
+	r, err := s.computerRequest(ctx, "POST", "/stop", nil)
+	if err != nil {
+		return computerReport{}, err
+	}
+	report, err := s.readComputerReport(r)
+	settleBy := time.Now().Add(computerReleaseSettleWait)
+	for err == nil && s.releaseSettling(report) && time.Now().Before(settleBy) {
+		if err = pause(ctx, computerReleasePollInterval); err != nil {
+			return report, err
+		}
+		if r, err = s.computerRequest(ctx, "GET", "/report", nil); err == nil {
+			report, err = s.readComputerReport(r)
+		}
+	}
+	if err == nil && s.releaseSettling(report) {
+		err = failure(ErrReleasePending, "The computer is stopped, but its Mac hasn't confirmed the cleanup yet; Revyl keeps retrying it until the computer's lifetime ends. Call Close again to check. See "+s.viewer)
+	}
+	return report, err
+}
+
+func (s *Session) releaseSettling(report computerReport) bool {
+	expiresAt := s.ExpiresAt()
+	if report.ExpiresAt != nil && report.ExpiresAt.After(expiresAt) {
+		expiresAt = *report.ExpiresAt
+	}
+	return report.State == "stopped" && report.Release == "unknown" && !expiresAt.IsZero() && time.Now().Before(expiresAt)
 }
 
 // callerContextKey holds the context a computer call was made with, before observationContext bounded it, so a
@@ -914,6 +990,32 @@ func computerOperationID(sessionID, requestID string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// interruptedOperation explains an operation that stopped being observed: a Close that confirmed the stop
+// ended its command, while the caller's ctx ending leaves the command possibly running.
+func (s *Session) interruptedOperation(ctx context.Context, operationID string, interrupted error) error {
+	if ctx.Err() != nil {
+		return &Error{Code: ErrActionUncertain, Message: fmt.Sprintf("Verify stopped waiting for computer operation %s because ctx ended (%v); the command may still be running in the computer. Call Processes to find it and Terminate to stop it. See %s", operationID, ctx.Err(), s.viewer), Cause: ctx.Err()}
+	}
+	s.mu.Lock()
+	done := s.closeDone
+	s.mu.Unlock()
+	if done == nil {
+		return interrupted
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return interrupted
+	}
+	s.mu.Lock()
+	released := s.computerReleased
+	s.mu.Unlock()
+	if !released {
+		return interrupted
+	}
+	return failure(ErrSessionEnded, "The computer was closed by Close, so the command was stopped: Revyl confirmed the computer's stop and release. See "+s.viewer)
+}
+
 func (s *Session) computerOperation(ctx context.Context, command map[string]any, allowNonzero bool) (result computerResult, err error) {
 	if err := s.assertComputerOpen(); err != nil {
 		return result, err
@@ -941,13 +1043,17 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 	r, err := s.computerRequest(postCtx, "POST", "/operations", map[string]any{"computer_session_id": s.id, "request_id": requestID, "command": wireCommand})
 	cancelPost()
 	if err != nil {
+		if errors.Is(err, ErrActionUncertain) {
+			err = s.interruptedOperation(ctx, operationID, err)
+		}
 		return result, err
 	}
+	callerCtx := ctx
 	ctx, cancel := s.observationContext(ctx)
 	defer cancel()
 	defer func() {
 		if err != nil && ctx.Err() != nil {
-			err = &Error{Code: ErrActionUncertain, Message: fmt.Sprintf("Computer operation %s stopped being observed; its outcome is unconfirmed. See %s", operationID, s.viewer), Cause: ctx.Err()}
+			err = s.interruptedOperation(callerCtx, operationID, &Error{Code: ErrActionUncertain, Message: fmt.Sprintf("Computer operation %s stopped being observed; its outcome is unconfirmed. See %s", operationID, s.viewer), Cause: ctx.Err()})
 		}
 	}()
 	for {
@@ -960,6 +1066,7 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 					Outcome     string          `json:"outcome"`
 					ErrorCode   string          `json:"error_code"`
 					Termination string          `json:"termination"`
+					Queued      *bool           `json:"queued"`
 					Result      *computerResult `json:"result"`
 				} `json:"execution"`
 			}
@@ -1009,6 +1116,9 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 				if execution.Termination != "confirmed" {
 					return result, invalidComputerResponse()
 				}
+				if execution.Queued != nil && *execution.Queued {
+					return result, failure(ErrNotStarted, fmt.Sprintf("Computer %s never started: the computer stayed busy with other operations for its whole timeout, so nothing ran. It is safe to retry, with a longer timeout or after the running command ends. See %s", kind, s.viewer))
+				}
 				return result, failure(ErrTimeout, fmt.Sprintf("Computer %s timed out; termination was confirmed. See %s", kind, s.viewer))
 			case "unknown":
 				return result, failure(ErrActionUncertain, fmt.Sprintf("Computer %s outcome is unconfirmed. Verify will not repeat it. Inspect operation %s at %s", kind, operationID, s.viewer))
@@ -1050,10 +1160,14 @@ func decodeExec(result computerResult) (ExecResult, error) {
 		return ExecResult{}, err
 	}
 	stderr, err := decodeComputerBytes(result.Stderr, maxComputerOutput)
-	if err != nil || len(stdout)+len(stderr) > maxComputerOutput {
+	if err != nil || len(stdout)+len(stderr) > maxComputerOutput || (result.StdoutBytes != nil && *result.StdoutBytes < 0) || (result.StderrBytes != nil && *result.StderrBytes < 0) {
 		return ExecResult{}, invalidComputerResponse()
 	}
-	return ExecResult{ExitCode: *result.ExitCode, Stdout: computerText(stdout), Stderr: computerText(stderr)}, nil
+	truncated := len(stdout)+len(stderr) == maxComputerOutput
+	if result.Truncated != nil {
+		truncated = *result.Truncated
+	}
+	return ExecResult{ExitCode: *result.ExitCode, Stdout: computerText(stdout), Stderr: computerText(stderr), OutputTruncated: truncated, StdoutByteCount: result.StdoutBytes, StderrByteCount: result.StderrBytes}, nil
 }
 
 func computerText(data []byte) string {
@@ -1141,7 +1255,18 @@ func (s *Session) ReadFile(ctx context.Context, path string, options ...Operatio
 	if result.Data == nil {
 		return nil, invalidComputerResponse()
 	}
-	return decodeComputerBytes(*result.Data, maxComputerOutput)
+	data, err := decodeComputerBytes(*result.Data, maxComputerOutput)
+	if err != nil || len(data) < maxComputerOutput {
+		return data, err
+	}
+	stat, err := s.Stat(ctx, path, options...)
+	if err != nil {
+		return nil, err
+	}
+	if stat.Kind != "file" || stat.Size <= maxComputerOutput {
+		return data, nil
+	}
+	return s.downloadComputerFile(ctx, path, options)
 }
 
 func (s *Session) WriteFile(ctx context.Context, path string, data []byte, options ...OperationOptions) error {
@@ -1151,8 +1276,8 @@ func (s *Session) WriteFile(ctx context.Context, path string, data []byte, optio
 	if err := guestPath(path); err != nil {
 		return err
 	}
-	if len(data) > 65536 {
-		return failure(ErrInvalidArgument, "writeFile() takes at most 65536 bytes.")
+	if len(data) > maxComputerWrite {
+		return s.uploadComputerFile(ctx, path, data, options)
 	}
 	timeout, err := operationTimeout(options)
 	if err != nil {
@@ -1163,6 +1288,181 @@ func (s *Session) WriteFile(ctx context.Context, path string, data []byte, optio
 		return invalidComputerResponse()
 	}
 	return err
+}
+
+func (s *Session) uploadComputerFile(ctx context.Context, path string, data []byte, options []OperationOptions) error {
+	if len(data) > maxComputerTransfer {
+		return failure(ErrInvalidArgument, fmt.Sprintf("WriteFile takes at most %d bytes.", maxComputerTransfer))
+	}
+	ctx, cancel, err := s.transferContext(ctx, options)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	if err := s.assertComputerOpen(); err != nil {
+		return err
+	}
+	r, err := s.computerRequestTimeout(ctx, "POST", "/files/uploads", map[string]any{"size_bytes": len(data)}, computerObservationTimeout)
+	if err != nil {
+		return err
+	}
+	var upload struct {
+		TransferID string `json:"transfer_id"`
+		SizeBytes  int    `json:"size_bytes"`
+		UploadURL  string `json:"upload_url"`
+	}
+	if decode(r, &upload) != nil || !uuidPattern.MatchString(upload.TransferID) || upload.SizeBytes != len(data) {
+		return invalidComputerResponse()
+	}
+	stored, err := s.client.storage(ctx, "PUT", upload.UploadURL, data, 1<<16)
+	if err != nil {
+		return err
+	}
+	if stored.status != 200 {
+		return failure(ErrAPI, fmt.Sprintf("Revyl's storage refused the upload with HTTP %d, so nothing was written; it is safe to try again. See %s", stored.status, s.viewer))
+	}
+	r, err = s.computerRequestTimeout(ctx, "POST", "/files/uploads/"+upload.TransferID+"/commit", map[string]any{"path_b64": base64.URLEncoding.EncodeToString([]byte(path)), "append": false}, computerObservationTimeout)
+	if err != nil {
+		return err
+	}
+	transfer, err := s.awaitComputerTransfer(ctx, "upload", r, upload.TransferID)
+	if err == nil && transfer.SizeBytes != nil && *transfer.SizeBytes != int64(len(data)) {
+		return invalidComputerResponse()
+	}
+	return err
+}
+
+func (s *Session) downloadComputerFile(ctx context.Context, path string, options []OperationOptions) ([]byte, error) {
+	ctx, cancel, err := s.transferContext(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	r, err := s.computerRequestTimeout(ctx, "POST", "/files/downloads", map[string]any{"path_b64": base64.URLEncoding.EncodeToString([]byte(path))}, computerObservationTimeout)
+	if errors.Is(err, ErrActionUncertain) {
+		if ctx.Err() != nil {
+			return nil, s.readStoppedWaiting(ctx.Err())
+		}
+		return nil, &Error{Code: ErrAPI, Message: "Revyl's answer to starting the download never arrived; reading changes nothing in the computer, so it is safe to try again. See " + s.viewer, Cause: errors.Unwrap(err)}
+	}
+	if err != nil {
+		return nil, err
+	}
+	transfer, err := s.awaitComputerTransfer(ctx, "download", r, "")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancelDelete()
+		if _, err := s.computerRequest(deleteCtx, "DELETE", "/files/downloads/"+transfer.TransferID, nil); err != nil {
+			s.logLine("the download's staged copy was not deleted; Revyl's storage expires it after about a day")
+		}
+	}()
+	if transfer.SizeBytes == nil || *transfer.SizeBytes > maxComputerTransfer || transfer.DownloadURL == nil {
+		return nil, invalidComputerResponse()
+	}
+	stored, err := s.client.storage(ctx, "GET", *transfer.DownloadURL, nil, *transfer.SizeBytes)
+	if err != nil {
+		return nil, err
+	}
+	if stored.status != 200 {
+		return nil, failure(ErrAPI, fmt.Sprintf("Revyl's storage refused the download with HTTP %d; it is safe to try again. See %s", stored.status, s.viewer))
+	}
+	if int64(len(stored.body)) != *transfer.SizeBytes {
+		return nil, failure(ErrAPI, "The downloaded bytes did not match the file's size in the computer; it is safe to try again. See "+s.viewer)
+	}
+	return stored.body, nil
+}
+
+func (s *Session) awaitComputerTransfer(ctx context.Context, direction string, r response, transferID string) (computerTransfer, error) {
+	transfer, err := parseComputerTransfer(r, direction, transferID)
+	for err == nil && transfer.State == "pending" {
+		if err = pause(ctx, computerTransferPollInterval); err == nil {
+			r, err = s.computerRequest(ctx, "GET", "/files/"+direction+"s/"+transfer.TransferID, nil)
+		}
+		if err == nil {
+			transfer, err = parseComputerTransfer(r, direction, transfer.TransferID)
+		}
+		if err != nil && direction == "upload" {
+			return transfer, &Error{Code: ErrActionUncertain, Message: "The upload was still being written into the computer when WriteFile lost track of it, so the file may still change. Verify will not repeat it; check the file with Stat before you do. See " + s.viewer, Cause: errors.Unwrap(err)}
+		}
+		if err != nil && ctx.Err() != nil {
+			return transfer, s.readStoppedWaiting(ctx.Err())
+		}
+	}
+	if err != nil || transfer.State != "failed" {
+		return transfer, err
+	}
+	code := "unknown"
+	if transfer.ErrorCode != nil {
+		code = *transfer.ErrorCode
+	}
+	mapped, ok := computerTransferErrors[code]
+	if !ok && direction == "upload" {
+		mapped.code, mapped.why = ErrActionUncertain, "its outcome is unknown; check the file before you try again"
+	} else if !ok {
+		mapped.code, mapped.why = ErrAPI, "nothing in the computer changed; it is safe to try again"
+	}
+	return transfer, failure(mapped.code, fmt.Sprintf("Computer file %s failed (%s): %s. See %s", direction, code, mapped.why, s.viewer))
+}
+
+func (s *Session) readStoppedWaiting(cause error) error {
+	return &Error{Code: ErrTimeout, Message: "The file was still being copied out of the computer when ReadFile stopped waiting; nothing in the computer changed. Pass a larger Timeout. See " + s.viewer, Cause: cause}
+}
+
+func parseComputerTransfer(r response, direction, transferID string) (computerTransfer, error) {
+	var transfer computerTransfer
+	if decode(r, &transfer) != nil || transfer.Direction != direction || !uuidPattern.MatchString(transfer.TransferID) || (transferID != "" && transfer.TransferID != transferID) || (transfer.State != "pending" && transfer.State != "succeeded" && transfer.State != "failed") || (transfer.SizeBytes != nil && *transfer.SizeBytes < 0) {
+		return transfer, invalidComputerResponse()
+	}
+	return transfer, nil
+}
+
+// transferContext bounds a transfer by the caller's Timeout when it sets one, else by computerTransferWait.
+func (s *Session) transferContext(ctx context.Context, options []OperationOptions) (context.Context, context.CancelFunc, error) {
+	timeout, err := operationTimeout(options)
+	if err != nil {
+		return nil, nil, err
+	}
+	wait := computerTransferWait
+	if len(options) == 1 && options[0].Timeout != 0 {
+		wait = time.Duration(timeout) * time.Millisecond
+	}
+	ctx, cancel := s.computerContext(ctx, time.Now().Add(wait))
+	return ctx, cancel, nil
+}
+
+// storage sends a request to a presigned storage URL, which is its only authority: no Revyl credentials, and
+// errors never carry the URL.
+func (c *client) storage(ctx context.Context, method, rawURL string, body []byte, limit int64) (response, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+		return response{}, invalidComputerResponse()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return response{}, invalidComputerResponse()
+	}
+	r, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return response{}, &Error{Code: ErrTimeout, Message: "Revyl's storage did not finish the " + method + " before the deadline.", Cause: ctx.Err()}
+		}
+		return response{}, failure(ErrAPI, "Could not reach Revyl's storage for the "+method+"; check the network and try again.")
+	}
+	defer r.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return response{}, &Error{Code: ErrTimeout, Message: "Revyl's storage did not finish the " + method + " before the deadline.", Cause: ctx.Err()}
+		}
+		return response{}, failure(ErrAPI, "Revyl's storage answer to the "+method+" was cut off; try again.")
+	}
+	if int64(len(data)) > limit {
+		return response{}, failure(ErrAPI, "Revyl's storage answered the "+method+" with more bytes than expected; try again.")
+	}
+	return response{status: r.StatusCode, body: data}, nil
 }
 
 func (s *Session) Stat(ctx context.Context, path string, options ...OperationOptions) (FileStat, error) {

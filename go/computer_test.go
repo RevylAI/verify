@@ -10,11 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -591,6 +595,9 @@ func TestComputerExecutionMapping(t *testing.T) {
 		{"denied", map[string]any{"outcome": "failed", "error_code": "access_denied"}, verify.ErrAccessDenied},
 		{"timeout-confirmed", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed"}, verify.ErrTimeout},
 		{"timeout-unknown", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "unknown"}, verify.ErrActionUncertain},
+		{"timeout-queued", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": true}, verify.ErrNotStarted},
+		{"timeout-not-queued", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": false}, verify.ErrTimeout},
+		{"timeout-queued-invalid", map[string]any{"outcome": "timed_out", "error_code": "timed_out", "termination": "confirmed", "queued": "yes"}, verify.ErrAPI},
 		{"unknown", map[string]any{"outcome": "unknown", "error_code": "lost_ack", "termination": "unknown"}, verify.ErrActionUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -629,10 +636,42 @@ func TestComputerInvalidInputs(t *testing.T) {
 		_, err := s.Exec(ctx, []string{"true"}, verify.ExecOptions{Timeout: timeout})
 		requireCode(t, err, verify.ErrInvalidArgument)
 	}
-	requireCode(t, s.WriteFile(ctx, "a", make([]byte, 65537)), verify.ErrInvalidArgument)
 	requireCode(t, s.Terminate(ctx, "123"), verify.ErrInvalidArgument)
 	if len(f.calls("POST", computerPath+"/"+s.ID()+"/operations")) != 0 {
 		t.Fatal("invalid input reached operations endpoint")
+	}
+}
+
+func TestComputerExecReportsTruncatedOutput(t *testing.T) {
+	five, zero := int64(5242880), int64(0)
+	for _, tc := range []struct {
+		name      string
+		execution func(*fakeRevyl) map[string]any
+		want      verify.ExecResult
+	}{
+		{"revyl-says", func(f *fakeRevyl) map[string]any { return f.fixture("truncatedExec") }, verify.ExecResult{OutputTruncated: true, StdoutByteCount: &five, StderrByteCount: &zero}},
+		{"older-backend-exactly-1MiB", func(*fakeRevyl) map[string]any {
+			return operationResult(map[string]any{"kind": "exec", "exit_code": 0, "stdout": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 1048576))})
+		}, verify.ExecResult{OutputTruncated: true}},
+		{"not-cut", func(f *fakeRevyl) map[string]any { return f.fixture("exec") }, verify.ExecResult{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+				if !strings.HasSuffix(r.URL.Path, "/operations") {
+					return false
+				}
+				writeComputerOperation(f, w, body, tc.execution(f))
+				return true
+			})
+			s := f.open(verify.Target{Platform: verify.Mac})
+			got, err := s.Exec(context.Background(), []string{"true"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.OutputTruncated != tc.want.OutputTruncated || !reflect.DeepEqual(got.StdoutByteCount, tc.want.StdoutByteCount) || !reflect.DeepEqual(got.StderrByteCount, tc.want.StderrByteCount) {
+				t.Fatalf("exec result = %+v, want truncation %+v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -652,6 +691,9 @@ func TestComputerBinaryAndMalformedResponses(t *testing.T) {
 		{"wrong-byte-count", "write", map[string]any{"kind": "file_write", "byte_count": 2}, verify.ErrAPI},
 		{"negative-size", "stat", map[string]any{"kind": "file_stat", "file_kind": "file", "size_bytes": -1}, verify.ErrAPI},
 		{"fractional-size", "stat", map[string]any{"kind": "file_stat", "file_kind": "file", "size_bytes": 0.5}, verify.ErrAPI},
+		{"truncated-flag-type", "exec", map[string]any{"kind": "exec", "exit_code": 0, "output_truncated": "yes"}, verify.ErrAPI},
+		{"negative-stdout-count", "exec", map[string]any{"kind": "exec", "exit_code": 0, "stdout_byte_count": -1}, verify.ErrAPI},
+		{"fractional-stderr-count", "exec", map[string]any{"kind": "exec", "exit_code": 0, "stderr_byte_count": 1.5}, verify.ErrAPI},
 		{"unconfirmed-terminate", "terminate", map[string]any{"kind": "process_terminate", "termination": "unknown"}, verify.ErrAPI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -659,7 +701,11 @@ func TestComputerBinaryAndMalformedResponses(t *testing.T) {
 				if !strings.HasSuffix(r.URL.Path, "/operations") {
 					return false
 				}
-				writeComputerOperation(f, w, body, operationResult(tc.result))
+				result := tc.result
+				if body["command"].(map[string]any)["kind"] == "file_stat" && tc.kind == "read" {
+					result = map[string]any{"kind": "file_stat", "file_kind": "file", "size_bytes": 1048576}
+				}
+				writeComputerOperation(f, w, body, operationResult(result))
 				return true
 			})
 			s := f.open(verify.Target{Platform: verify.Mac})
@@ -800,6 +846,90 @@ func TestComputerAdmissionAndStartup(t *testing.T) {
 	}
 }
 
+func TestComputerCloseWaitsForAReleaseItsMacIsStillConfirming(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		settleWait    time.Duration
+		confirmAtRead int64
+		code          verify.Code
+	}{
+		{"confirms during the wait", time.Minute, 2, ""},
+		{"still settling after the wait", 20 * time.Millisecond, 0, verify.ErrReleasePending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer verify.SetComputerReleaseSettleForTest(tc.settleWait, time.Millisecond)()
+			var reads, confirmed atomic.Int64
+			expiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+			f := newComputerFake(t, func(_ *fakeRevyl, w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+				id := strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+				release := "unknown"
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/report"):
+					if reads.Add(1) == tc.confirmAtRead || confirmed.Load() == 1 {
+						release = "confirmed"
+					}
+				case strings.HasSuffix(r.URL.Path, "/stop"):
+					if confirmed.Load() == 1 {
+						release = "confirmed"
+					}
+				default:
+					return false
+				}
+				writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "stopped", "release": release, "expires_at": expiry})
+				return true
+			})
+			s := f.open(verify.Target{Platform: verify.Mac})
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := s.Close(ctx)
+			if tc.code == "" {
+				if err != nil || reads.Load() != 2 {
+					t.Fatalf("close = %v after %d report reads, want nil after 2", err, reads.Load())
+				}
+				return
+			}
+			requireCode(t, err, tc.code)
+			if reads.Load() == 0 {
+				t.Fatal("close did not re-read the report while the release settled")
+			}
+			cancelled, cancelNow := context.WithCancel(context.Background())
+			cancelNow()
+			requireCode(t, s.Close(cancelled), verify.ErrTimeout)
+			if stops := len(f.calls("POST", computerPath+"/"+s.ID()+"/stop")); stops != 1 {
+				t.Fatalf("a cancelled close sent stop again (%d stops)", stops)
+			}
+			confirmed.Store(1)
+			if err := s.Close(ctx); err != nil {
+				t.Fatalf("retried close = %v, want nil", err)
+			}
+			if err := s.Close(ctx); err != nil {
+				t.Fatalf("close after confirmation = %v, want nil", err)
+			}
+			if stops := len(f.calls("POST", computerPath+"/"+s.ID()+"/stop")); stops != 2 {
+				t.Fatalf("stop count %d, want 2", stops)
+			}
+		})
+	}
+	t.Run("past the lifetime", func(t *testing.T) {
+		f := newComputerFake(t, func(_ *fakeRevyl, w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+			if !strings.HasSuffix(r.URL.Path, "/stop") {
+				return false
+			}
+			id := strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+			writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "stopped", "release": "unknown", "expires_at": "2000-01-01T00:00:00Z"})
+			return true
+		})
+		s, err := verify.Open(context.Background(), verify.Target{Platform: verify.Mac}, verify.OpenOptions{BackendURL: f.server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireCode(t, s.Close(context.Background()), verify.ErrActionUncertain)
+		if reads := len(f.calls("GET", computerPath+"/"+s.ID()+"/report")); reads != 0 {
+			t.Fatalf("report reads %d, want 0", reads)
+		}
+	})
+}
+
 func TestComputerCloseReleaseAndInflightCancellation(t *testing.T) {
 	for _, tc := range []struct {
 		state, release string
@@ -835,43 +965,57 @@ func TestComputerCloseReleaseAndInflightCancellation(t *testing.T) {
 			}
 		})
 	}
-	t.Run("inflight", func(t *testing.T) {
-		started := make(chan struct{})
-		aborted := make(chan struct{})
-		f := newComputerFake(t, func(_ *fakeRevyl, _ http.ResponseWriter, r *http.Request, _ map[string]any) bool {
-			if !strings.HasSuffix(r.URL.Path, "/operations") {
-				return false
+	for release, code := range map[string]verify.Code{"confirmed": verify.ErrSessionEnded, "pending": verify.ErrActionUncertain} {
+		t.Run("inflight-"+release, func(t *testing.T) {
+			started := make(chan struct{})
+			aborted := make(chan struct{})
+			f := newComputerFake(t, func(_ *fakeRevyl, w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+				if strings.HasSuffix(r.URL.Path, "/stop") {
+					id := strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+					writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "stopped", "release": release})
+					return true
+				}
+				if !strings.HasSuffix(r.URL.Path, "/operations") {
+					return false
+				}
+				close(started)
+				<-r.Context().Done()
+				close(aborted)
+				return true
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			s, err := verify.Open(ctx, verify.Target{Platform: verify.Mac}, verify.OpenOptions{BackendURL: f.server.URL})
+			if err != nil {
+				t.Fatal(err)
 			}
-			close(started)
-			<-r.Context().Done()
-			close(aborted)
-			return true
+			done := make(chan error, 1)
+			go func() { _, err := s.Exec(ctx, []string{"sleep", "10"}); done <- err }()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("operation did not start")
+			}
+			closeErr := s.Close(ctx)
+			if (closeErr == nil) != (code == verify.ErrSessionEnded) {
+				t.Fatalf("close = %v", closeErr)
+			}
+			select {
+			case err := <-done:
+				requireCode(t, err, code)
+				if strings.Contains(err.Error(), "closed by Close") != (code == verify.ErrSessionEnded) {
+					t.Fatalf("message = %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("close did not cancel inflight operation")
+			}
+			select {
+			case <-aborted:
+			case <-ctx.Done():
+				t.Fatal("inflight HTTP request remained open")
+			}
 		})
-		s := f.open(verify.Target{Platform: verify.Mac})
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		done := make(chan error, 1)
-		go func() { _, err := s.Exec(ctx, []string{"sleep", "10"}); done <- err }()
-		select {
-		case <-started:
-		case <-ctx.Done():
-			t.Fatal("operation did not start")
-		}
-		if err := s.Close(ctx); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err := <-done:
-			requireCode(t, err, verify.ErrActionUncertain)
-		case <-ctx.Done():
-			t.Fatal("close did not cancel inflight operation")
-		}
-		select {
-		case <-aborted:
-		case <-ctx.Done():
-			t.Fatal("inflight HTTP request remained open")
-		}
-	})
+	}
 }
 
 func TestComputerTransportFailureAndContextUncertainty(t *testing.T) {
@@ -898,6 +1042,9 @@ func TestComputerTransportFailureAndContextUncertainty(t *testing.T) {
 			defer cancel()
 			_, err := s.Exec(ctx, []string{"true"})
 			requireCode(t, err, verify.ErrActionUncertain)
+			if strings.Contains(err.Error(), "may still be running") != (mode == "context") {
+				t.Fatalf("message = %v", err)
+			}
 			if len(f.calls("POST", computerPath+"/"+s.ID()+"/operations")) != 1 {
 				t.Fatal("uncertain mutation replayed")
 			}
@@ -1070,11 +1217,11 @@ func TestComputerLifetimeAbove24HoursIsLeftToRevyl(t *testing.T) {
 	}
 }
 
-func TestPersistentLifetimeUnderSixAndAHalfMinutesIsRefusedBeforeCallingRevyl(t *testing.T) {
+func TestPersistentLifetimeUnderNineMinutesIsRefusedBeforeCallingRevyl(t *testing.T) {
 	f := newComputerFake(t, func(*fakeRevyl, http.ResponseWriter, *http.Request, map[string]any) bool { return false })
-	_, err := verify.OpenPersistent(context.Background(), "notes-mac", verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 389 * time.Second})
+	_, err := verify.OpenPersistent(context.Background(), "notes-mac", verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 539 * time.Second})
 	requireCode(t, err, verify.ErrInvalidArgument)
-	if !strings.Contains(err.Error(), "at least 6m30s") {
+	if !strings.Contains(err.Error(), "at least 9m0s") {
 		t.Fatalf("wrong refusal: %v", err)
 	}
 	f.mu.Lock()
@@ -1097,7 +1244,7 @@ func TestPersistentStartTooShortForRevylNamesItsMinimum(t *testing.T) {
 		}
 		return true
 	})
-	_, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 390 * time.Second})
+	_, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: f.server.URL}, Timeout: 9 * time.Minute})
 	requireCode(t, err, verify.ErrInvalidArgument)
 	if !strings.Contains(err.Error(), "Timeout of at least 10m0s") {
 		t.Fatalf("wrong refusal: %v", err)
@@ -1125,6 +1272,58 @@ func TestPersistentStartAboveMaximumIsRefusedWithoutStop(t *testing.T) {
 	}
 	if len(f.calls("POST", computerPath+"/"+id+"/start")) != 1 || len(f.calls("POST", computerPath+"/"+id+"/stop")) != 0 {
 		t.Fatal("refused start was not definitive")
+	}
+}
+
+func TestPersistentStartFollowsARunReplacingItsFailedStartOnlyWhileTheComputerIsStarting(t *testing.T) {
+	const id = "22222222-3333-4444-8555-666666666666"
+	computer := func(state string) map[string]any {
+		return map[string]any{"computer_id": id, "state": state, "durable": true, "created_at": "2026-01-01T00:00:00Z"}
+	}
+	for _, state := range []string{"starting", "stopped"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				t.Setenv("REVYL_API_KEY", "test-token")
+				reports := []string{"failed", "active"}
+				transport := screenshotTransport(func(r *http.Request) (*http.Response, error) {
+					var body any
+					switch r.URL.Path {
+					case computerPath + "/persistent":
+						body = map[string]any{"computers": []any{computer("stopped")}, "total": 1}
+					case computerPath + "/" + id:
+						body = map[string]any{"persistent": computer(state)}
+					case computerPath + "/" + id + "/start":
+						body = computer("starting")
+					case computerPath + "/" + id + "/report":
+						body = map[string]any{"computer_session_id": id, "state": reports[0], "release": "confirmed"}
+						if len(reports) > 1 {
+							reports = reports[1:]
+						}
+					case computerPath + "/" + id + "/stop":
+						body = map[string]any{"computer_session_id": id, "state": "stopped", "release": "confirmed"}
+					default:
+						t.Fatalf("unexpected computer request: %s %s", r.Method, r.URL.Path)
+					}
+					data, err := json.Marshal(body)
+					if err != nil {
+						return nil, err
+					}
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data))}, nil
+				})
+				s, err := verify.OpenPersistent(context.Background(), id, verify.OpenPersistentOptions{PersistentOptions: verify.PersistentOptions{BackendURL: "https://revyl.test", HTTPClient: &http.Client{Transport: transport}}})
+				if state == "starting" {
+					if err != nil || s.ID() != id {
+						t.Fatalf("open of a computer still starting on a replacement run = %v", err)
+					}
+					defer s.Close(context.Background())
+				} else {
+					requireCode(t, err, verify.ErrSessionStartFailed)
+				}
+				if len(reports) != 1 {
+					t.Fatalf("reports left unread: %v", reports)
+				}
+			})
+		})
 	}
 }
 
@@ -1629,6 +1828,187 @@ func TestComputerAdmittedStartupFailureCleansUp(t *testing.T) {
 			requireCode(t, err, tc.code)
 			if len(f.calls("POST", computerPath)) != 1 || len(f.calls("POST", computerPath+"/"+id+"/stop")) != 1 {
 				t.Fatal("admitted startup failure skipped cleanup or replayed create")
+			}
+		})
+	}
+}
+
+const transferID = "33333333-4444-4555-8666-777777777777"
+
+type storageFake struct {
+	server        *httptest.Server
+	mu            sync.Mutex
+	stored        []byte
+	authorization []string
+	download      []byte
+}
+
+func newStorageFake(t *testing.T, download []byte) *storageFake {
+	t.Helper()
+	storage := &storageFake{download: download}
+	storage.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		storage.mu.Lock()
+		storage.authorization = append(storage.authorization, r.Header.Get("Authorization"))
+		if r.Method == "PUT" {
+			storage.stored = data
+		}
+		storage.mu.Unlock()
+		if r.Method == "GET" {
+			_, _ = w.Write(storage.download)
+		}
+	}))
+	t.Cleanup(storage.server.Close)
+	return storage
+}
+
+func newTransferFake(t *testing.T, storage *storageFake, settled map[string]any, missing bool) *fakeRevyl {
+	t.Helper()
+	t.Cleanup(verify.SetComputerTransferPollForTest(time.Millisecond))
+	with := func(fields map[string]any) map[string]any {
+		maps.Copy(fields, settled)
+		return fields
+	}
+	return newComputerFake(t, func(f *fakeRevyl, w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+		path := r.URL.Path
+		switch {
+		case missing && r.Method == "POST" && (strings.HasSuffix(path, "/files/uploads") || strings.HasSuffix(path, "/files/downloads")):
+			writeJSON(w, 404, map[string]any{"detail": "Not Found"})
+		case settled["error_code"] == "unobserved" && ((r.Method == "GET" && strings.HasSuffix(path, "/files/uploads/"+transferID)) || (r.Method == "POST" && strings.HasSuffix(path, "/files/downloads"))):
+			writeJSON(w, 503, map[string]any{"detail": "evidence_unavailable"})
+		case strings.HasSuffix(path, "/operations"):
+			kind := body["command"].(map[string]any)["kind"].(string)
+			result := map[string]any{"kind": kind}
+			switch kind {
+			case "file_read":
+				result["data"] = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 1048576))
+			case "file_stat":
+				result["file_kind"], result["size_bytes"] = "file", 1048586
+			case "file_write":
+				result["byte_count"] = 65536
+			}
+			writeComputerOperation(f, w, body, operationResult(result))
+		case r.Method == "POST" && strings.HasSuffix(path, "/files/uploads"):
+			writeJSON(w, 200, map[string]any{"transfer_id": transferID, "size_bytes": body["size_bytes"], "upload_url": storage.server.URL + "/upload?X-Amz-Signature=fixture-only", "expires_at": "2099-01-01T00:00:00Z"})
+		case strings.HasSuffix(path, "/files/uploads/"+transferID+"/commit"):
+			writeJSON(w, 200, map[string]any{"transfer_id": transferID, "direction": "upload", "state": "pending"})
+		case r.Method == "GET" && strings.HasSuffix(path, "/files/uploads/"+transferID):
+			writeJSON(w, 200, with(map[string]any{"transfer_id": transferID, "direction": "upload"}))
+		case r.Method == "POST" && strings.HasSuffix(path, "/files/downloads"):
+			writeJSON(w, 200, with(map[string]any{"transfer_id": transferID, "direction": "download", "download_url": storage.server.URL + "/download?X-Amz-Signature=fixture-only"}))
+		case r.Method == "DELETE" && strings.HasSuffix(path, "/files/downloads/"+transferID):
+			w.WriteHeader(204)
+		default:
+			return false
+		}
+		return true
+	})
+}
+
+func TestComputerWriteFileOver64KiBGoesThroughStorageAnd64KiBOrLessAsBefore(t *testing.T) {
+	storage := newStorageFake(t, nil)
+	f := newTransferFake(t, storage, map[string]any{"state": "succeeded", "size_bytes": 65537}, false)
+	s := f.open(verify.Target{Platform: verify.Mac})
+	ctx := context.Background()
+	data := append(bytes.Repeat([]byte{7}, 65536), '!')
+	if err := s.WriteFile(ctx, "dir/big.bin", data); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(storage.stored, data) || len(storage.authorization) != 1 || storage.authorization[0] != "" {
+		t.Fatal("upload did not put the exact bytes to storage without Revyl credentials")
+	}
+	base := computerPath + "/" + s.ID()
+	if create := f.calls("POST", base+"/files/uploads"); len(create) != 1 || create[0].Body["size_bytes"] != float64(65537) {
+		t.Fatalf("upload create = %#v", create)
+	}
+	if commit := f.calls("POST", base+"/files/uploads/"+transferID+"/commit"); len(commit) != 1 || !reflectMaps(commit[0].Body, map[string]any{"path_b64": "ZGlyL2JpZy5iaW4=", "append": false}) {
+		t.Fatalf("upload commit = %#v", commit)
+	}
+	if len(f.calls("POST", base+"/operations")) != 0 {
+		t.Fatal("a large write submitted a file_write operation")
+	}
+	if err := s.WriteFile(ctx, "dir/small.bin", make([]byte, 65536)); err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.calls("POST", base+"/operations"); len(calls) != 1 || calls[0].Body["command"].(map[string]any)["kind"] != "file_write" || len(f.calls("POST", base+"/files/uploads")) != 1 {
+		t.Fatal("a 64 KiB write did not use file_write")
+	}
+}
+
+func TestComputerReadFileOver1MiBGoesThroughStorageChecksSizeAndDeletesTheCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		delivered int
+		code      verify.Code
+	}{{"whole", 1048586, ""}, {"short", 1048580, verify.ErrAPI}} {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := newStorageFake(t, bytes.Repeat([]byte{9}, tc.delivered))
+			f := newTransferFake(t, storage, map[string]any{"state": "succeeded", "size_bytes": 1048586}, false)
+			s := f.open(verify.Target{Platform: verify.Mac})
+			data, err := s.ReadFile(context.Background(), "big.bin")
+			if tc.code == "" && (err != nil || !bytes.Equal(data, storage.download)) {
+				t.Fatalf("read %d bytes, %v", len(data), err)
+			}
+			if tc.code != "" {
+				requireCode(t, err, tc.code)
+				if strings.Contains(err.Error(), "fixture-only") {
+					t.Fatal("error carries the presigned URL")
+				}
+			}
+			base := computerPath + "/" + s.ID()
+			if create := f.calls("POST", base+"/files/downloads"); len(create) != 1 || create[0].Body["path_b64"] != "YmlnLmJpbg==" {
+				t.Fatalf("download create = %#v", create)
+			}
+			if len(storage.authorization) != 1 || storage.authorization[0] != "" {
+				t.Fatal("download sent Revyl credentials to storage")
+			}
+			if len(f.calls("DELETE", base+"/files/downloads/"+transferID)) != 1 {
+				t.Fatal("staged download was not deleted")
+			}
+		})
+	}
+}
+
+func TestComputerLargeTransferFailuresAndOldBackendsMapToTypedErrors(t *testing.T) {
+	for _, tc := range []struct {
+		call, failure string
+		code          verify.Code
+		reason        verify.RefusalReason
+	}{
+		{"write", "access_denied", verify.ErrAccessDenied, ""},
+		{"write", "transfer_failed", verify.ErrAPI, ""},
+		{"read", "not_found", verify.ErrNotFound, ""},
+		{"write", "Not Found", verify.ErrNotAvailableOnPlatform, verify.ReasonFileTransferUnsupported},
+		{"read", "Not Found", verify.ErrNotAvailableOnPlatform, verify.ReasonFileTransferUnsupported},
+		{"write", "unobserved", verify.ErrActionUncertain, ""},
+		{"read", "unobserved", verify.ErrAPI, ""},
+	} {
+		t.Run(tc.call+"/"+tc.failure, func(t *testing.T) {
+			storage := newStorageFake(t, nil)
+			f := newTransferFake(t, storage, map[string]any{"state": "failed", "error_code": tc.failure}, tc.failure == "Not Found")
+			s := f.open(verify.Target{Platform: verify.Mac})
+			var err error
+			if tc.call == "write" {
+				err = s.WriteFile(context.Background(), "big.bin", make([]byte, 65537))
+			} else {
+				_, err = s.ReadFile(context.Background(), "big.bin")
+			}
+			requireCode(t, err, tc.code)
+			for _, other := range []verify.Code{verify.ErrActionUncertain, verify.ErrAPI} {
+				if other != tc.code && errors.Is(err, other) {
+					t.Fatalf("error also matches %s", other)
+				}
+			}
+			var typed *verify.Error
+			if errors.As(err, &typed); typed.Reason != tc.reason {
+				t.Fatalf("reason = %q", typed.Reason)
+			}
+			wantPuts := 0
+			if tc.call == "write" && tc.failure != "Not Found" {
+				wantPuts = 1
+			}
+			if len(storage.authorization) != wantPuts {
+				t.Fatalf("storage requests = %d", len(storage.authorization))
 			}
 		})
 	}

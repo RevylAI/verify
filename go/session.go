@@ -77,6 +77,8 @@ type Session struct {
 	stepRunning              bool
 	closeDone                chan struct{}
 	closeErr                 error
+	computerReleased         bool
+	releaseRetry             chan struct{}
 	lifetime                 context.Context
 	stopLifetime             context.CancelFunc
 	log                      func(string)
@@ -699,12 +701,12 @@ func (s *Session) Close(ctx context.Context) error {
 		s.mu.Unlock()
 		select {
 		case <-done:
-			return s.closeErr
+			return s.confirmPendingRelease(ctx)
 		default:
 		}
 		select {
 		case <-done:
-			return s.closeErr
+			return s.confirmPendingRelease(ctx)
 		case <-ctx.Done():
 			return contextError(ctx)
 		}
@@ -715,8 +717,10 @@ func (s *Session) Close(ctx context.Context) error {
 		s.stopLifetime()
 		childErr := s.closeChildren(ctx)
 		err := childErr
+		released := false
 		if !s.leaveComputerRunning {
 			err = s.closeComputer(ctx)
+			released = err == nil
 			if err == nil && s.persistentName != "" {
 				err = s.awaitPersistentSave(ctx)
 			}
@@ -729,7 +733,7 @@ func (s *Session) Close(ctx context.Context) error {
 			s.logLine("detached; computer left running")
 		}
 		s.mu.Lock()
-		s.closeErr = err
+		s.closeErr, s.computerReleased = err, released
 		close(s.closeDone)
 		s.mu.Unlock()
 		return err
@@ -745,6 +749,45 @@ func (s *Session) Close(ctx context.Context) error {
 	s.mu.Lock()
 	s.closeErr = err
 	close(s.closeDone)
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Session) confirmPendingRelease(ctx context.Context) error {
+	s.mu.Lock()
+	err := s.closeErr
+	if s.releaseRetry == nil {
+		s.releaseRetry = make(chan struct{}, 1)
+	}
+	retry := s.releaseRetry
+	s.mu.Unlock()
+	if !errors.Is(err, ErrReleasePending) {
+		return err
+	}
+	if ctx.Err() != nil {
+		return contextError(ctx)
+	}
+	select {
+	case retry <- struct{}{}:
+	case <-ctx.Done():
+		return contextError(ctx)
+	}
+	defer func() { <-retry }()
+	s.mu.Lock()
+	err = s.closeErr
+	s.mu.Unlock()
+	if !errors.Is(err, ErrReleasePending) {
+		return err
+	}
+	err = s.closeComputer(ctx)
+	if err == nil && s.persistentName != "" {
+		err = s.awaitPersistentSave(ctx)
+	}
+	if err != nil && ctx.Err() != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.closeErr = err
 	s.mu.Unlock()
 	return err
 }

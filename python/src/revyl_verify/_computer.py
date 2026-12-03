@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import math
 import re
 import threading
@@ -56,6 +57,7 @@ from ._transport import (
     VerifyError,
     decode_bytes,
     edge_blocked_error,
+    exchange,
     mac_upgrade_message,
     obj,
     refusal_reason,
@@ -64,10 +66,37 @@ from ._transport import (
 )
 
 _MAX_OUTPUT = 1_048_576
+_MAX_WRITE = 65_536
+_MAX_TRANSFER = 1_073_741_824
+_TRANSFER_WAIT_SECONDS: float = 600.0
+_TRANSFER_POLL_SECONDS: float = 2.0
+_TRANSFER_ERRORS: dict[str, tuple[str, str]] = {
+    "not_found": ("NOT_FOUND", "nothing exists at that path in the computer's workspace"),
+    "access_denied": ("ACCESS_DENIED", "the computer refused access to that path"),
+    "not_a_file": ("ACCESS_DENIED", "that path is not a regular file"),
+    "write_failed": (
+        "ACCESS_DENIED",
+        "the computer could not write that path; check the path and free space",
+    ),
+    "too_large": ("INVALID_ARGUMENT", f"the file is larger than {_MAX_TRANSFER} bytes"),
+    "transfer_failed": (
+        "API_ERROR",
+        "the computer could not reach Revyl's storage, and the file was left as it was; it is "
+        "safe to try again",
+    ),
+    "size_mismatch": (
+        "API_ERROR",
+        "the bytes that arrived did not match the file's size, and the file was left as it was; "
+        "it is safe to try again",
+    ),
+    "timed_out": ("TIMEOUT", "the copy took longer than 5 minutes inside the computer"),
+}
 _CHILD_CLEANUP_SECONDS = 5.0
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _STATES = ("starting", "active", "closing", "stopped", "failed", "owner_lost")
 _TERMINAL = ("stopped", "failed", "owner_lost")
+_RELEASE_SETTLE_SECONDS: float = 60.0
+_RELEASE_POLL_SECONDS: float = 1.0
 _ERRORS = {
     "computer_not_enabled",
     "run_closed",
@@ -268,6 +297,26 @@ def _input_bytes(value: str | bytes) -> bytes:
         except UnicodeEncodeError:
             pass
     raise VerifyError("INVALID_ARGUMENT", "Computer input must be a UTF-8 string or bytes.")
+
+
+def _wire_text(value: str) -> str:
+    return base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii")
+
+
+def _transfer(response: Response, direction: str, transfer_id: str | None) -> dict[str, Json]:
+    raw = obj(response.json())
+    found = raw.get("transfer_id")
+    size = raw.get("size_bytes")
+    if (
+        raw.get("direction") != direction
+        or not isinstance(found, str)
+        or not _UUID.fullmatch(found)
+        or (transfer_id is not None and found != transfer_id)
+        or raw.get("state") not in ("pending", "succeeded", "failed")
+        or (size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 0))
+    ):
+        raise _invalid()
+    return raw
 
 
 def _is_profile_running(response: Response) -> bool:
@@ -599,7 +648,13 @@ class ComputerSession(Session):
                     body,
                     deadline=deadline,
                     timeout=timeout
-                    or (310 if suffix == "/stop" or suffix.startswith("/operations") else 30),
+                    or (
+                        310
+                        if suffix == "/stop"
+                        or suffix.startswith("/operations")
+                        or (method == "POST" and suffix.startswith("/files/"))
+                        else 30
+                    ),
                     retry=method == "GET" and suffix != "/screen/screenshot",
                 )
             except VerifyError as error:
@@ -654,6 +709,19 @@ class ComputerSession(Session):
         detail = reason or _detail(response)
         if suffix == "/recording" and response.status == 404 and detail == "recording_unavailable":
             return response
+        if suffix.startswith("/files/") and (
+            response.status == 405 or (response.status == 404 and detail == "Not Found")
+        ):
+            raise VerifyError(
+                "NOT_AVAILABLE_ON_PLATFORM",
+                "This Revyl backend has no file transfer API, so it can't write more than "
+                f"{_MAX_WRITE} bytes or read more than {_MAX_OUTPUT} bytes of a file in a "
+                f"computer; nothing was transferred. Keep each write_file() to {_MAX_WRITE} bytes "
+                "or less, or fetch a large file from inside the computer with exec(). "
+                f"See {self.viewer_url}",
+                reason="file_transfer_unsupported",
+                http_status=response.status,
+            )
         if suffix == "/screen/screenshot" and (
             (detail == "screen_unavailable" and response.status in {409, 503})
             or (detail == "screen_starting" and response.status == 409)
@@ -852,6 +920,38 @@ class ComputerSession(Session):
                 raise starting from None
             self._assert_computer_open()
 
+    def _stop_and_settle_release(self) -> None:
+        report = self._report(self._request("POST", "/stop", None, Deadline(310)))
+        settle_until = time.monotonic() + _RELEASE_SETTLE_SECONDS
+        while self._release_settling(report) and time.monotonic() < settle_until:
+            time.sleep(_RELEASE_POLL_SECONDS)
+            report = self._report(self._request("GET", "/report", None, Deadline(30)))
+        if self._release_settling(report):
+            raise VerifyError(
+                "RELEASE_PENDING",
+                "The computer is stopped, but its Mac hasn't confirmed the cleanup yet; Revyl "
+                "keeps retrying it until the computer's lifetime ends. Call close() again to "
+                f"check. See {self.viewer_url}",
+            )
+        if report.get("release") != "confirmed":
+            raise VerifyError(
+                "ACTION_UNCERTAIN",
+                "Computer stop was requested, but physical release is unconfirmed. "
+                f"Inspect {self.viewer_url}",
+            )
+        if report["state"] not in _TERMINAL:
+            raise _invalid()
+
+    def _release_settling(self, report: dict[str, Json]) -> bool:
+        with self._lock:
+            expires_at = self._expires_at
+        return (
+            report["state"] == "stopped"
+            and report.get("release") == "unknown"
+            and expires_at is not None
+            and datetime.now(timezone.utc) < expires_at
+        )
+
     def _report(self, response: Response) -> dict[str, Json]:
         raw = obj(response.json())
         if raw.get("computer_session_id") != self.id or raw.get("state") not in _STATES:
@@ -924,20 +1024,23 @@ class ComputerSession(Session):
         elif command["kind"] in ("file_read", "file_write", "file_stat"):
             path = command["path"]
             assert isinstance(path, str)
-            wire_command["path_b64"] = base64.urlsafe_b64encode(path.encode("utf-8")).decode(
-                "ascii"
-            )
+            wire_command["path_b64"] = _wire_text(path)
             del wire_command["path"]
-        response = self._request(
-            "POST",
-            "/operations",
-            {
-                "computer_session_id": self.id,
-                "request_id": request_id,
-                "command": wire_command,
-            },
-            self._observation_deadline(310),
-        )
+        try:
+            response = self._request(
+                "POST",
+                "/operations",
+                {
+                    "computer_session_id": self.id,
+                    "request_id": request_id,
+                    "command": wire_command,
+                },
+                self._observation_deadline(310),
+            )
+        except VerifyError as error:
+            if error.code != "ACTION_UNCERTAIN":
+                raise
+            raise self._closed_by_close(error) from error
         deadline = self._observation_deadline(310)
         try:
             while True:
@@ -995,8 +1098,17 @@ class ComputerSession(Session):
                                 f"Computer {kind} timed out; termination is unconfirmed. "
                                 f"Verify will not repeat it. See {self.viewer_url}",
                             )
-                        if termination != "confirmed":
+                        queued = execution.get("queued")
+                        if termination != "confirmed" or not isinstance(queued, (bool, type(None))):
                             raise _invalid()
+                        if queued:
+                            raise VerifyError(
+                                "NOT_STARTED",
+                                f"Computer {kind} never started: the computer stayed busy with "
+                                "other operations for its whole timeout, so nothing ran. It is "
+                                "safe to retry, with a longer timeout or after the running "
+                                f"command ends. See {self.viewer_url}",
+                            )
                         raise VerifyError(
                             "TIMEOUT",
                             f"Computer {kind} timed out; termination was confirmed. "
@@ -1018,12 +1130,29 @@ class ComputerSession(Session):
             try:
                 self._observe(deadline)
             except VerifyError:
-                raise VerifyError(
-                    "ACTION_UNCERTAIN",
-                    f"Computer operation {operation_id} stopped being observed; "
-                    f"its outcome is unconfirmed. See {self.viewer_url}",
+                raise self._closed_by_close(
+                    VerifyError(
+                        "ACTION_UNCERTAIN",
+                        f"Computer operation {operation_id} stopped being observed; "
+                        f"its outcome is unconfirmed. See {self.viewer_url}",
+                    )
                 ) from None
             raise
+
+    def _closed_by_close(self, interrupted: VerifyError) -> VerifyError:
+        with self._lock:
+            closing = self._closed
+        if not closing or not self._stop_on_close:
+            return interrupted
+        with self._close_lock:
+            confirmed = self._cleanup_status == "confirmed"
+        if not confirmed:
+            return interrupted
+        return VerifyError(
+            "SESSION_ENDED",
+            "The computer was closed by close(), so the command was stopped: Revyl confirmed "
+            f"the computer's stop and release. See {self.viewer_url}",
+        )
 
     def _decode_exec(self, result: dict[str, Json]) -> ExecResult:
         exit_code = _integer(result.get("exit_code"), -255, 255)
@@ -1031,10 +1160,20 @@ class ComputerSession(Session):
         stderr = decode_bytes(result.get("stderr", ""), _MAX_OUTPUT)
         if len(stdout) + len(stderr) > _MAX_OUTPUT:
             raise _invalid()
+        truncated = result.get("output_truncated")
+        if truncated is None:
+            truncated = len(stdout) + len(stderr) == _MAX_OUTPUT
+        if not isinstance(truncated, bool):
+            raise _invalid()
+        stdout_count = result.get("stdout_byte_count")
+        stderr_count = result.get("stderr_byte_count")
         return ExecResult(
             exit_code,
             stdout.decode("utf-8", errors="replace"),
             stderr.decode("utf-8", errors="replace"),
+            truncated,
+            None if stdout_count is None else _integer(stdout_count, 0, 2**53 - 1),
+            None if stderr_count is None else _integer(stderr_count, 0, 2**53 - 1),
         )
 
     def exec(
@@ -1069,26 +1208,203 @@ class ComputerSession(Session):
             )
         )
 
-    def read_file(self, path: str, *, timeout: float = 30) -> bytes:
+    def read_file(self, path: str, *, timeout: float | None = None) -> bytes:
+        operation_timeout = 30 if timeout is None else timeout
         result = self._operation(
-            {"kind": "file_read", "path": _guest_path(path), "timeout_ms": _timeout_ms(timeout)}
+            {
+                "kind": "file_read",
+                "path": _guest_path(path),
+                "timeout_ms": _timeout_ms(operation_timeout),
+            }
         )
-        return decode_bytes(result.get("data"), _MAX_OUTPUT)
+        data = decode_bytes(result.get("data"), _MAX_OUTPUT)
+        if len(data) < _MAX_OUTPUT:
+            return data
+        found = self.stat(path, timeout=operation_timeout)
+        if found.kind != "file" or found.size <= _MAX_OUTPUT:
+            return data
+        return self._download(path, timeout)
 
-    def write_file(self, path: str, data: str | bytes, *, timeout: float = 30) -> None:
+    def write_file(self, path: str, data: str | bytes, *, timeout: float | None = None) -> None:
         content = _input_bytes(data)
-        if len(content) > 65_536:
-            raise VerifyError("INVALID_ARGUMENT", "write_file() takes at most 65536 bytes.")
+        if len(content) > _MAX_WRITE:
+            self._upload(_guest_path(path), content, timeout)
+            return
         result = self._operation(
             {
                 "kind": "file_write",
                 "path": _guest_path(path),
                 "data": base64.b64encode(content).decode("ascii"),
-                "timeout_ms": _timeout_ms(timeout),
+                "timeout_ms": _timeout_ms(30 if timeout is None else timeout),
             }
         )
         if _integer(result.get("byte_count"), 0, 65_536) != len(content):
             raise _invalid()
+
+    def _upload(self, path: str, content: bytes, timeout: float | None) -> None:
+        if len(content) > _MAX_TRANSFER:
+            raise VerifyError(
+                "INVALID_ARGUMENT", f"write_file() takes at most {_MAX_TRANSFER} bytes."
+            )
+        deadline = self._transfer_deadline(timeout)
+        self._assert_computer_open()
+        upload = obj(
+            self._request("POST", "/files/uploads", {"size_bytes": len(content)}, deadline).json()
+        )
+        transfer_id = upload.get("transfer_id")
+        if (
+            not isinstance(transfer_id, str)
+            or not _UUID.fullmatch(transfer_id)
+            or upload.get("size_bytes") != len(content)
+        ):
+            raise _invalid()
+        stored = self._storage("PUT", upload.get("upload_url"), content, deadline, 65_536)
+        if stored.status != 200:
+            raise VerifyError(
+                "API_ERROR",
+                f"Revyl's storage refused the upload with HTTP {stored.status}, so nothing was "
+                f"written; it is safe to try again. See {self.viewer_url}",
+            )
+        committed = self._request(
+            "POST",
+            f"/files/uploads/{transfer_id}/commit",
+            {"path_b64": _wire_text(path), "append": False},
+            deadline,
+        )
+        transfer = self._await_transfer("upload", committed, deadline, transfer_id)
+        size = transfer.get("size_bytes")
+        if size is not None and size != len(content):
+            raise _invalid()
+
+    def _download(self, path: str, timeout: float | None) -> bytes:
+        deadline = self._transfer_deadline(timeout)
+        try:
+            created = self._request(
+                "POST", "/files/downloads", {"path_b64": _wire_text(path)}, deadline
+            )
+        except VerifyError as error:
+            if error.code != "ACTION_UNCERTAIN":
+                raise
+            if deadline.expired():
+                raise self._read_stopped_waiting() from None
+            raise VerifyError(
+                "API_ERROR",
+                "Revyl's answer to starting the download never arrived; reading changes nothing "
+                f"in the computer, so it is safe to try again. See {self.viewer_url}",
+            ) from None
+        transfer = self._await_transfer("download", created, deadline)
+        try:
+            size = _integer(transfer.get("size_bytes"), 0, _MAX_TRANSFER)
+            response = self._storage("GET", transfer.get("download_url"), None, deadline, size)
+            if response.status != 200:
+                raise VerifyError(
+                    "API_ERROR",
+                    f"Revyl's storage refused the download with HTTP {response.status}; it is "
+                    f"safe to try again. See {self.viewer_url}",
+                )
+            if len(response.body) != size:
+                raise VerifyError(
+                    "API_ERROR",
+                    "The downloaded bytes did not match the file's size in the computer; it is "
+                    f"safe to try again. See {self.viewer_url}",
+                )
+            return response.body
+        finally:
+            try:
+                self._request(
+                    "DELETE", f"/files/downloads/{transfer['transfer_id']}", None, Deadline(30)
+                )
+            except VerifyError:
+                self._log(
+                    "the download's staged copy was not deleted; Revyl's storage expires it "
+                    "after about a day"
+                )
+
+    def _await_transfer(
+        self,
+        direction: Literal["upload", "download"],
+        response: Response,
+        deadline: Deadline,
+        transfer_id: str | None = None,
+    ) -> dict[str, Json]:
+        transfer = _transfer(response, direction, transfer_id)
+        while transfer.get("state") == "pending":
+            try:
+                deadline.pause(_TRANSFER_POLL_SECONDS)
+                transfer = _transfer(
+                    self._request(
+                        "GET", f"/files/{direction}s/{transfer['transfer_id']}", None, deadline
+                    ),
+                    direction,
+                    str(transfer["transfer_id"]),
+                )
+            except VerifyError:
+                if direction == "upload":
+                    raise VerifyError(
+                        "ACTION_UNCERTAIN",
+                        "The upload was still being written into the computer when write_file() "
+                        "lost track of it, so the file may still change. Verify will not repeat "
+                        f"it; check the file with stat() before you do. See {self.viewer_url}",
+                    ) from None
+                if not deadline.expired():
+                    raise
+                raise self._read_stopped_waiting() from None
+        if transfer.get("state") == "failed":
+            error_code = transfer.get("error_code")
+            code = error_code if isinstance(error_code, str) else "unknown"
+            verify_code, why = _TRANSFER_ERRORS.get(code) or (
+                ("ACTION_UNCERTAIN", "its outcome is unknown; check the file before you try again")
+                if direction == "upload"
+                else ("API_ERROR", "nothing in the computer changed; it is safe to try again")
+            )
+            raise VerifyError(
+                verify_code,
+                f"Computer file {direction} failed ({code}): {why}. See {self.viewer_url}",
+            )
+        return transfer
+
+    def _read_stopped_waiting(self) -> VerifyError:
+        return VerifyError(
+            "TIMEOUT",
+            "The file was still being copied out of the computer when read_file() stopped "
+            "waiting; nothing in the computer changed. Pass a larger timeout. "
+            f"See {self.viewer_url}",
+        )
+
+    def _transfer_deadline(self, timeout: float | None) -> Deadline:
+        return self._observation_deadline(
+            _TRANSFER_WAIT_SECONDS if timeout is None else _timeout_ms(timeout) / 1000
+        )
+
+    def _storage(
+        self, method: str, url: Json, body: bytes | None, deadline: Deadline, limit: int
+    ) -> Response:
+        parts = urlsplit(url) if isinstance(url, str) else None
+        if (
+            parts is None
+            or not parts.hostname
+            or parts.username
+            or parts.password
+            or not (
+                parts.scheme == "https"
+                or (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1"))
+            )
+        ):
+            raise _invalid()
+        target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        try:
+            return exchange(parts, method, target, body, {}, deadline, limit, "Revyl's storage")
+        except TimeoutError:
+            raise VerifyError(
+                "TIMEOUT", f"Revyl's storage did not finish the {method} before the deadline."
+            ) from None
+        except (OSError, http.client.HTTPException, ValueError):
+            deadline.remaining()
+            raise VerifyError(
+                "API_ERROR",
+                f"Could not reach Revyl's storage for the {method}; check the network and try "
+                "again.",
+            ) from None
 
     def stat(self, path: str, *, timeout: float = 30) -> FileStat:
         result = self._operation(
@@ -1628,10 +1944,23 @@ class ComputerSession(Session):
     def close(self) -> None:
         with self._close_lock:
             with self._lock:
-                if self._closed:
-                    if self._close_error is not None:
-                        raise self._close_error
+                closed, close_error = self._closed, self._close_error
+            if closed:
+                if close_error is None:
                     return
+                if close_error.code != "RELEASE_PENDING":
+                    raise close_error
+                try:
+                    self._stop_and_settle_release()
+                except VerifyError as error:
+                    with self._lock:
+                        self._close_error = error
+                    raise
+                with self._lock:
+                    self._close_error = None
+                self._cleanup_status = "confirmed"
+                self._log("physical release confirmed")
+                return
             interrupted: BaseException | None = None
             child_cleanup_failed = False
             try:
@@ -1685,15 +2014,7 @@ class ComputerSession(Session):
                     self._cleanup_status = "not_required"
                     self._log("detached; computer left running")
                     return
-                report = self._report(self._request("POST", "/stop", None, Deadline(310)))
-                if report.get("release") != "confirmed":
-                    raise VerifyError(
-                        "ACTION_UNCERTAIN",
-                        "Computer stop was requested, but physical release is unconfirmed. "
-                        f"Inspect {self.viewer_url}",
-                    )
-                if report["state"] not in _TERMINAL:
-                    raise _invalid()
+                self._stop_and_settle_release()
                 self._cleanup_status = "confirmed"
                 self._log("physical release confirmed")
             except VerifyError as error:

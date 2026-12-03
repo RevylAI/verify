@@ -53,6 +53,7 @@ const (
 	ReasonInferenceNotEnabled               RefusalReason = "inference_not_enabled"
 	ReasonInferenceUnavailable              RefusalReason = "inference_unavailable"
 	ReasonStepEngineUnavailable             RefusalReason = "step_engine_unavailable"
+	ReasonFileTransferUnsupported           RefusalReason = "file_transfer_unsupported"
 )
 
 func (c Code) Error() string { return string(c) }
@@ -73,6 +74,8 @@ const (
 	ErrNotAvailableOnPlatform Code = "NOT_AVAILABLE_ON_PLATFORM"
 	ErrActionFailed           Code = "ACTION_FAILED"
 	ErrActionUncertain        Code = "ACTION_UNCERTAIN"
+	ErrReleasePending         Code = "RELEASE_PENDING"
+	ErrNotStarted             Code = "NOT_STARTED"
 	ErrInstructionFailed      Code = "INSTRUCTION_FAILED"
 	ErrValidationFailed       Code = "VALIDATION_FAILED"
 	ErrStepFailed             Code = "STEP_FAILED"

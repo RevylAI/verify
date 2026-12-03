@@ -121,6 +121,12 @@ export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** True when Revyl kept only the first 1 MiB of stdout and stderr combined. */
+  outputTruncated: boolean;
+  /** Bytes the command wrote to stdout, including any Revyl didn't keep, when Revyl says. */
+  stdoutByteCount?: number;
+  /** Bytes the command wrote to stderr, including any Revyl didn't keep, when Revyl says. */
+  stderrByteCount?: number;
 }
 
 export interface FileStat {
@@ -188,9 +194,9 @@ export interface Session {
   screenshot(options?: { path?: string }): Promise<Uint8Array>;
   /** Runs a program with its arguments, not a shell line. Computers only. */
   exec(argv: string[], options?: ExecOptions): Promise<ExecResult>;
-  /** Up to the first 1 MiB of a file, by a path relative to the computer's workspace. Computers only. */
+  /** A file's bytes, by a path relative to the computer's workspace; a file over 1 MiB, up to 1 GiB, comes through Revyl's file transfer API. Computers only. */
   readFile(path: string, options?: OperationOptions): Promise<Buffer>;
-  /** Writes up to 64 KiB to a file, by a path relative to the computer's workspace. Computers only. */
+  /** Writes up to 1 GiB to a file, by a path relative to the computer's workspace; data over 64 KiB goes through Revyl's file transfer API. Computers only. */
   writeFile(path: string, data: string | Uint8Array, options?: OperationOptions): Promise<void>;
   /** Whether a path is a file or a directory, and its size. Computers only. */
   stat(path: string, options?: OperationOptions): Promise<FileStat>;

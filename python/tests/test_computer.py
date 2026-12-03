@@ -14,13 +14,26 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from revyl_verify._cleanup import untrack
 from revyl_verify._computer import ComputerSession
 from revyl_verify._models import Target
 from revyl_verify._persistent import open_persistent
 from revyl_verify._transport import Client, Deadline, Json, Response, VerifyError, obj
 
 PROCESS_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+TRANSFER_ID = "33333333-4444-4555-8666-777777777777"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now: float = 1_000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class ComputerAPI:
@@ -49,6 +62,9 @@ class ComputerAPI:
             },
         )
         self.override: Callable[[str, str, Json], tuple[int, Json] | None] | None = None
+        self.stored: bytes = b""
+        self.download: bytes = b""
+        self.storage_authorization: list[str | None] = []
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -58,11 +74,28 @@ class ComputerAPI:
             def do_POST(self) -> None:
                 self.respond("POST")
 
+            def do_PUT(self) -> None:
+                self.respond("PUT")
+
+            def do_DELETE(self) -> None:
+                self.respond("DELETE")
+
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
             def respond(self, method: str) -> None:
                 data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                if self.path.startswith("/storage/"):
+                    api.calls.append((method, self.path, None))
+                    api.storage_authorization.append(self.headers.get("Authorization"))
+                    if method == "PUT":
+                        api.stored = data
+                    payload = api.download if method == "GET" else b""
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 body = Response(200, data).json() if data else None
                 api.calls.append((method, self.path, body))
                 api.headers.append(self.headers.get("Prefer"))
@@ -285,6 +318,9 @@ class ComputerTests(unittest.TestCase):
             ({"outcome": "timed_out", "termination": "confirmed"}, "TIMEOUT"),
             ({"outcome": "timed_out", "termination": "unknown"}, "ACTION_UNCERTAIN"),
             ({"outcome": "timed_out", "termination": "bad"}, "API_ERROR"),
+            ({"outcome": "timed_out", "termination": "confirmed", "queued": True}, "NOT_STARTED"),
+            ({"outcome": "timed_out", "termination": "confirmed", "queued": False}, "TIMEOUT"),
+            ({"outcome": "timed_out", "termination": "confirmed", "queued": "yes"}, "API_ERROR"),
             ({"outcome": "unknown"}, "ACTION_UNCERTAIN"),
             ({"outcome": "bad"}, "API_ERROR"),
             ({"outcome": "succeeded", "result": {"kind": "file_read"}}, "API_ERROR"),
@@ -350,10 +386,151 @@ class ComputerTests(unittest.TestCase):
             self.assert_code("INVALID_ARGUMENT", lambda: session.exec(["true"], timeout=timeout))
         for path in ("", "/file", "a//b", "a/./b", "../b", "x\\y", "a:b", "x\x7f", "é" * 513):
             self.assert_code("INVALID_ARGUMENT", lambda: session.read_file(path))
-        self.assert_code("INVALID_ARGUMENT", lambda: session.write_file("file", b"x" * 65_537))
         self.assert_code("INVALID_ARGUMENT", lambda: session.exec(["true"], stdin=b"x" * 16_384))
         self.assert_code("INVALID_ARGUMENT", lambda: session.terminate("1234"))
         self.assertEqual(len(self.api.calls), count)
+
+    def serve_transfers(
+        self,
+        upload: dict[str, Json] | None = None,
+        download: dict[str, Json] | None = None,
+        missing: bool = False,
+        unobserved: bool = False,
+    ) -> None:
+        storage = f"http://127.0.0.1:{self.api.server.server_port}/storage"
+        results: dict[str, dict[str, Json]] = {
+            "file_read": {
+                "kind": "file_read",
+                "data": base64.b64encode(b"\t" * 1_048_576).decode(),
+            },
+            "file_stat": {"kind": "file_stat", "file_kind": "file", "size_bytes": 1_048_586},
+            "file_write": {"kind": "file_write", "byte_count": 65_536},
+        }
+
+        def respond(method: str, path: str, body: Json) -> tuple[int, Json] | None:
+            suffix = path.removeprefix(f"/api/v1/computer-runs/{self.api.id}")
+            if missing and suffix in ("/files/uploads", "/files/downloads"):
+                return 404, {"detail": "Not Found"}
+            if unobserved and (
+                (method == "GET" and suffix == f"/files/uploads/{TRANSFER_ID}")
+                or (method == "POST" and suffix == "/files/downloads")
+            ):
+                return 503, {"detail": "evidence_unavailable"}
+            if suffix == "/operations":
+                request = obj(body)
+                command = obj(request["command"])
+                self.api.operation_id = str(
+                    uuid.uuid5(uuid.UUID(self.api.id), str(request["request_id"]))
+                )
+                self.api.execution = {
+                    "outcome": "succeeded",
+                    "result": results[str(command["kind"])],
+                }
+                return 200, self.api.envelope()
+            if suffix == "/files/uploads":
+                return 200, {
+                    "transfer_id": TRANSFER_ID,
+                    "size_bytes": obj(body)["size_bytes"],
+                    "upload_url": f"{storage}/upload?X-Amz-Signature=fixture-only",
+                    "expires_at": "2099-01-01T00:00:00Z",
+                }
+            if suffix == f"/files/uploads/{TRANSFER_ID}/commit":
+                return 200, {"transfer_id": TRANSFER_ID, "direction": "upload", "state": "pending"}
+            if suffix == f"/files/uploads/{TRANSFER_ID}":
+                return 200, {"transfer_id": TRANSFER_ID, "direction": "upload", **(upload or {})}
+            if suffix == "/files/downloads":
+                return 200, {
+                    "transfer_id": TRANSFER_ID,
+                    "direction": "download",
+                    "download_url": f"{storage}/download?X-Amz-Signature=fixture-only",
+                    **(download or {}),
+                }
+            if suffix == f"/files/downloads/{TRANSFER_ID}" and method == "DELETE":
+                return 200, None
+            return None
+
+        self.api.override = respond
+
+    def wire_calls(self, method: str, suffix: str) -> list[Json]:
+        path = f"/api/v1/computer-runs/{self.api.id}{suffix}"
+        return [body for call, called, body in self.api.calls if call == method and called == path]
+
+    def test_write_over_64_kib_goes_through_storage_and_64_kib_or_less_as_before(self) -> None:
+        self.serve_transfers(upload={"state": "succeeded", "size_bytes": 65_537})
+        session = self.start()
+        data = bytes(range(256)) * 256 + b"!"
+        with patch.object(Deadline, "pause"):
+            session.write_file("dir/big.bin", data)
+        self.assertEqual(self.api.stored, data)
+        self.assertEqual(self.api.storage_authorization, [None])
+        self.assertEqual(self.wire_calls("POST", "/files/uploads"), [{"size_bytes": 65_537}])
+        self.assertEqual(
+            self.wire_calls("POST", f"/files/uploads/{TRANSFER_ID}/commit"),
+            [{"path_b64": "ZGlyL2JpZy5iaW4=", "append": False}],
+        )
+        self.assertEqual(self.wire_calls("POST", "/operations"), [])
+        session.write_file("dir/small.bin", b"x" * 65_536)
+        self.assertEqual(
+            [obj(obj(body)["command"])["kind"] for body in self.wire_calls("POST", "/operations")],
+            ["file_write"],
+        )
+        self.assertEqual(len(self.wire_calls("POST", "/files/uploads")), 1)
+
+    def test_read_over_1_mib_goes_through_storage_checks_size_and_deletes_the_copy(self) -> None:
+        for delivered, code in ((1_048_586, None), (1_048_580, "API_ERROR")):
+            with self.subTest(delivered=delivered):
+                self.api.calls.clear()
+                self.serve_transfers(download={"state": "succeeded", "size_bytes": 1_048_586})
+                self.api.download = b"\t" * delivered
+                session = self.start()
+                if code is None:
+                    self.assertEqual(session.read_file("big.bin"), self.api.download)
+                else:
+                    error = self.assert_code(code, lambda: session.read_file("big.bin"))
+                    self.assertNotIn("fixture-only", error.message)
+                self.assertEqual(
+                    self.wire_calls("POST", "/files/downloads"), [{"path_b64": "YmlnLmJpbg=="}]
+                )
+                self.assertEqual(self.api.storage_authorization[-1], None)
+                self.assertEqual(
+                    len(self.wire_calls("DELETE", f"/files/downloads/{TRANSFER_ID}")), 1
+                )
+
+    def test_large_transfer_failures_and_old_backends_map_to_typed_errors(self) -> None:
+        cases: list[tuple[str, str, str, str | None]] = [
+            ("write", "access_denied", "ACCESS_DENIED", None),
+            ("write", "transfer_failed", "API_ERROR", None),
+            ("read", "not_found", "NOT_FOUND", None),
+            ("write", "Not Found", "NOT_AVAILABLE_ON_PLATFORM", "file_transfer_unsupported"),
+            ("read", "Not Found", "NOT_AVAILABLE_ON_PLATFORM", "file_transfer_unsupported"),
+            ("write", "unobserved", "ACTION_UNCERTAIN", None),
+            ("read", "unobserved", "API_ERROR", None),
+        ]
+        for call, failure, code, reason in cases:
+            with self.subTest(call=call, failure=failure):
+                failed: dict[str, Json] = {"state": "failed", "error_code": failure}
+                self.serve_transfers(
+                    failed,
+                    failed,
+                    missing=failure == "Not Found",
+                    unobserved=failure == "unobserved",
+                )
+                self.api.storage_authorization.clear()
+                session = self.start()
+                with patch.object(Deadline, "pause"):
+                    error = self.assert_code(
+                        code,
+                        lambda: (
+                            session.write_file("big.bin", b"x" * 65_537)
+                            if call == "write"
+                            else session.read_file("big.bin")
+                        ),
+                    )
+                self.assertEqual(error.reason, reason)
+                self.assertEqual(
+                    len(self.api.storage_authorization),
+                    1 if call == "write" and failure != "Not Found" else 0,
+                )
 
     def test_lifetime_above_24_hours_is_left_to_revyl(self) -> None:
         self.api.expiry = "2099-01-01T01:00:00Z"
@@ -370,14 +547,14 @@ class ComputerTests(unittest.TestCase):
             ("POST", f"/api/v1/computer-runs/{self.api.id}/extend", {"timeout_seconds": 345_600}),
         )
 
-    def test_persistent_lifetime_under_6_5_minutes_is_refused_before_calling_revyl(self) -> None:
+    def test_persistent_lifetime_under_9_minutes_is_refused_before_calling_revyl(self) -> None:
         backend = f"http://127.0.0.1:{self.api.server.server_port}"
         with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
             error = self.assert_code(
                 "INVALID_ARGUMENT",
-                lambda: open_persistent("notes-mac", timeout=389, backend_url=backend, log=False),
+                lambda: open_persistent("notes-mac", timeout=539, backend_url=backend, log=False),
             )
-        self.assertIn("at least 390", str(error))
+        self.assertIn("at least 540", str(error))
         self.assertEqual(self.api.calls, [])
 
     def test_persistent_start_above_the_maximum_is_refused_without_stopping(self) -> None:
@@ -433,9 +610,86 @@ class ComputerTests(unittest.TestCase):
         with patch("revyl_verify._transport.credentials", return_value="fixture-token"):
             error = self.assert_code(
                 "INVALID_ARGUMENT",
-                lambda: open_persistent(computer_id, timeout=390, backend_url=backend, log=False),
+                lambda: open_persistent(computer_id, timeout=540, backend_url=backend, log=False),
             )
         self.assertIn("timeout of at least 600", str(error))
+
+    def test_persistent_start_follows_a_run_replacing_its_failed_start_while_it_is_starting(
+        self,
+    ) -> None:
+        computer_id = "22222222-3333-4444-8555-666666666666"
+        base = f"/api/v1/computer-runs/{computer_id}"
+        backend = f"http://127.0.0.1:{self.api.server.server_port}"
+        for computer_state, opens in (("starting", True), ("stopped", False)):
+            with self.subTest(computer_state=computer_state):
+                reports = ["failed", "active"]
+
+                def computer(state: str) -> Json:
+                    return {
+                        "computer_id": computer_id,
+                        "state": state,
+                        "durable": True,
+                        "created_at": "2026-01-01T00:00:00Z",
+                    }
+
+                def respond(
+                    method: str, path: str, body: Json, state: str = computer_state
+                ) -> tuple[int, Json] | None:
+                    if path.startswith("/api/v1/computer-runs/persistent?"):
+                        return 200, {"computers": [computer("stopped")], "total": 1}
+                    if path == base:
+                        return 200, {"persistent": computer(state)}
+                    if path == f"{base}/start":
+                        return 202, computer("starting")
+                    run_state = "stopped" if path == f"{base}/stop" else reports[0]
+                    if path == f"{base}/report" and len(reports) > 1:
+                        reports.pop(0)
+                    return 200, {
+                        "computer_session_id": computer_id,
+                        "state": run_state,
+                        "release": "confirmed",
+                    }
+
+                self.api.override = respond
+                with (
+                    patch("revyl_verify._transport.credentials", return_value="fixture-token"),
+                    patch("revyl_verify._transport.time", FakeClock()),
+                ):
+                    if opens:
+                        session = open_persistent(computer_id, backend_url=backend, log=False)
+                        untrack(session)
+                        self.assertEqual(session.id, computer_id)
+                    else:
+                        self.assert_code(
+                            "SESSION_START_FAILED",
+                            lambda: open_persistent(computer_id, backend_url=backend, log=False),
+                        )
+                self.assertEqual(reports, ["active"])
+
+    def test_exec_reports_truncated_output(self) -> None:
+        session = self.start()
+        fixture_path = Path(__file__).parent / "fixtures/computer-contract.json"
+        fixture = obj(Response(200, fixture_path.read_bytes()).json())
+        one_mib = base64.b64encode(b"x" * 1_048_576).decode()
+        cases: list[tuple[dict[str, Json], tuple[bool, int | None, int | None]]] = [
+            (obj(fixture["truncatedExec"]), (True, 5_242_880, 0)),
+            (
+                {
+                    "outcome": "succeeded",
+                    "result": {"kind": "exec", "exit_code": 0, "stdout": one_mib},
+                },
+                (True, None, None),
+            ),
+            (obj(fixture["exec"]), (False, None, None)),
+        ]
+        for execution, expected in cases:
+            with self.subTest(expected=expected):
+                self.api.execution = execution
+                result = session.exec(["true"])
+                self.assertEqual(
+                    (result.output_truncated, result.stdout_byte_count, result.stderr_byte_count),
+                    expected,
+                )
 
     def test_output_validation(self) -> None:
         session = self.start()
@@ -450,6 +704,9 @@ class ComputerTests(unittest.TestCase):
                 "stdout": base64.b64encode(b"x" * 1_048_576).decode(),
                 "stderr": "eA==",
             },
+            {"kind": "exec", "exit_code": 0, "output_truncated": "yes"},
+            {"kind": "exec", "exit_code": 0, "stdout_byte_count": -1},
+            {"kind": "exec", "exit_code": 0, "stderr_byte_count": 1.5},
         ]
         for result in invalid_results:
             self.api.execution = {"outcome": "succeeded", "result": result}
@@ -535,6 +792,45 @@ class ComputerTests(unittest.TestCase):
         self.assertIs(error, again)
         self.assertEqual(sum(path.endswith("/stop") for _, path, _ in self.api.calls), 1)
         self.assert_code("SESSION_BUSY", session.recording)
+
+    def test_close_waits_for_a_release_its_mac_confirms_during_the_wait(self) -> None:
+        self.api.expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        session = self.start()
+        self.api.release = "unknown"
+        reads: list[str] = []
+
+        def confirm_on_second_read(method: str, path: str, body: Json) -> None:
+            if path.endswith("/report"):
+                reads.append(path)
+                if len(reads) == 2:
+                    self.api.release = "confirmed"
+
+        self.api.override = confirm_on_second_read
+        with patch("revyl_verify._computer.time", FakeClock()):
+            session.close()
+        self.assertEqual(len(reads), 2)
+
+    def test_close_reports_a_release_still_settling_after_the_wait_as_pending_and_retryable(
+        self,
+    ) -> None:
+        self.api.expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        session = self.start()
+        self.api.release = "unknown"
+        with patch("revyl_verify._computer.time", FakeClock()):
+            self.assert_code("RELEASE_PENDING", session.close)
+        self.assertTrue(session.closed)
+        self.assertEqual(sum(path.endswith("/report") for _, path, _ in self.api.calls), 60)
+        self.api.release = "confirmed"
+        session.close()
+        session.close()
+        self.assertEqual(sum(path.endswith("/stop") for _, path, _ in self.api.calls), 2)
+
+    def test_close_reports_an_unknown_release_past_the_lifetime_as_uncertain_at_once(self) -> None:
+        self.api.expiry = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        session = self.start()
+        self.api.release = "unknown"
+        self.assert_code("ACTION_UNCERTAIN", session.close)
+        self.assertFalse(any(path.endswith("/report") for _, path, _ in self.api.calls[1:]))
 
     def test_expiry_prevents_work_but_allows_close_and_recording(self) -> None:
         self.api.expiry = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
@@ -664,40 +960,66 @@ class ComputerTests(unittest.TestCase):
         self.assertLessEqual(session._observation_deadline(310).remaining(), 10)
 
     def test_close_interrupts_in_flight_operation_without_replay(self) -> None:
-        session = self.start()
-        entered, release, completed = threading.Event(), threading.Event(), threading.Event()
-        failures: list[VerifyError] = []
+        for released, code in (("confirmed", "SESSION_ENDED"), ("pending", "ACTION_UNCERTAIN")):
+            with self.subTest(release=released):
+                self.api.calls.clear()
+                self.api.release = released
+                session = self.start()
+                entered, release, completed = (
+                    threading.Event(),
+                    threading.Event(),
+                    threading.Event(),
+                )
+                failures: list[VerifyError] = []
 
-        def blocked_operation(method: str, path: str, body: Json) -> tuple[int, Json] | None:
-            if method == "POST" and path.endswith("/operations"):
-                entered.set()
-                self.assertTrue(release.wait(3))
-            return None
+                def blocked_operation(
+                    method: str,
+                    path: str,
+                    body: Json,
+                    entered: threading.Event = entered,
+                    release: threading.Event = release,
+                ) -> tuple[int, Json] | None:
+                    if method == "POST" and path.endswith("/operations"):
+                        entered.set()
+                        self.assertTrue(release.wait(3))
+                    return None
 
-        def execute() -> None:
-            try:
-                session.exec(["sleep", "300"])
-            except VerifyError as error:
-                failures.append(error)
-            finally:
-                completed.set()
+                def execute(
+                    session: ComputerSession = session,
+                    failures: list[VerifyError] = failures,
+                    completed: threading.Event = completed,
+                ) -> None:
+                    try:
+                        session.exec(["sleep", "300"])
+                    except VerifyError as error:
+                        failures.append(error)
+                    finally:
+                        completed.set()
 
-        self.api.override = blocked_operation
-        worker = threading.Thread(target=execute)
-        worker.start()
-        try:
-            self.assertTrue(entered.wait(3))
-            session.close()
-            self.assertTrue(completed.wait(1), "close left the operation waiting on its response")
-            self.assertFalse(release.is_set())
-            self.assertTrue(session.closed)
-            self.assertTrue(self.api.stopped)
-            self.assertEqual([error.code for error in failures], ["ACTION_UNCERTAIN"])
-            self.assertEqual(sum(path.endswith("/operations") for _, path, _ in self.api.calls), 1)
-            self.assertEqual(sum(path.endswith("/stop") for _, path, _ in self.api.calls), 1)
-        finally:
-            release.set()
-            worker.join(3)
+                self.api.override = blocked_operation
+                worker = threading.Thread(target=execute)
+                worker.start()
+                try:
+                    self.assertTrue(entered.wait(3))
+                    try:
+                        session.close()
+                    except VerifyError as error:
+                        self.assertEqual(error.code, "ACTION_UNCERTAIN")
+                    self.assertTrue(completed.wait(1), "close left the operation waiting")
+                    self.assertFalse(release.is_set())
+                    self.assertTrue(self.api.stopped)
+                    self.assertEqual([error.code for error in failures], [code])
+                    self.assertEqual("close()" in failures[0].message, code == "SESSION_ENDED")
+                    self.assertEqual(
+                        sum(path.endswith("/operations") for _, path, _ in self.api.calls), 1
+                    )
+                    self.assertEqual(
+                        sum(path.endswith("/stop") for _, path, _ in self.api.calls), 1
+                    )
+                finally:
+                    release.set()
+                    worker.join(3)
+                    self.api.override = None
 
     def test_interrupted_close_caches_uncertainty_without_replay(self) -> None:
         session = self.start()

@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	persistentBase        = "/api/v1/computer-runs"
-	persistentNamespace   = "c4c351c9-f19a-49b9-b0a9-632ef6c3f486"
-	persistentGenerations = 100
-	persistentSaveWait    = 10 * time.Minute
-	persistentNameRule    = "1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not a UUID"
+	persistentBase         = "/api/v1/computer-runs"
+	persistentNamespace    = "c4c351c9-f19a-49b9-b0a9-632ef6c3f486"
+	persistentGenerations  = 100
+	persistentSaveWait     = 10 * time.Minute
+	persistentRestartGrace = 5 * time.Second
+	persistentNameRule     = "1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not a UUID"
 )
 
 var persistentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -60,8 +61,8 @@ type OpenPersistentOptions struct {
 	// ID from ListSnapshots). If the computer already exists it opens as it is; check PersistentComputerSession.Created.
 	FromSnapshot string
 	// Timeout is how long this run may last before the computer stops itself (keeping its disk): whole seconds,
-	// at least 6m30s, since the computer starts saving its disk 3 minutes before it ends, after a start
-	// that can take 3.5 minutes, otherwise
+	// at least 9 minutes, since the computer starts saving its disk 3 minutes before it ends, after a start
+	// that can take 6 minutes, otherwise
 	// ErrInvalidArgument. Revyl sets the maximum (24 hours today). Zero means 2 hours.
 	// Not applied when the computer was already running. Same as Target.Timeout for Open.
 	Timeout time.Duration
@@ -280,8 +281,8 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 	if options.FromSnapshot != "" && !persistentNamePattern.MatchString(options.FromSnapshot) {
 		return nil, false, failure(ErrInvalidArgument, "FromSnapshot takes a snapshot name or ID from ListSnapshots.")
 	}
-	if options.Timeout != 0 && (options.Timeout%time.Second != 0 || options.Timeout < 390*time.Second) {
-		return nil, false, failure(ErrInvalidArgument, "Timeout must be whole seconds, at least 6m30s (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 3.5 minutes); Revyl sets the maximum.")
+	if options.Timeout != 0 && (options.Timeout%time.Second != 0 || options.Timeout < 9*time.Minute) {
+		return nil, false, failure(ErrInvalidArgument, "Timeout must be whole seconds, at least 9m0s (a persistent computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes); Revyl sets the maximum.")
 	}
 	startTimeout := options.StartTimeout
 	if startTimeout == 0 {
@@ -400,7 +401,13 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 				return nil
 			}
 			if report.State != "starting" {
-				return failure(ErrSessionStartFailed, fmt.Sprintf("%s ended before it was ready (%s). Call OpenPersistent again; its disk is kept. See %s", name, report.State, s.viewer))
+				continues, err := persistentStartContinues(ctx, c, id)
+				if err != nil {
+					return err
+				}
+				if !continues {
+					return failure(ErrSessionStartFailed, fmt.Sprintf("%s ended before it was ready (%s). Call OpenPersistent again; its disk is kept. See %s", name, report.State, s.viewer))
+				}
 			}
 			if err := pause(ctx, 2*time.Second); err != nil {
 				return err
@@ -649,6 +656,20 @@ func readPersistentStatus(ctx context.Context, c *client, id string) (*Persisten
 		return nil, err
 	}
 	return decodePersistentDetail(r.body)
+}
+
+// persistentStartContinues reports whether a computer whose run ended before it was ready is still starting, on a
+// run Revyl started to replace it. An older Revyl backend stops the computer for a moment while it replaces a start,
+// so a stopped computer is read again after persistentRestartGrace.
+func persistentStartContinues(ctx context.Context, c *client, id string) (bool, error) {
+	status, err := readPersistentStatus(ctx, c, id)
+	if err == nil && status != nil && status.State == "stopped" {
+		if err := pause(ctx, persistentRestartGrace); err != nil {
+			return false, err
+		}
+		status, err = readPersistentStatus(ctx, c, id)
+	}
+	return err == nil && status != nil && (status.State == "starting" || status.State == "running"), err
 }
 
 func listPersistentComputers(ctx context.Context, c *client) ([]PersistentComputer, error) {

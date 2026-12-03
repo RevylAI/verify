@@ -419,7 +419,7 @@ Resolves with a PNG of the screen as a `Uint8Array`. With `options.path`, also w
 
 Requests that Revyl stop the session. For web/mobile, success acknowledges the stop request rather than proving physical release. It is safe to call more than once, and steps after it throw `SESSION_ENDED`. A `Session` also works with `await using`, which closes it at the end of the block.
 
-For owning computers, cleanup must be confirmed; a terminal state alone does not prove physical release. Uncertain release throws `ACTION_UNCERTAIN`. A non-owning attachment closes its children and local handle without requesting computer release.
+For owning computers, cleanup must be confirmed; a terminal state alone does not prove physical release. A release Revyl is still retrying before the computer's lifetime ends is waited for, up to 60 seconds, and throws `RELEASE_PENDING` if it is still unconfirmed; call `close()` again to check. Uncertain release after that throws `ACTION_UNCERTAIN`. A non-owning attachment closes its children and local handle without requesting computer release.
 
 ## Computer commands, files, and processes
 

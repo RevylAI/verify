@@ -23,6 +23,7 @@ const contract: {
   operation: Record<string, unknown>;
   exec: Record<string, unknown>;
   nonzero: Record<string, unknown>;
+  truncatedExec: Record<string, unknown>;
   uuidV5: { session_id: string; request_id: string; operation_id: string };
 } = JSON.parse(readFileSync(new URL('../../../go/testdata/computer-contract.json', import.meta.url), 'utf8'));
 afterEach(async () => {
@@ -88,11 +89,11 @@ describe('computer lifecycle', () => {
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(0);
   });
 
-  it('refuses a persistent lifetime shorter than 6.5 minutes before calling Revyl', async () => {
+  it('refuses a persistent lifetime shorter than 9 minutes before calling Revyl', async () => {
     const fake = new FakeRevyl();
     vi.stubGlobal('fetch', fake.fetch);
     vi.stubEnv('REVYL_API_KEY', 'test-key');
-    await expect(openPersistent('notes-mac', { timeoutMs: 389_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('at least 390000') });
+    await expect(openPersistent('notes-mac', { timeoutMs: 539_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('at least 540000') });
     expect(fake.calls('GET', /./)).toHaveLength(0);
     expect(fake.calls('POST', /./)).toHaveLength(0);
   });
@@ -104,7 +105,31 @@ describe('computer lifecycle', () => {
       .on('POST', /\/start$/, () => json({ detail: 'invalid_request', min_timeout_seconds: 600 }, 422));
     vi.stubGlobal('fetch', fake.fetch);
     vi.stubEnv('REVYL_API_KEY', 'test-key');
-    await expect(openPersistent(id, { timeoutMs: 390_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('timeoutMs of at least 600000') });
+    await expect(openPersistent(id, { timeoutMs: 540_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('timeoutMs of at least 600000') });
+  });
+
+  it.each([['starting', true], ['stopped', false]])('follows a run replacing a failed persistent start only while the computer is starting (%s)', async (state, opens) => {
+    const id = '22222222-3333-4444-8555-666666666666';
+    const computer = (computerState: string) => ({ computer_id: id, state: computerState, durable: true, created_at: '2026-01-01T00:00:00Z' });
+    const reports = ['failed', 'active'];
+    const fake = new FakeRevyl()
+      .on('GET', /\/computer-runs\/persistent$/, () => json({ computers: [computer('stopped')], total: 1 }))
+      .on('POST', /\/start$/, () => json(computer('starting'), 202))
+      .on('GET', new RegExp(`/computer-runs/${id}$`), () => json({ persistent: computer(state) }))
+      .on('GET', /\/report$/, () => json({ computer_session_id: id, state: reports.length > 1 ? reports.shift() : reports[0], release: 'confirmed' }))
+      .on('POST', /\/stop$/, () => json({ ...contract.stopped, computer_session_id: id }));
+    vi.mocked(delay).mockResolvedValue(undefined);
+    vi.stubGlobal('fetch', fake.fetch);
+    vi.stubEnv('REVYL_API_KEY', 'test-key');
+    const opening = openPersistent(id, { log: false });
+    if (opens) {
+      const session = await opening;
+      sessions.push(session);
+      expect(session.id).toBe(id);
+    } else {
+      await expect(opening).rejects.toMatchObject({ code: 'SESSION_START_FAILED' });
+    }
+    expect(reports).toEqual(['active']);
   });
 
   it.each(['inline', 'named'])('opens %s Linux through the public entry point', async (mode) => {
@@ -222,6 +247,58 @@ describe('computer lifecycle', () => {
     expect(lines.at(-1)).toContain('Mac computers need a current paid Revyl plan');
     await expect(session.close()).rejects.toMatchObject({ code: 'ACTION_UNCERTAIN' });
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(1);
+  });
+
+  it.each([
+    ['confirms during the wait', ['unknown', 'unknown', 'confirmed'], undefined],
+    ['still settling after the wait', ['unknown'], 'RELEASE_PENDING'],
+  ] as const)('waits for a stopped computer whose Mac is still confirming its release (%s)', async (_scenario, releases, code) => {
+    let reads = 0;
+    const fake = fakeMac()
+      .on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release: 'unknown', expires_at: '2099-01-01T01:00:00Z' }))
+      .on('GET', /\/report$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'stopped', release: releases[Math.min(reads++, releases.length - 1)], expires_at: '2099-01-01T01:00:00Z' }));
+    const lines: string[] = [];
+    const session = await start(fake, lines);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.mocked(delay).mockImplementation(async (ms) => { vi.setSystemTime(Date.now() + Number(ms)); });
+    const outcome = await session.close().then(() => undefined, (error: unknown) => error);
+    if (code === undefined) {
+      expect(outcome).toBeUndefined();
+      expect(lines).toContain('mac: closed');
+      expect(fake.calls('GET', /\/report$/)).toHaveLength(3);
+      return;
+    }
+    expect(outcome).toMatchObject({ code });
+    expect(fake.calls('GET', /\/report$/)).toHaveLength(60);
+    fake.on('GET', /\/report$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'stopped', release: 'confirmed' }))
+      .on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ ...contract.stopped, computer_session_id: match[1] }));
+    await expect(session.close()).resolves.toBeUndefined();
+    expect(fake.calls('POST', /\/stop$/)).toHaveLength(2);
+  });
+
+  it.each([
+    ['confirmed', 'SESSION_ENDED'],
+    ['pending', 'ACTION_UNCERTAIN'],
+  ] as const)('ends an operation that close() interrupts with release %s as %s', async (release, code) => {
+    const fake = fakeMac()
+      .on('POST', /\/operations$/, () => json(null, 202))
+      .on('GET', /\/operations\/[^/]+$/, () => json(null, 202))
+      .on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release }));
+    const session = await start(fake);
+    const pending = session.exec(['sleep', '300']).then(() => undefined, (error: unknown) => error);
+    await vi.waitFor(() => expect(fake.calls('POST', /\/operations$/)).toHaveLength(1));
+    await session.close().catch(() => undefined);
+    const error = await pending;
+    expect(error).toMatchObject({ code });
+    expect((error as Error).message.includes('close()')).toBe(code === 'SESSION_ENDED');
+    expect(fake.calls('POST', /\/operations$/)).toHaveLength(1);
+  });
+
+  it('reports an unconfirmed release past the computer\'s lifetime as uncertain without waiting', async () => {
+    const fake = fakeMac().on('POST', /\/computer-runs\/([^/]+)\/stop$/, (_request, match) => json({ computer_session_id: match[1], state: 'stopped', release: 'unknown', expires_at: '2000-01-01T00:00:00Z' }));
+    const session = await start(fake);
+    await expect(session.close()).rejects.toMatchObject({ code: 'ACTION_UNCERTAIN' });
+    expect(fake.calls('GET', /\/report$/)).toHaveLength(0);
   });
 
   it.each(['mac', 'linux'] as const)('reads and saves the supported %s screenshot endpoint', async (platform) => {
@@ -537,17 +614,31 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
   it('executes argv without a shell, sends stdin as base64 and decodes output', async () => {
     const fake = result(fakeMac(), contract.exec);
     const session = await start(fake);
-    expect(await session.exec(['printf', '%s', 'a b'], { stdin: 'input', timeout: 300_000 })).toEqual({ exitCode: 0, stdout: 'ok\n', stderr: '' });
+    expect(await session.exec(['printf', '%s', 'a b'], { stdin: 'input', timeout: 300_000 })).toEqual({ exitCode: 0, stdout: 'ok\n', stderr: '', outputTruncated: false });
     const request = fake.calls('POST', /\/operations$/)[0]!;
     expect(request.body.command).toEqual({ kind: 'exec', argv_b64: ['cHJpbnRm', 'JXM=', 'YSBi'], stdin: 'aW5wdXQ=', timeout_ms: 300_000 });
     expect(request.headers.get('prefer')).toBe('respond-async');
+  });
+
+  it.each([
+    ['Revyl says the output was cut', () => contract.truncatedExec, { outputTruncated: true, stdoutByteCount: 5_242_880, stderrByteCount: 0 }],
+    ['an older backend kept exactly 1 MiB', () => ({ outcome: 'succeeded', result: { kind: 'exec', exit_code: 0, stdout: Buffer.alloc(1_048_576, 120).toString('base64'), stderr: '' } }), { outputTruncated: true }],
+  ])('reports truncated exec output when %s', async (_name, execution, expected) => {
+    const session = await start(result(fakeMac(), execution()));
+    const { stdout, stderr, ...rest } = await session.exec(['true']);
+    expect(rest).toEqual({ exitCode: 0, ...expected });
+  });
+
+  it.each([{ output_truncated: 'yes' }, { stdout_byte_count: -1 }, { stderr_byte_count: 1.5 }])('rejects an exec result with %j', async (fields) => {
+    const session = await start(result(fakeMac(), { outcome: 'succeeded', result: { kind: 'exec', exit_code: 0, ...fields } }));
+    await expect(session.exec(['true'])).rejects.toMatchObject({ code: 'API_ERROR' });
   });
 
   it('throws on nonzero exit unless check is false', async () => {
     const fake = result(fakeMac(), contract.nonzero);
     const session = await start(fake);
     await expect(session.exec(['false'])).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
-    expect(await session.exec(['false'], { check: false })).toEqual({ exitCode: 7, stdout: '', stderr: 'no' });
+    expect(await session.exec(['false'], { check: false })).toEqual({ exitCode: 7, stdout: '', stderr: 'no', outputTruncated: false });
   });
 
   it('polls the deterministic operation id after null 202 without resubmitting', async () => {
@@ -560,7 +651,7 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     const session = await start(fake);
     const pending = session.exec(['true']);
     await vi.advanceTimersByTimeAsync(4_001);
-    expect(await pending).toEqual({ exitCode: 0, stdout: '', stderr: '' });
+    expect(await pending).toEqual({ exitCode: 0, stdout: '', stderr: '', outputTruncated: false });
     expect(fake.calls('POST', /\/operations$/)).toHaveLength(1);
     expect(polls).toBe(2);
   });
@@ -615,7 +706,7 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
 
   it('decodes a maximum-sized file without truncation or a regex stack overflow', async () => {
     const bytes = Buffer.alloc(1_048_576, 255);
-    const fake = result(fakeMac(), { outcome: 'succeeded', result: { kind: 'file_read', data: bytes.toString('base64url') + '==' } });
+    const fake = fakeMac().on('POST', /\/operations$/, ({ body }) => json({ computer_session_id: body.computer_session_id, operation_id: computerOperationId(body.computer_session_id, body.request_id), evidence: 'recorded', execution: { outcome: 'succeeded', result: body.command.kind === 'file_stat' ? { kind: 'file_stat', file_kind: 'file', size_bytes: bytes.length } : { kind: 'file_read', data: bytes.toString('base64url') + '==' } } }));
     const session = await start(fake);
     expect(await session.readFile('large.bin')).toEqual(bytes);
   });
@@ -625,6 +716,9 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     [{ outcome: 'failed', error_code: 'access_denied' }, 'ACCESS_DENIED'],
     [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed' }, 'TIMEOUT'],
     [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'unknown' }, 'ACTION_UNCERTAIN'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: true }, 'NOT_STARTED'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: false }, 'TIMEOUT'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: 'yes' }, 'API_ERROR'],
     [{ outcome: 'unknown', error_code: 'lost_ack', termination: 'unknown' }, 'ACTION_UNCERTAIN'],
   ])('maps execution %j to %s', async (execution, code) => {
     const fake = result(fakeMac(), execution);
@@ -670,7 +764,6 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     await expect(session.exec(['a\0'])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(session.exec(['a'], { timeout: 300_001 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(session.exec(['a'], { stdin: Buffer.alloc(16_384) })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(session.writeFile('a', Buffer.alloc(65_537))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(session.terminate('123')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(fake.calls('POST', /\/operations$/)).toHaveLength(0);
   });
@@ -681,5 +774,72 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     await expect(session.exec(['true'])).rejects.toMatchObject({ code: 'API_ERROR' });
     fake.on('POST', /\/operations$/, () => json({ computer_session_id: 'other', operation_id: 'other', execution: {}, evidence: 'recorded' }));
     await expect(session.readFile('a')).rejects.toMatchObject({ code: 'API_ERROR' });
+  });
+});
+
+describe('computer file transfers', () => {
+  const transferId = '33333333-4444-4555-8666-777777777777';
+  const wirePath = (path: string) => Buffer.from(path).toString('base64').replaceAll('+', '-').replaceAll('/', '_');
+  const operations = (fake: FakeRevyl, results: Record<string, unknown>) => fake.on('POST', /\/operations$/, ({ body }) => json({ computer_session_id: body.computer_session_id, operation_id: computerOperationId(body.computer_session_id, body.request_id), evidence: 'recorded', execution: { outcome: 'succeeded', result: results[body.command.kind] } }));
+  const uploads = (fake: FakeRevyl, settled: Record<string, unknown>) => fake
+    .on('POST', /\/files\/uploads$/, ({ body }) => json({ transfer_id: transferId, size_bytes: body.size_bytes, upload_url: 'https://storage.test/upload?X-Amz-Signature=fixture-only', expires_at: '2099-01-01T00:00:00Z' }))
+    .on('PUT', /^\/upload$/, () => new Response(null, { status: 200 }))
+    .on('POST', /\/files\/uploads\/[^/]+\/commit$/, () => json({ transfer_id: transferId, direction: 'upload', state: 'pending' }))
+    .on('GET', /\/files\/uploads\/[^/]+$/, () => json({ transfer_id: transferId, direction: 'upload', ...settled }));
+  const downloads = (fake: FakeRevyl, stored: Buffer, settled: Record<string, unknown>) => operations(fake, { file_read: { kind: 'file_read', data: Buffer.alloc(1_048_576, 9).toString('base64') }, file_stat: { kind: 'file_stat', file_kind: 'file', size_bytes: 1_048_586 } })
+    .on('POST', /\/files\/downloads$/, () => json({ transfer_id: transferId, direction: 'download', ...settled }))
+    .on('GET', /^\/download$/, () => new Response(stored))
+    .on('DELETE', /\/files\/downloads\/[^/]+$/, () => new Response(null, { status: 204 }));
+
+  it('writes data over 64 KiB through storage and the guest, and 64 KiB or less as before', async () => {
+    vi.mocked(delay).mockResolvedValue(undefined);
+    const fake = uploads(operations(fakeMac(), { file_write: { kind: 'file_write', byte_count: 65_536 } }), { state: 'succeeded', size_bytes: 65_537 });
+    const session = await start(fake);
+    const data = Buffer.alloc(65_537, 7);
+    await session.writeFile('dir/big.bin', data);
+    const put = fake.calls('PUT', /^\/upload$/);
+    expect(put).toHaveLength(1);
+    expect(Buffer.from(put[0]!.bytes!)).toEqual(data);
+    expect(put[0]!.headers.get('authorization')).toBeNull();
+    expect(fake.calls('POST', /\/files\/uploads$/)[0]?.body).toEqual({ size_bytes: 65_537 });
+    expect(fake.calls('POST', /\/commit$/)[0]?.body).toEqual({ path_b64: wirePath('dir/big.bin'), append: false });
+    expect(fake.calls('POST', /\/operations$/)).toHaveLength(0);
+    await session.writeFile('dir/small.bin', Buffer.alloc(65_536));
+    expect(fake.calls('POST', /\/operations$/).map((request) => request.body.command.kind)).toEqual(['file_write']);
+    expect(fake.calls('POST', /\/files\/uploads$/)).toHaveLength(1);
+  });
+
+  it.each([
+    ['all of it', 1_048_586, undefined],
+    ['fewer bytes than the guest file', 1_048_580, 'API_ERROR'],
+  ])('reads a file over 1 MiB through storage when it delivers %s, and deletes the staged copy', async (_name, delivered, code) => {
+    const stored = Buffer.alloc(delivered, 9);
+    const fake = downloads(fakeMac(), stored, { state: 'succeeded', size_bytes: 1_048_586, download_url: 'https://storage.test/download?X-Amz-Signature=fixture-only' });
+    const session = await start(fake);
+    if (code) await expect(session.readFile('big.bin')).rejects.toMatchObject({ code, message: expect.not.stringContaining('fixture-only') });
+    else expect(await session.readFile('big.bin')).toEqual(stored);
+    expect(fake.calls('POST', /\/files\/downloads$/)[0]?.body).toEqual({ path_b64: wirePath('big.bin') });
+    expect(fake.calls('GET', /^\/download$/)[0]?.headers.get('authorization')).toBeNull();
+    expect(fake.calls('DELETE', new RegExp(`/files/downloads/${transferId}$`))).toHaveLength(1);
+  });
+
+  it.each([
+    ['write', 'an upload the guest could not write', 'access_denied', 'ACCESS_DENIED', undefined],
+    ['write', 'an upload the guest could not fetch', 'transfer_failed', 'API_ERROR', undefined],
+    ['read', 'a download of a missing file', 'not_found', 'NOT_FOUND', undefined],
+    ['write', 'a backend without the transfer API', 'Not Found', 'NOT_AVAILABLE_ON_PLATFORM', 'file_transfer_unsupported'],
+    ['read', 'a backend without the transfer API', 'Not Found', 'NOT_AVAILABLE_ON_PLATFORM', 'file_transfer_unsupported'],
+    ['write', 'a status read that keeps failing after the commit', 'unobserved', 'ACTION_UNCERTAIN', undefined],
+    ['read', 'a download start whose answer is lost', 'unobserved', 'API_ERROR', undefined],
+  ])('maps a large %s with %s (%s) to %s', async (call, _name, failure, code, reason) => {
+    vi.mocked(delay).mockResolvedValue(undefined);
+    let fake = call === 'write' ? uploads(fakeMac(), { state: 'failed', error_code: failure }) : downloads(fakeMac(), Buffer.alloc(0), { state: 'failed', error_code: failure });
+    if (failure === 'Not Found') fake = fake.on('POST', /\/files\/(uploads|downloads)$/, () => json({ detail: 'Not Found' }, 404));
+    if (failure === 'unobserved') fake = fake.on('GET', /\/files\/uploads\/[^/]+$/, () => json({ detail: 'evidence_unavailable' }, 503)).on('POST', /\/files\/downloads$/, () => json({ detail: 'evidence_unavailable' }, 503));
+    const session = await start(fake);
+    const pending = call === 'write' ? session.writeFile('big.bin', Buffer.alloc(65_537)) : session.readFile('big.bin');
+    await expect(pending).rejects.toMatchObject({ code, reason });
+    expect(fake.calls('PUT', /./)).toHaveLength(failure === 'Not Found' || call === 'read' ? 0 : 1);
+    if (failure === 'unobserved') expect(fake.calls('POST', call === 'write' ? /\/commit$/ : /\/files\/downloads$/)).toHaveLength(1);
   });
 });
