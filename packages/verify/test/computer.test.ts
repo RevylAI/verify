@@ -88,11 +88,11 @@ describe('computer lifecycle', () => {
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(0);
   });
 
-  it('refuses a persistent lifetime shorter than 6.5 minutes before calling Revyl', async () => {
+  it('refuses a persistent lifetime shorter than 9 minutes before calling Revyl', async () => {
     const fake = new FakeRevyl();
     vi.stubGlobal('fetch', fake.fetch);
     vi.stubEnv('REVYL_API_KEY', 'test-key');
-    await expect(openPersistent('notes-mac', { timeoutMs: 389_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('at least 390000') });
+    await expect(openPersistent('notes-mac', { timeoutMs: 539_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('at least 540000') });
     expect(fake.calls('GET', /./)).toHaveLength(0);
     expect(fake.calls('POST', /./)).toHaveLength(0);
   });
@@ -104,7 +104,7 @@ describe('computer lifecycle', () => {
       .on('POST', /\/start$/, () => json({ detail: 'invalid_request', min_timeout_seconds: 600 }, 422));
     vi.stubGlobal('fetch', fake.fetch);
     vi.stubEnv('REVYL_API_KEY', 'test-key');
-    await expect(openPersistent(id, { timeoutMs: 390_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('timeoutMs of at least 600000') });
+    await expect(openPersistent(id, { timeoutMs: 540_000, log: false })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('timeoutMs of at least 600000') });
   });
 
   it.each(['inline', 'named'])('opens %s Linux through the public entry point', async (mode) => {
