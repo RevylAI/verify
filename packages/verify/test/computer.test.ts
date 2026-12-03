@@ -23,6 +23,7 @@ const contract: {
   operation: Record<string, unknown>;
   exec: Record<string, unknown>;
   nonzero: Record<string, unknown>;
+  truncatedExec: Record<string, unknown>;
   uuidV5: { session_id: string; request_id: string; operation_id: string };
 } = JSON.parse(readFileSync(new URL('../../../go/testdata/computer-contract.json', import.meta.url), 'utf8'));
 afterEach(async () => {
@@ -595,17 +596,31 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
   it('executes argv without a shell, sends stdin as base64 and decodes output', async () => {
     const fake = result(fakeMac(), contract.exec);
     const session = await start(fake);
-    expect(await session.exec(['printf', '%s', 'a b'], { stdin: 'input', timeout: 300_000 })).toEqual({ exitCode: 0, stdout: 'ok\n', stderr: '' });
+    expect(await session.exec(['printf', '%s', 'a b'], { stdin: 'input', timeout: 300_000 })).toEqual({ exitCode: 0, stdout: 'ok\n', stderr: '', outputTruncated: false });
     const request = fake.calls('POST', /\/operations$/)[0]!;
     expect(request.body.command).toEqual({ kind: 'exec', argv_b64: ['cHJpbnRm', 'JXM=', 'YSBi'], stdin: 'aW5wdXQ=', timeout_ms: 300_000 });
     expect(request.headers.get('prefer')).toBe('respond-async');
+  });
+
+  it.each([
+    ['Revyl says the output was cut', () => contract.truncatedExec, { outputTruncated: true, stdoutByteCount: 5_242_880, stderrByteCount: 0 }],
+    ['an older backend kept exactly 1 MiB', () => ({ outcome: 'succeeded', result: { kind: 'exec', exit_code: 0, stdout: Buffer.alloc(1_048_576, 120).toString('base64'), stderr: '' } }), { outputTruncated: true }],
+  ])('reports truncated exec output when %s', async (_name, execution, expected) => {
+    const session = await start(result(fakeMac(), execution()));
+    const { stdout, stderr, ...rest } = await session.exec(['true']);
+    expect(rest).toEqual({ exitCode: 0, ...expected });
+  });
+
+  it.each([{ output_truncated: 'yes' }, { stdout_byte_count: -1 }, { stderr_byte_count: 1.5 }])('rejects an exec result with %j', async (fields) => {
+    const session = await start(result(fakeMac(), { outcome: 'succeeded', result: { kind: 'exec', exit_code: 0, ...fields } }));
+    await expect(session.exec(['true'])).rejects.toMatchObject({ code: 'API_ERROR' });
   });
 
   it('throws on nonzero exit unless check is false', async () => {
     const fake = result(fakeMac(), contract.nonzero);
     const session = await start(fake);
     await expect(session.exec(['false'])).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
-    expect(await session.exec(['false'], { check: false })).toEqual({ exitCode: 7, stdout: '', stderr: 'no' });
+    expect(await session.exec(['false'], { check: false })).toEqual({ exitCode: 7, stdout: '', stderr: 'no', outputTruncated: false });
   });
 
   it('polls the deterministic operation id after null 202 without resubmitting', async () => {
@@ -618,7 +633,7 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     const session = await start(fake);
     const pending = session.exec(['true']);
     await vi.advanceTimersByTimeAsync(4_001);
-    expect(await pending).toEqual({ exitCode: 0, stdout: '', stderr: '' });
+    expect(await pending).toEqual({ exitCode: 0, stdout: '', stderr: '', outputTruncated: false });
     expect(fake.calls('POST', /\/operations$/)).toHaveLength(1);
     expect(polls).toBe(2);
   });
@@ -683,6 +698,9 @@ describe.each(['mac', 'linux'] as const)('%s computer operations', (platform) =>
     [{ outcome: 'failed', error_code: 'access_denied' }, 'ACCESS_DENIED'],
     [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed' }, 'TIMEOUT'],
     [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'unknown' }, 'ACTION_UNCERTAIN'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: true }, 'NOT_STARTED'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: false }, 'TIMEOUT'],
+    [{ outcome: 'timed_out', error_code: 'timed_out', termination: 'confirmed', queued: 'yes' }, 'API_ERROR'],
     [{ outcome: 'unknown', error_code: 'lost_ack', termination: 'unknown' }, 'ACTION_UNCERTAIN'],
   ])('maps execution %j to %s', async (execution, code) => {
     const fake = result(fakeMac(), execution);

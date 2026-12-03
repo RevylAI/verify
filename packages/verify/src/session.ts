@@ -121,6 +121,12 @@ export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** True when Revyl kept only the first 1 MiB of stdout and stderr combined. */
+  outputTruncated: boolean;
+  /** Bytes the command wrote to stdout, including any Revyl didn't keep, when Revyl says. */
+  stdoutByteCount?: number;
+  /** Bytes the command wrote to stderr, including any Revyl didn't keep, when Revyl says. */
+  stderrByteCount?: number;
 }
 
 export interface FileStat {

@@ -81,6 +81,11 @@ type ExecResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+	// OutputTruncated is true when Revyl kept only the first 1 MiB of stdout and stderr combined.
+	OutputTruncated bool
+	// StdoutByteCount and StderrByteCount are the bytes the command wrote to each stream, including any Revyl didn't keep, when Revyl says.
+	StdoutByteCount *int64
+	StderrByteCount *int64
 }
 
 type FileStat struct {
@@ -145,6 +150,9 @@ type computerResult struct {
 	ExitCode    *int    `json:"exit_code"`
 	Stdout      string  `json:"stdout"`
 	Stderr      string  `json:"stderr"`
+	Truncated   *bool   `json:"output_truncated"`
+	StdoutBytes *int64  `json:"stdout_byte_count"`
+	StderrBytes *int64  `json:"stderr_byte_count"`
 	Data        *string `json:"data"`
 	ByteCount   *int    `json:"byte_count"`
 	FileKind    string  `json:"file_kind"`
@@ -990,6 +998,7 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 					Outcome     string          `json:"outcome"`
 					ErrorCode   string          `json:"error_code"`
 					Termination string          `json:"termination"`
+					Queued      *bool           `json:"queued"`
 					Result      *computerResult `json:"result"`
 				} `json:"execution"`
 			}
@@ -1039,6 +1048,9 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 				if execution.Termination != "confirmed" {
 					return result, invalidComputerResponse()
 				}
+				if execution.Queued != nil && *execution.Queued {
+					return result, failure(ErrNotStarted, fmt.Sprintf("Computer %s never started: the computer stayed busy with other operations for its whole timeout, so nothing ran. It is safe to retry, with a longer timeout or after the running command ends. See %s", kind, s.viewer))
+				}
 				return result, failure(ErrTimeout, fmt.Sprintf("Computer %s timed out; termination was confirmed. See %s", kind, s.viewer))
 			case "unknown":
 				return result, failure(ErrActionUncertain, fmt.Sprintf("Computer %s outcome is unconfirmed. Verify will not repeat it. Inspect operation %s at %s", kind, operationID, s.viewer))
@@ -1080,10 +1092,14 @@ func decodeExec(result computerResult) (ExecResult, error) {
 		return ExecResult{}, err
 	}
 	stderr, err := decodeComputerBytes(result.Stderr, maxComputerOutput)
-	if err != nil || len(stdout)+len(stderr) > maxComputerOutput {
+	if err != nil || len(stdout)+len(stderr) > maxComputerOutput || (result.StdoutBytes != nil && *result.StdoutBytes < 0) || (result.StderrBytes != nil && *result.StderrBytes < 0) {
 		return ExecResult{}, invalidComputerResponse()
 	}
-	return ExecResult{ExitCode: *result.ExitCode, Stdout: computerText(stdout), Stderr: computerText(stderr)}, nil
+	truncated := len(stdout)+len(stderr) == maxComputerOutput
+	if result.Truncated != nil {
+		truncated = *result.Truncated
+	}
+	return ExecResult{ExitCode: *result.ExitCode, Stdout: computerText(stdout), Stderr: computerText(stderr), OutputTruncated: truncated, StdoutByteCount: result.StdoutBytes, StderrByteCount: result.StderrBytes}, nil
 }
 
 func computerText(data []byte) string {

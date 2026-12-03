@@ -1029,8 +1029,17 @@ class ComputerSession(Session):
                                 f"Computer {kind} timed out; termination is unconfirmed. "
                                 f"Verify will not repeat it. See {self.viewer_url}",
                             )
-                        if termination != "confirmed":
+                        queued = execution.get("queued")
+                        if termination != "confirmed" or not isinstance(queued, (bool, type(None))):
                             raise _invalid()
+                        if queued:
+                            raise VerifyError(
+                                "NOT_STARTED",
+                                f"Computer {kind} never started: the computer stayed busy with "
+                                "other operations for its whole timeout, so nothing ran. It is "
+                                "safe to retry, with a longer timeout or after the running "
+                                f"command ends. See {self.viewer_url}",
+                            )
                         raise VerifyError(
                             "TIMEOUT",
                             f"Computer {kind} timed out; termination was confirmed. "
@@ -1065,10 +1074,20 @@ class ComputerSession(Session):
         stderr = decode_bytes(result.get("stderr", ""), _MAX_OUTPUT)
         if len(stdout) + len(stderr) > _MAX_OUTPUT:
             raise _invalid()
+        truncated = result.get("output_truncated")
+        if truncated is None:
+            truncated = len(stdout) + len(stderr) == _MAX_OUTPUT
+        if not isinstance(truncated, bool):
+            raise _invalid()
+        stdout_count = result.get("stdout_byte_count")
+        stderr_count = result.get("stderr_byte_count")
         return ExecResult(
             exit_code,
             stdout.decode("utf-8", errors="replace"),
             stderr.decode("utf-8", errors="replace"),
+            truncated,
+            None if stdout_count is None else _integer(stdout_count, 0, 2**53 - 1),
+            None if stderr_count is None else _integer(stderr_count, 0, 2**53 - 1),
         )
 
     def exec(

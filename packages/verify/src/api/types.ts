@@ -214,6 +214,9 @@ export interface ComputerExecResult {
   exit_code: number;
   stdout?: string;
   stderr?: string;
+  output_truncated?: boolean | null;
+  stdout_byte_count?: number | null;
+  stderr_byte_count?: number | null;
 }
 
 export type ComputerResult =
@@ -227,7 +230,7 @@ export type ComputerResult =
 export type ComputerExecution =
   | { outcome: 'succeeded'; result: ComputerResult }
   | { outcome: 'failed'; error_code: 'not_found' | 'access_denied' | 'exec_nonzero'; result?: ComputerExecResult | null }
-  | { outcome: 'timed_out'; error_code: 'timed_out'; termination: 'confirmed' | 'unknown'; observed_exit_code?: number | null }
+  | { outcome: 'timed_out'; error_code: 'timed_out'; termination: 'confirmed' | 'unknown'; observed_exit_code?: number | null; queued?: boolean | null }
   | { outcome: 'unknown'; error_code: string; termination: 'confirmed' | 'unknown' };
 
 export interface ComputerCommandResponse {

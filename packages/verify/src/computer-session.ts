@@ -472,7 +472,17 @@ export class ComputerSession implements Session {
     const stdout = decodeBytes(result.stdout ?? '', MAX_OUTPUT_BYTES);
     const stderr = decodeBytes(result.stderr ?? '', MAX_OUTPUT_BYTES);
     if (stdout.length + stderr.length > MAX_OUTPUT_BYTES) throw invalidResponse();
-    return { exitCode: result.exit_code, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8') };
+    const outputTruncated = result.output_truncated ?? stdout.length + stderr.length === MAX_OUTPUT_BYTES;
+    const counts = [result.stdout_byte_count, result.stderr_byte_count];
+    if (typeof outputTruncated !== 'boolean' || counts.some((count) => count != null && (!Number.isSafeInteger(count) || count < 0))) throw invalidResponse();
+    return {
+      exitCode: result.exit_code,
+      stdout: stdout.toString('utf8'),
+      stderr: stderr.toString('utf8'),
+      outputTruncated,
+      ...(result.stdout_byte_count != null ? { stdoutByteCount: result.stdout_byte_count } : {}),
+      ...(result.stderr_byte_count != null ? { stderrByteCount: result.stderr_byte_count } : {}),
+    };
   }
 
   async readFile(path: string, options: OperationOptions = {}): Promise<Buffer> {
@@ -602,7 +612,8 @@ export class ComputerSession implements Session {
           }
           if (execution.outcome === 'timed_out') {
             if (execution.termination === 'unknown') throw new VerifyError('ACTION_UNCERTAIN', `Computer ${command.kind} timed out; termination is unconfirmed. Verify will not repeat it. See ${this.viewerUrl}`);
-            if (execution.termination !== 'confirmed') throw invalidResponse();
+            if (execution.termination !== 'confirmed' || (execution.queued != null && typeof execution.queued !== 'boolean')) throw invalidResponse();
+            if (execution.queued) throw new VerifyError('NOT_STARTED', `Computer ${command.kind} never started: the computer stayed busy with other operations for its whole timeout, so nothing ran. It is safe to retry, with a longer timeout or after the running command ends. See ${this.viewerUrl}`);
             throw new VerifyError('TIMEOUT', `Computer ${command.kind} timed out; termination was confirmed. See ${this.viewerUrl}`);
           }
           if (execution.outcome !== 'unknown') throw invalidResponse();
