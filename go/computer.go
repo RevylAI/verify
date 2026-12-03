@@ -1293,6 +1293,12 @@ func (s *Session) downloadComputerFile(ctx context.Context, path string, options
 	}
 	defer cancel()
 	r, err := s.computerRequestTimeout(ctx, "POST", "/files/downloads", map[string]any{"path_b64": base64.URLEncoding.EncodeToString([]byte(path))}, computerObservationTimeout)
+	if errors.Is(err, ErrActionUncertain) {
+		if ctx.Err() != nil {
+			return nil, s.readStoppedWaiting(ctx.Err())
+		}
+		return nil, &Error{Code: ErrAPI, Message: "Revyl's answer to starting the download never arrived; reading changes nothing in the computer, so it is safe to try again. See " + s.viewer, Cause: err}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1332,11 +1338,11 @@ func (s *Session) awaitComputerTransfer(ctx context.Context, direction string, r
 		if err == nil {
 			transfer, err = parseComputerTransfer(r, direction, transfer.TransferID)
 		}
+		if err != nil && direction == "upload" {
+			return transfer, &Error{Code: ErrActionUncertain, Message: "The upload was still being written into the computer when WriteFile lost track of it, so the file may still change. Verify will not repeat it; check the file with Stat before you do. See " + s.viewer, Cause: err}
+		}
 		if err != nil && ctx.Err() != nil {
-			if direction == "upload" {
-				return transfer, &Error{Code: ErrActionUncertain, Message: "The upload was still being written into the computer when WriteFile stopped waiting, so the file may still change. Verify will not repeat it; check the file with Stat before you do. See " + s.viewer, Cause: ctx.Err()}
-			}
-			return transfer, &Error{Code: ErrTimeout, Message: "The file was still being copied out of the computer when ReadFile stopped waiting; nothing in the computer changed. Pass a larger Timeout. See " + s.viewer, Cause: ctx.Err()}
+			return transfer, s.readStoppedWaiting(ctx.Err())
 		}
 	}
 	if err != nil || transfer.State != "failed" {
@@ -1353,6 +1359,10 @@ func (s *Session) awaitComputerTransfer(ctx context.Context, direction string, r
 		mapped.code, mapped.why = ErrAPI, "nothing in the computer changed; it is safe to try again"
 	}
 	return transfer, failure(mapped.code, fmt.Sprintf("Computer file %s failed (%s): %s. See %s", direction, code, mapped.why, s.viewer))
+}
+
+func (s *Session) readStoppedWaiting(cause error) error {
+	return &Error{Code: ErrTimeout, Message: "The file was still being copied out of the computer when ReadFile stopped waiting; nothing in the computer changed. Pass a larger Timeout. See " + s.viewer, Cause: cause}
 }
 
 func parseComputerTransfer(r response, direction, transferID string) (computerTransfer, error) {

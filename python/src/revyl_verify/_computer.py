@@ -1237,9 +1237,20 @@ class ComputerSession(Session):
 
     def _download(self, path: str, timeout: float | None) -> bytes:
         deadline = self._transfer_deadline(timeout)
-        created = self._request(
-            "POST", "/files/downloads", {"path_b64": _wire_text(path)}, deadline
-        )
+        try:
+            created = self._request(
+                "POST", "/files/downloads", {"path_b64": _wire_text(path)}, deadline
+            )
+        except VerifyError as error:
+            if error.code != "ACTION_UNCERTAIN":
+                raise
+            if deadline.expired():
+                raise self._read_stopped_waiting() from None
+            raise VerifyError(
+                "API_ERROR",
+                "Revyl's answer to starting the download never arrived; reading changes nothing "
+                f"in the computer, so it is safe to try again. See {self.viewer_url}",
+            ) from None
         transfer = self._await_transfer("download", created, deadline)
         try:
             size = _integer(transfer.get("size_bytes"), 0, _MAX_TRANSFER)
@@ -1287,21 +1298,16 @@ class ComputerSession(Session):
                     str(transfer["transfer_id"]),
                 )
             except VerifyError:
-                if not deadline.expired():
-                    raise
                 if direction == "upload":
                     raise VerifyError(
                         "ACTION_UNCERTAIN",
                         "The upload was still being written into the computer when write_file() "
-                        "stopped waiting, so the file may still change. Verify will not repeat "
+                        "lost track of it, so the file may still change. Verify will not repeat "
                         f"it; check the file with stat() before you do. See {self.viewer_url}",
                     ) from None
-                raise VerifyError(
-                    "TIMEOUT",
-                    "The file was still being copied out of the computer when read_file() "
-                    "stopped waiting; nothing in the computer changed. Pass a larger timeout. "
-                    f"See {self.viewer_url}",
-                ) from None
+                if not deadline.expired():
+                    raise
+                raise self._read_stopped_waiting() from None
         if transfer.get("state") == "failed":
             error_code = transfer.get("error_code")
             code = error_code if isinstance(error_code, str) else "unknown"
@@ -1315,6 +1321,14 @@ class ComputerSession(Session):
                 f"Computer file {direction} failed ({code}): {why}. See {self.viewer_url}",
             )
         return transfer
+
+    def _read_stopped_waiting(self) -> VerifyError:
+        return VerifyError(
+            "TIMEOUT",
+            "The file was still being copied out of the computer when read_file() stopped "
+            "waiting; nothing in the computer changed. Pass a larger timeout. "
+            f"See {self.viewer_url}",
+        )
 
     def _transfer_deadline(self, timeout: float | None) -> Deadline:
         return self._observation_deadline(

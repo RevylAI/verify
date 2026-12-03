@@ -391,6 +391,7 @@ class ComputerTests(unittest.TestCase):
         upload: dict[str, Json] | None = None,
         download: dict[str, Json] | None = None,
         missing: bool = False,
+        unobserved: bool = False,
     ) -> None:
         storage = f"http://127.0.0.1:{self.api.server.server_port}/storage"
         results: dict[str, dict[str, Json]] = {
@@ -406,6 +407,11 @@ class ComputerTests(unittest.TestCase):
             suffix = path.removeprefix(f"/api/v1/computer-runs/{self.api.id}")
             if missing and suffix in ("/files/uploads", "/files/downloads"):
                 return 404, {"detail": "Not Found"}
+            if unobserved and (
+                (method == "GET" and suffix == f"/files/uploads/{TRANSFER_ID}")
+                or (method == "POST" and suffix == "/files/downloads")
+            ):
+                return 503, {"detail": "evidence_unavailable"}
             if suffix == "/operations":
                 request = obj(body)
                 command = obj(request["command"])
@@ -493,11 +499,18 @@ class ComputerTests(unittest.TestCase):
             ("read", "not_found", "NOT_FOUND", None),
             ("write", "Not Found", "NOT_AVAILABLE_ON_PLATFORM", "file_transfer_unsupported"),
             ("read", "Not Found", "NOT_AVAILABLE_ON_PLATFORM", "file_transfer_unsupported"),
+            ("write", "unobserved", "ACTION_UNCERTAIN", None),
+            ("read", "unobserved", "API_ERROR", None),
         ]
         for call, failure, code, reason in cases:
             with self.subTest(call=call, failure=failure):
                 failed: dict[str, Json] = {"state": "failed", "error_code": failure}
-                self.serve_transfers(failed, failed, missing=failure == "Not Found")
+                self.serve_transfers(
+                    failed,
+                    failed,
+                    missing=failure == "Not Found",
+                    unobserved=failure == "unobserved",
+                )
                 self.api.storage_authorization.clear()
                 session = self.start()
                 with patch.object(Deadline, "pause"):

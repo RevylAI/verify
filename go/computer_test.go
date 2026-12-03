@@ -1765,6 +1765,8 @@ func newTransferFake(t *testing.T, storage *storageFake, settled map[string]any,
 		switch {
 		case missing && r.Method == "POST" && (strings.HasSuffix(path, "/files/uploads") || strings.HasSuffix(path, "/files/downloads")):
 			writeJSON(w, 404, map[string]any{"detail": "Not Found"})
+		case settled["error_code"] == "unobserved" && ((r.Method == "GET" && strings.HasSuffix(path, "/files/uploads/"+transferID)) || (r.Method == "POST" && strings.HasSuffix(path, "/files/downloads"))):
+			writeJSON(w, 503, map[string]any{"detail": "evidence_unavailable"})
 		case strings.HasSuffix(path, "/operations"):
 			kind := body["command"].(map[string]any)["kind"].(string)
 			result := map[string]any{"kind": kind}
@@ -1869,6 +1871,8 @@ func TestComputerLargeTransferFailuresAndOldBackendsMapToTypedErrors(t *testing.
 		{"read", "not_found", verify.ErrNotFound, ""},
 		{"write", "Not Found", verify.ErrNotAvailableOnPlatform, verify.ReasonFileTransferUnsupported},
 		{"read", "Not Found", verify.ErrNotAvailableOnPlatform, verify.ReasonFileTransferUnsupported},
+		{"write", "unobserved", verify.ErrActionUncertain, ""},
+		{"read", "unobserved", verify.ErrAPI, ""},
 	} {
 		t.Run(tc.call+"/"+tc.failure, func(t *testing.T) {
 			storage := newStorageFake(t, nil)

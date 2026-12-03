@@ -516,7 +516,14 @@ export class ComputerSession implements Session {
 
   private async download(path: string, options: OperationOptions): Promise<Buffer> {
     const signal = this.transferSignal(options);
-    const transfer = await this.awaitTransfer('download', await this.request('POST', '/files/downloads', { path_b64: encodeWireText(path) }, signal), signal);
+    let created: RawResponse;
+    try {
+      created = await this.request('POST', '/files/downloads', { path_b64: encodeWireText(path) }, signal);
+    } catch (error) {
+      if (!isVerifyError(error) || error.code !== 'ACTION_UNCERTAIN') throw error;
+      throw signal.aborted ? this.readStoppedWaiting(error) : new VerifyError('API_ERROR', `Revyl's answer to starting the download never arrived; reading changes nothing in the computer, so it is safe to try again. See ${this.viewerUrl}`, { cause: error });
+    }
+    const transfer = await this.awaitTransfer('download', created, signal);
     try {
       if (!Number.isSafeInteger(transfer.size_bytes)) throw invalidResponse();
       const response = await this.client.storage('GET', storageUrl(transfer.download_url), undefined, signal);
@@ -537,10 +544,9 @@ export class ComputerSession implements Session {
         await delay(TRANSFER_POLL_MS, undefined, { signal });
         transfer = parseTransfer(await this.request('GET', `/files/${direction}s/${transfer.transfer_id}`, undefined, signal), direction, transfer.transfer_id);
       } catch (error) {
+        if (direction === 'upload') throw new VerifyError('ACTION_UNCERTAIN', `The upload was still being written into the computer when writeFile() lost track of it, so the file may still change. Verify will not repeat it; check the file with stat() before you do. See ${this.viewerUrl}`, { cause: error });
         if (!signal.aborted) throw error;
-        throw direction === 'upload'
-          ? new VerifyError('ACTION_UNCERTAIN', `The upload was still being written into the computer when writeFile() stopped waiting, so the file may still change. Verify will not repeat it; check the file with stat() before you do. See ${this.viewerUrl}`, { cause: error })
-          : new VerifyError('TIMEOUT', `The file was still being copied out of the computer when readFile() stopped waiting; nothing in the computer changed. Pass a larger timeout. See ${this.viewerUrl}`, { cause: error });
+        throw this.readStoppedWaiting(error);
       }
     }
     if (transfer.state === 'failed') {
@@ -549,6 +555,10 @@ export class ComputerSession implements Session {
       throw new VerifyError(verifyCode, `Computer file ${direction} failed (${code}): ${why}. See ${this.viewerUrl}`);
     }
     return transfer;
+  }
+
+  private readStoppedWaiting(cause: unknown): VerifyError {
+    return new VerifyError('TIMEOUT', `The file was still being copied out of the computer when readFile() stopped waiting; nothing in the computer changed. Pass a larger timeout. See ${this.viewerUrl}`, { cause });
   }
 
   private transferSignal(options: OperationOptions): AbortSignal {

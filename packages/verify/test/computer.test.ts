@@ -769,13 +769,17 @@ describe('computer file transfers', () => {
     ['read', 'a download of a missing file', 'not_found', 'NOT_FOUND', undefined],
     ['write', 'a backend without the transfer API', 'Not Found', 'NOT_AVAILABLE_ON_PLATFORM', 'file_transfer_unsupported'],
     ['read', 'a backend without the transfer API', 'Not Found', 'NOT_AVAILABLE_ON_PLATFORM', 'file_transfer_unsupported'],
+    ['write', 'a status read that keeps failing after the commit', 'unobserved', 'ACTION_UNCERTAIN', undefined],
+    ['read', 'a download start whose answer is lost', 'unobserved', 'API_ERROR', undefined],
   ])('maps a large %s with %s (%s) to %s', async (call, _name, failure, code, reason) => {
     vi.mocked(delay).mockResolvedValue(undefined);
     let fake = call === 'write' ? uploads(fakeMac(), { state: 'failed', error_code: failure }) : downloads(fakeMac(), Buffer.alloc(0), { state: 'failed', error_code: failure });
     if (failure === 'Not Found') fake = fake.on('POST', /\/files\/(uploads|downloads)$/, () => json({ detail: 'Not Found' }, 404));
+    if (failure === 'unobserved') fake = fake.on('GET', /\/files\/uploads\/[^/]+$/, () => json({ detail: 'evidence_unavailable' }, 503)).on('POST', /\/files\/downloads$/, () => json({ detail: 'evidence_unavailable' }, 503));
     const session = await start(fake);
     const pending = call === 'write' ? session.writeFile('big.bin', Buffer.alloc(65_537)) : session.readFile('big.bin');
     await expect(pending).rejects.toMatchObject({ code, reason });
     expect(fake.calls('PUT', /./)).toHaveLength(failure === 'Not Found' || call === 'read' ? 0 : 1);
+    if (failure === 'unobserved') expect(fake.calls('POST', call === 'write' ? /\/commit$/ : /\/files\/downloads$/)).toHaveLength(1);
   });
 });

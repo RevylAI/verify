@@ -67,7 +67,7 @@ A large write replaces the file only once every byte has arrived and its size ma
 | More than 1 GiB (`too_large`) | `INVALID_ARGUMENT` |
 | Storage refused or was unreachable, or the size didn't match (`transfer_failed`, `size_mismatch`); the file is unchanged, so it's safe to try again | `API_ERROR` |
 | The copy inside the computer took over 5 minutes (`timed_out`), or a read stopped waiting | `TIMEOUT` |
-| A write stopped waiting while the computer was still copying, or its outcome is unknown; check the file before you write it again | `ACTION_UNCERTAIN` |
+| A write lost track of the copy after Revyl accepted it (it stopped waiting, or reading the transfer's status failed), or its outcome is unknown; check the file before you write it again | `ACTION_UNCERTAIN` |
 | The Revyl backend has no file transfer API; nothing was transferred, and data within 64 KiB written or 1 MiB read still works | `NOT_AVAILABLE_ON_PLATFORM`, reason `file_transfer_unsupported` |
 
 ### Timeouts and lifetime
