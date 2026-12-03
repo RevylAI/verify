@@ -119,8 +119,9 @@ class PersistentComputerSession(ComputerSession):
                 super().close()
                 self._await_saved()
             except VerifyError as error:
-                self._save_error = error
-                self._save_settled = True
+                if error.code != "RELEASE_PENDING":
+                    self._save_error = error
+                    self._save_settled = True
                 raise
             self._save_settled = True
 

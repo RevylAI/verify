@@ -68,6 +68,8 @@ _CHILD_CLEANUP_SECONDS = 5.0
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _STATES = ("starting", "active", "closing", "stopped", "failed", "owner_lost")
 _TERMINAL = ("stopped", "failed", "owner_lost")
+_RELEASE_SETTLE_SECONDS: float = 60.0
+_RELEASE_POLL_SECONDS: float = 1.0
 _ERRORS = {
     "computer_not_enabled",
     "run_closed",
@@ -852,6 +854,38 @@ class ComputerSession(Session):
                 raise starting from None
             self._assert_computer_open()
 
+    def _stop_and_settle_release(self) -> None:
+        report = self._report(self._request("POST", "/stop", None, Deadline(310)))
+        settle_until = time.monotonic() + _RELEASE_SETTLE_SECONDS
+        while self._release_settling(report) and time.monotonic() < settle_until:
+            time.sleep(_RELEASE_POLL_SECONDS)
+            report = self._report(self._request("GET", "/report", None, Deadline(30)))
+        if self._release_settling(report):
+            raise VerifyError(
+                "RELEASE_PENDING",
+                "The computer is stopped, but its Mac hasn't confirmed the cleanup yet; Revyl "
+                "keeps retrying it until the computer's lifetime ends. Call close() again to "
+                f"check. See {self.viewer_url}",
+            )
+        if report.get("release") != "confirmed":
+            raise VerifyError(
+                "ACTION_UNCERTAIN",
+                "Computer stop was requested, but physical release is unconfirmed. "
+                f"Inspect {self.viewer_url}",
+            )
+        if report["state"] not in _TERMINAL:
+            raise _invalid()
+
+    def _release_settling(self, report: dict[str, Json]) -> bool:
+        with self._lock:
+            expires_at = self._expires_at
+        return (
+            report["state"] == "stopped"
+            and report.get("release") == "unknown"
+            and expires_at is not None
+            and datetime.now(timezone.utc) < expires_at
+        )
+
     def _report(self, response: Response) -> dict[str, Json]:
         raw = obj(response.json())
         if raw.get("computer_session_id") != self.id or raw.get("state") not in _STATES:
@@ -1628,10 +1662,23 @@ class ComputerSession(Session):
     def close(self) -> None:
         with self._close_lock:
             with self._lock:
-                if self._closed:
-                    if self._close_error is not None:
-                        raise self._close_error
+                closed, close_error = self._closed, self._close_error
+            if closed:
+                if close_error is None:
                     return
+                if close_error.code != "RELEASE_PENDING":
+                    raise close_error
+                try:
+                    self._stop_and_settle_release()
+                except VerifyError as error:
+                    with self._lock:
+                        self._close_error = error
+                    raise
+                with self._lock:
+                    self._close_error = None
+                self._cleanup_status = "confirmed"
+                self._log("physical release confirmed")
+                return
             interrupted: BaseException | None = None
             child_cleanup_failed = False
             try:
@@ -1685,15 +1732,7 @@ class ComputerSession(Session):
                     self._cleanup_status = "not_required"
                     self._log("detached; computer left running")
                     return
-                report = self._report(self._request("POST", "/stop", None, Deadline(310)))
-                if report.get("release") != "confirmed":
-                    raise VerifyError(
-                        "ACTION_UNCERTAIN",
-                        "Computer stop was requested, but physical release is unconfirmed. "
-                        f"Inspect {self.viewer_url}",
-                    )
-                if report["state"] not in _TERMINAL:
-                    raise _invalid()
+                self._stop_and_settle_release()
                 self._cleanup_status = "confirmed"
                 self._log("physical release confirmed")
             except VerifyError as error:

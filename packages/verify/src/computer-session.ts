@@ -28,6 +28,8 @@ const REFUSAL_NEXT_STEPS = {
   SESSION_BUSY: 'The computer is busy with other work; try again once it finishes.',
   API_ERROR: 'Try again; if it keeps failing, send this message to support@revyl.ai.',
 } satisfies Partial<Record<VerifyErrorCode, string>>;
+const RELEASE_SETTLE_MS = 60_000;
+const RELEASE_POLL_MS = 1_000;
 const RECORDING_WAIT_MS = 900_000;
 const RECORDING_POLL_MS = 5_000;
 const COMPUTER_CONTROL_CHARACTER = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
@@ -521,7 +523,16 @@ export class ComputerSession implements Session {
           this.log('detached; computer left running');
           return;
         }
-        const report = this.parseReport(await this.request('POST', '/stop', undefined, AbortSignal.timeout(310_000)));
+        let report = this.parseReport(await this.request('POST', '/stop', undefined, AbortSignal.timeout(310_000)));
+        const settleDeadline = Date.now() + RELEASE_SETTLE_MS;
+        while (this.releaseSettling(report) && Date.now() < settleDeadline) {
+          await delay(RELEASE_POLL_MS);
+          report = this.parseReport(await this.request('GET', '/report', undefined, AbortSignal.timeout(30_000)));
+        }
+        if (this.releaseSettling(report)) {
+          this.closePromise = undefined;
+          throw new VerifyError('RELEASE_PENDING', `The computer is stopped, but its Mac hasn't confirmed the cleanup yet; Revyl keeps retrying it until the computer's lifetime ends. Call close() again to check. See ${this.viewerUrl}`);
+        }
         if (report.release !== 'confirmed') {
           throw new VerifyError('ACTION_UNCERTAIN', `Computer stop was requested, but physical release is unconfirmed. Inspect ${this.viewerUrl}`);
         }
@@ -545,6 +556,10 @@ export class ComputerSession implements Session {
 
   [Symbol.asyncDispose](): Promise<void> {
     return this.close();
+  }
+
+  private releaseSettling(report: ComputerReport): boolean {
+    return report.state === 'stopped' && report.release === 'unknown' && this.expiresAtMs !== undefined && Date.now() < this.expiresAtMs;
   }
 
   private async operation(command: ComputerCommand, allowNonzero = false): Promise<ComputerResult> {
