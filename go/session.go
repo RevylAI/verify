@@ -77,6 +77,7 @@ type Session struct {
 	stepRunning              bool
 	closeDone                chan struct{}
 	closeErr                 error
+	computerReleased         bool
 	releaseRetry             chan struct{}
 	lifetime                 context.Context
 	stopLifetime             context.CancelFunc
@@ -716,8 +717,10 @@ func (s *Session) Close(ctx context.Context) error {
 		s.stopLifetime()
 		childErr := s.closeChildren(ctx)
 		err := childErr
+		released := false
 		if !s.leaveComputerRunning {
 			err = s.closeComputer(ctx)
+			released = err == nil
 			if err == nil && s.persistentName != "" {
 				err = s.awaitPersistentSave(ctx)
 			}
@@ -730,7 +733,7 @@ func (s *Session) Close(ctx context.Context) error {
 			s.logLine("detached; computer left running")
 		}
 		s.mu.Lock()
-		s.closeErr = err
+		s.closeErr, s.computerReleased = err, released
 		close(s.closeDone)
 		s.mu.Unlock()
 		return err

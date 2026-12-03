@@ -589,7 +589,12 @@ export class ComputerSession implements Session {
       const { path, ...fields } = command;
       wireCommand = { ...fields, path_b64: encodeWireText(path) };
     }
-    let response = await this.request('POST', '/operations', { computer_session_id: this.id, request_id: requestId, command: wireCommand }, this.observationSignal(310_000));
+    let response: RawResponse;
+    try {
+      response = await this.request('POST', '/operations', { computer_session_id: this.id, request_id: requestId, command: wireCommand }, this.observationSignal(310_000));
+    } catch (error) {
+      throw isVerifyError(error) && error.code === 'ACTION_UNCERTAIN' ? await this.closedByClose(error) : error;
+    }
     const signal = this.observationSignal(310_000);
     try {
       for (;;) {
@@ -624,9 +629,20 @@ export class ComputerSession implements Session {
         response = await this.request('GET', `/operations/${operationId}`, undefined, signal);
       }
     } catch (error) {
-      if (signal.aborted) throw new VerifyError('ACTION_UNCERTAIN', `Computer operation ${operationId} stopped being observed; its outcome is unconfirmed. See ${this.viewerUrl}`);
+      if (signal.aborted) throw await this.closedByClose(new VerifyError('ACTION_UNCERTAIN', `Computer operation ${operationId} stopped being observed; its outcome is unconfirmed. See ${this.viewerUrl}`));
       throw error;
     }
+  }
+
+  private async closedByClose(interrupted: VerifyError): Promise<VerifyError> {
+    const closed = this.closing && this.stopOnClose ? this.closePromise : undefined;
+    if (!closed) return interrupted;
+    try {
+      await closed;
+    } catch {
+      return interrupted;
+    }
+    return new VerifyError('SESSION_ENDED', `The computer was closed by close(), so the command was stopped: Revyl confirmed the computer's stop and release. See ${this.viewerUrl}`);
   }
 
   protected async request(method: 'GET' | 'POST', suffix: string, body: unknown, callSignal: AbortSignal, timeoutMs?: number): Promise<RawResponse> {

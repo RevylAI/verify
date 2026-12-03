@@ -960,43 +960,57 @@ func TestComputerCloseReleaseAndInflightCancellation(t *testing.T) {
 			}
 		})
 	}
-	t.Run("inflight", func(t *testing.T) {
-		started := make(chan struct{})
-		aborted := make(chan struct{})
-		f := newComputerFake(t, func(_ *fakeRevyl, _ http.ResponseWriter, r *http.Request, _ map[string]any) bool {
-			if !strings.HasSuffix(r.URL.Path, "/operations") {
-				return false
+	for release, code := range map[string]verify.Code{"confirmed": verify.ErrSessionEnded, "pending": verify.ErrActionUncertain} {
+		t.Run("inflight-"+release, func(t *testing.T) {
+			started := make(chan struct{})
+			aborted := make(chan struct{})
+			f := newComputerFake(t, func(_ *fakeRevyl, w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+				if strings.HasSuffix(r.URL.Path, "/stop") {
+					id := strings.Split(strings.TrimPrefix(r.URL.Path, computerPath+"/"), "/")[0]
+					writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "stopped", "release": release})
+					return true
+				}
+				if !strings.HasSuffix(r.URL.Path, "/operations") {
+					return false
+				}
+				close(started)
+				<-r.Context().Done()
+				close(aborted)
+				return true
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			s, err := verify.Open(ctx, verify.Target{Platform: verify.Mac}, verify.OpenOptions{BackendURL: f.server.URL})
+			if err != nil {
+				t.Fatal(err)
 			}
-			close(started)
-			<-r.Context().Done()
-			close(aborted)
-			return true
+			done := make(chan error, 1)
+			go func() { _, err := s.Exec(ctx, []string{"sleep", "10"}); done <- err }()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("operation did not start")
+			}
+			closeErr := s.Close(ctx)
+			if (closeErr == nil) != (code == verify.ErrSessionEnded) {
+				t.Fatalf("close = %v", closeErr)
+			}
+			select {
+			case err := <-done:
+				requireCode(t, err, code)
+				if strings.Contains(err.Error(), "closed by Close") != (code == verify.ErrSessionEnded) {
+					t.Fatalf("message = %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("close did not cancel inflight operation")
+			}
+			select {
+			case <-aborted:
+			case <-ctx.Done():
+				t.Fatal("inflight HTTP request remained open")
+			}
 		})
-		s := f.open(verify.Target{Platform: verify.Mac})
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		done := make(chan error, 1)
-		go func() { _, err := s.Exec(ctx, []string{"sleep", "10"}); done <- err }()
-		select {
-		case <-started:
-		case <-ctx.Done():
-			t.Fatal("operation did not start")
-		}
-		if err := s.Close(ctx); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err := <-done:
-			requireCode(t, err, verify.ErrActionUncertain)
-		case <-ctx.Done():
-			t.Fatal("close did not cancel inflight operation")
-		}
-		select {
-		case <-aborted:
-		case <-ctx.Done():
-			t.Fatal("inflight HTTP request remained open")
-		}
-	})
+	}
 }
 
 func TestComputerTransportFailureAndContextUncertainty(t *testing.T) {
@@ -1023,6 +1037,9 @@ func TestComputerTransportFailureAndContextUncertainty(t *testing.T) {
 			defer cancel()
 			_, err := s.Exec(ctx, []string{"true"})
 			requireCode(t, err, verify.ErrActionUncertain)
+			if strings.Contains(err.Error(), "may still be running") != (mode == "context") {
+				t.Fatalf("message = %v", err)
+			}
 			if len(f.calls("POST", computerPath+"/"+s.ID()+"/operations")) != 1 {
 				t.Fatal("uncertain mutation replayed")
 			}

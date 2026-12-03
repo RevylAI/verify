@@ -952,6 +952,32 @@ func computerOperationID(sessionID, requestID string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// interruptedOperation explains an operation that stopped being observed: a Close that confirmed the stop
+// ended its command, while the caller's ctx ending leaves the command possibly running.
+func (s *Session) interruptedOperation(ctx context.Context, operationID string, interrupted error) error {
+	if ctx.Err() != nil {
+		return &Error{Code: ErrActionUncertain, Message: fmt.Sprintf("Verify stopped waiting for computer operation %s because ctx ended (%v); the command may still be running in the computer. Call Processes to find it and Terminate to stop it. See %s", operationID, ctx.Err(), s.viewer), Cause: ctx.Err()}
+	}
+	s.mu.Lock()
+	done := s.closeDone
+	s.mu.Unlock()
+	if done == nil {
+		return interrupted
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return interrupted
+	}
+	s.mu.Lock()
+	released := s.computerReleased
+	s.mu.Unlock()
+	if !released {
+		return interrupted
+	}
+	return failure(ErrSessionEnded, "The computer was closed by Close, so the command was stopped: Revyl confirmed the computer's stop and release. See "+s.viewer)
+}
+
 func (s *Session) computerOperation(ctx context.Context, command map[string]any, allowNonzero bool) (result computerResult, err error) {
 	if err := s.assertComputerOpen(); err != nil {
 		return result, err
@@ -979,13 +1005,17 @@ func (s *Session) computerOperation(ctx context.Context, command map[string]any,
 	r, err := s.computerRequest(postCtx, "POST", "/operations", map[string]any{"computer_session_id": s.id, "request_id": requestID, "command": wireCommand})
 	cancelPost()
 	if err != nil {
+		if errors.Is(err, ErrActionUncertain) {
+			err = s.interruptedOperation(ctx, operationID, err)
+		}
 		return result, err
 	}
+	callerCtx := ctx
 	ctx, cancel := s.observationContext(ctx)
 	defer cancel()
 	defer func() {
 		if err != nil && ctx.Err() != nil {
-			err = &Error{Code: ErrActionUncertain, Message: fmt.Sprintf("Computer operation %s stopped being observed; its outcome is unconfirmed. See %s", operationID, s.viewer), Cause: ctx.Err()}
+			err = s.interruptedOperation(callerCtx, operationID, &Error{Code: ErrActionUncertain, Message: fmt.Sprintf("Computer operation %s stopped being observed; its outcome is unconfirmed. See %s", operationID, s.viewer), Cause: ctx.Err()})
 		}
 	}()
 	for {
