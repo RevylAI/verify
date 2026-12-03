@@ -2,11 +2,11 @@
 
 ## Verify plugin 1.3.0
 
-The plugin ships from this repository's `main` branch, not in the npm package, and `init` still writes only the `revyl-verify` skill, which covers every platform.
+The plugin ships from this repository's `main` branch, not in the npm package, and `init` still writes only the `revyl-verify` skill.
 
-- Six task skills sit beside `revyl-verify`: `revyl-verify-ios-android`, `revyl-verify-web` (a URL, or Playwright over CDP), `revyl-verify-signed-in` (session profiles), `revyl-verify-mac` (Safari, desktop apps and apps inside a cloud Mac), `revyl-verify-ci` and `revyl-verify-report` (read and triage a finished run with `verify report`). Each has a script that runs as written, links its guide on docs.revyl.com, and ends in one verdict: pass when every check passed, fail when a check about the change came out false, and inconclusive when anything else stopped the run.
+- New `verify` skill: run `/verify` and your agent checks the current change end to end. It reads the diff to see what changed (an iOS or Android app, a website, a signed-in flow, or an app or tool that runs on a Mac), picks the platform, writes and runs one script, and ends with one verdict, pass, fail or inconclusive, with the session link and what was checked. On a fail or inconclusive it reads the session with `verify report`. Each platform links its guide on docs.revyl.com.
 - `revyl-verify` describes how a failure prints as it does in 0.9.1: after `close()` in `finally`, Node prints the `VerifyError` with its `code` below; a `CODE: message` line appears only while a session is still open.
-- `npm run check:links` checks the new skills' links, and the npm package still bundles only `skills/revyl-verify/`.
+- `npm run check:links` checks the new skill's links, and the npm package still bundles only `skills/revyl-verify/`.
 
 ## 0.9.1 (unreleased)
 
