@@ -953,7 +953,7 @@ func (s *Session) interruptedOperation(ctx context.Context, operationID string, 
 	s.mu.Lock()
 	done := s.closeDone
 	s.mu.Unlock()
-	if done == nil || s.leaveComputerRunning {
+	if done == nil {
 		return interrupted
 	}
 	select {
@@ -962,9 +962,9 @@ func (s *Session) interruptedOperation(ctx context.Context, operationID string, 
 		return interrupted
 	}
 	s.mu.Lock()
-	closeErr := s.closeErr
+	released := s.computerReleased
 	s.mu.Unlock()
-	if closeErr != nil {
+	if !released {
 		return interrupted
 	}
 	return failure(ErrSessionEnded, "The computer was closed by Close, so the command was stopped: Revyl confirmed the computer's stop and release. See "+s.viewer)
