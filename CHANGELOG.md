@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2 (unreleased)
+
+- A web session that fails to start names itself once and leaves out the app's host. An inline target used to read `The web web session ended before it was ready (failed): … Couldn't open preview-123.example.com: the site returned 401.. See <link>`; it now reads `The web session ended before it was ready (failed): … Couldn't open the app URL: the site returned 401. See <link>`. A target from `verify.config.ts` keeps its name, as in `The staging web session …`. Revyl's reason in these errors and in a failed session profile no longer repeats `target.app.url`'s host.
+
 ## 0.9.1 (unreleased)
 
 Released together with Python 0.7.1 and Go v0.8.1: the three are the same release, with the same features. It fixes what a pass over every Verify user journey found.

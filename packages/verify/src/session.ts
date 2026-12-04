@@ -292,6 +292,7 @@ export class DeviceSession implements Session {
   /** Every instruction, validation and extract run on this session, in order. */
   readonly steps: StepResult[] = [];
   private workflowRunId: string;
+  private readonly appUrl: string | undefined;
   private closePromise: Promise<void> | undefined;
   private stepRunning = false;
   private parent?: HostingParent;
@@ -314,6 +315,7 @@ export class DeviceSession implements Session {
   ) {
     this.platform = target.platform;
     this.target = target.name;
+    this.appUrl = target.platform === 'web' ? target.app.url : undefined;
     this.id = id;
     this.workflowRunId = workflowRunId;
     this.viewerUrl = sessionViewerUrl(id, undefined, options.appUrl);
@@ -352,7 +354,7 @@ export class DeviceSession implements Session {
       if (response.session_id !== sessionId) {
         throw new VerifyError(
           'SESSION_START_FAILED',
-          `Revyl did not start the ${target.name} web session: ${response.error ?? response.message ?? 'the start was not acknowledged'}`,
+          `Revyl did not start the ${webSessionLabel(target.name)}: ${withoutAppHost(response.error ?? response.message ?? 'the start was not acknowledged', target.app.url)}`,
         );
       }
       const session = new DeviceSession(client, target, sessionId, response.workflow_run_id ?? '', options);
@@ -1221,7 +1223,7 @@ export class DeviceSession implements Session {
       const detail = await this.client.getDeviceSession(this.id, this.readySignal);
       const profile = reportedSessionProfile(detail);
       if (profile?.status !== 'failed' && ENDED_STATUSES.has(detail.status)) {
-        throw new VerifyError('SESSION_START_FAILED', `The ${this.target} session ended before session profile ${this.options.profile?.name} finished (${detail.status}): ${detail.error_message ?? 'no reason given'}. See ${this.viewerUrl}`);
+        throw new VerifyError('SESSION_START_FAILED', `The ${this.target} session ended before session profile ${this.options.profile?.name} finished (${detail.status}): ${sentence(withoutAppHost(detail.error_message ?? 'no reason given', this.appUrl))} See ${this.viewerUrl}`);
       }
       if (this.profileDone(profile, detail.status === 'running')) return;
       await waitBeforeDeadline(deadline, `Session profile ${this.options.profile?.name} did not finish before the ${this.target} session's start timeout. See ${this.viewerUrl}`);
@@ -1237,7 +1239,7 @@ export class DeviceSession implements Session {
       if (ENDED_STATUSES.has(detail.status)) {
         throw new VerifyError(
           'SESSION_START_FAILED',
-          `The ${this.target} web session ended before it was ready (${detail.status}): ${detail.error_message ?? 'no reason given'}. See ${this.viewerUrl}`,
+          `The ${webSessionLabel(this.target)} ended before it was ready (${detail.status}): ${sentence(withoutAppHost(detail.error_message ?? 'no reason given', this.appUrl))} See ${this.viewerUrl}`,
         );
       }
       if (detail.status === 'running' && detail.workflow_run_id) {
@@ -1249,7 +1251,7 @@ export class DeviceSession implements Session {
           throw this.workerError('GET', 'screenshot', response);
         }
       }
-      await waitBeforeDeadline(deadline, `The ${this.target} web session was not ready in time. See ${this.viewerUrl}`);
+      await waitBeforeDeadline(deadline, `The ${webSessionLabel(this.target)} was not ready in time. See ${this.viewerUrl}`);
     }
   }
 
@@ -1340,6 +1342,15 @@ async function waitBeforeDeadline(deadline: number, timeoutMessage: string): Pro
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw new VerifyError('TIMEOUT', timeoutMessage);
   await delay(Math.min(POLL_INTERVAL_MS, remaining));
+}
+
+function webSessionLabel(targetName: string): string {
+  return targetName === 'web' ? 'web session' : `${targetName} web session`;
+}
+
+function withoutAppHost(reason: string, appUrl: string | undefined): string {
+  const host = appUrl ? URL.parse(appUrl)?.hostname : undefined;
+  return host ? reason.replaceAll(host, 'the app URL') : reason;
 }
 
 function isExecutionUncertain(response: RawResponse): boolean {
