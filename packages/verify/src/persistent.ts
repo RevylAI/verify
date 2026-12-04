@@ -176,6 +176,7 @@ export class PersistentComputerSession extends ComputerSession {
               startedHere = true;
               break;
             }
+            attempted = false;
           }
           if (!waiting) session.log('waiting for its last stop to finish saving its disk');
           waiting = true;
@@ -430,7 +431,7 @@ const REFUSALS: Record<string, [VerifyErrorCode, string, RefusalReason?]> = {
 };
 
 function computerInUse(name: string, id: string, state: PersistentComputerState): VerifyError {
-  return new VerifyError('SESSION_BUSY', `${name} is already ${state} in another run, so openPersistent() didn't connect: that run's close() would stop it under this one. Wait for that run to close it and call openPersistent('${name}') again, use another name, or open a copy from one of its snapshots with openPersistent('<new name>', { fromSnapshot }). To work next to that run without stopping it, use attach('${id}', { stopOnClose: false }). If no run is using it, such as after a killed script, attach('${id}') and close() it, which keeps its disk.`);
+  return new VerifyError('SESSION_BUSY', `${name} is already ${state} in another run, so openPersistent() didn't connect: that run's close() would stop it under this one. Wait for that run to close it and call openPersistent('${name}') again, use another name, or open a copy from one of its snapshots with openPersistent('<new name>', { fromSnapshot }). To work next to that run without stopping it, use attach('${id}', { stopOnClose: false })${state === 'starting' ? ' once listPersistent() shows it running' : ''}. If no run is using it, such as after a killed script, attach('${id}') and close() it, which keeps its disk.`);
 }
 
 function computerNotFound(reference: string): VerifyError {

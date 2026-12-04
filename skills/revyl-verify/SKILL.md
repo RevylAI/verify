@@ -77,7 +77,7 @@ try {
 
 A Mac runs commands with `exec()`, which takes an argument array rather than a shell string. It reads and writes files, takes screenshots, and clicks and types with `tap({ target })` and `type({ target }, text)`. `instruction()` is not available on a Mac.
 
-On a Mac, `pressKey()` takes the named keys (`'enter'`, `'tab'`, `'escape'`, arrows and the like) or a lowercase letter or digit with modifiers, such as `pressKey('s', { modifiers: ['meta'] })`. Command is `'meta'`: `'cmd'` throws `INVALID_ARGUMENT`. Punctuation keys such as `,` aren't accepted, so a shortcut like Command+, can't be pressed: use the app's menu with `tap()`, and type punctuation with `type()`. There's no hover: `tap()` always clicks. `typeFocused()` throws `INVALID_ARGUMENT` unless you pass `{ clear: false }`; to replace a field's text, use `type({ target }, text)`.
+On a Mac, `pressKey()` takes the named keys (`'enter'`, `'tab'`, `'escape'`, arrows and the like) or a lowercase letter or digit with modifiers, such as `pressKey('s', { modifiers: ['meta'] })`. Command is `'meta'`: `'cmd'` throws `INVALID_ARGUMENT`. Punctuation keys such as `,` aren't accepted, so a shortcut like Command+, can't be pressed: use the app's menu with `tap()`, and type punctuation with `typeFocused(text, { clear: false })`, or `type()`, which replaces the field's text. There's no hover: `tap()` always clicks. `typeFocused()` throws `INVALID_ARGUMENT` unless you pass `{ clear: false }`; to replace a field's text, use `type({ target }, text)`.
 
 To check the screen in a sentence, open the Mac with `inference: true`. Its own vision model then answers `validation()` and `extract()`, with no per-check fee; on a Mac opened without `inference` they throw `NOT_AVAILABLE_ON_PLATFORM`.
 

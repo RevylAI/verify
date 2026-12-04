@@ -364,6 +364,7 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 						s.logLine("starting from its saved disk " + s.viewer)
 						break
 					}
+					attempted = false
 				}
 				if !waiting {
 					s.logLine("waiting for its last stop to finish saving its disk")
@@ -802,7 +803,11 @@ func timeoutOr(ctx context.Context, err error, message string) error {
 }
 
 func computerInUse(name, id, state string) error {
-	return failure(ErrSessionBusy, fmt.Sprintf("%s is already %s in another run, so OpenPersistent didn't connect: that run's Close would stop it under this one. Wait for that run to close it and call OpenPersistent(ctx, %q) again, use another name, or open a copy from one of its snapshots with OpenPersistent(ctx, \"<new name>\", OpenPersistentOptions{FromSnapshot: ...}). To work next to that run without stopping it, use Attach(ctx, %q, OpenOptions{StopOnClose: &keep}) with keep := false. If no run is using it, such as after a killed script, Attach(ctx, %q) and Close it, which keeps its disk.", name, state, name, id, id))
+	once := ""
+	if state == "starting" {
+		once = " once ListPersistent shows it running"
+	}
+	return failure(ErrSessionBusy, fmt.Sprintf("%s is already %s in another run, so OpenPersistent didn't connect: that run's Close would stop it under this one. Wait for that run to close it and call OpenPersistent(ctx, %q) again, use another name, or open a copy from one of its snapshots with OpenPersistent(ctx, \"<new name>\", OpenPersistentOptions{FromSnapshot: ...}). To work next to that run without stopping it, use Attach(ctx, %q, OpenOptions{StopOnClose: &keep}) with keep := false%s. If no run is using it, such as after a killed script, Attach(ctx, %q) and Close it, which keeps its disk.", name, state, name, id, once, id))
 }
 
 func computerNotFound(reference string) error {

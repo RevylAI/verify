@@ -318,6 +318,7 @@ def open_persistent(
                         started = True
                         session._log(f"starting from its saved disk {session.viewer_url}")
                         break
+                    attempted = False
                 if not waiting:
                     session._log("waiting for its last stop to finish saving its disk")
                 waiting = True
@@ -848,7 +849,9 @@ def _computer_in_use(name: str, computer_id: str, state: str) -> VerifyError:
         "run's close() would stop it under this one. Wait for that run to close it and call "
         f"open_persistent('{name}') again, use another name, or open a copy from one of its "
         "snapshots with open_persistent('<new name>', from_snapshot=...). To work next to that "
-        f"run without stopping it, use attach('{computer_id}', stop_on_close=False). If no run is "
+        f"run without stopping it, use attach('{computer_id}', stop_on_close=False)"
+        + (" once list_persistent() shows it running" if state == "starting" else "")
+        + ". If no run is "
         f"using it, such as after a killed script, attach('{computer_id}') and close() it, which "
         "keeps its disk.",
     )
