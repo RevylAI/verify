@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.3 (unreleased)
+
+- A web target without `appId` finds or creates its Revyl web app under a name that doesn't show the URL's host: `Verify web <hash>`, where `<hash>` is the first 10 hex digits of the SHA-256 of the host (lowercase, with the port when it isn't 443), instead of `Verify: <host>`. Private preview hosts no longer appear in your organization's app list or the Sessions list through the app name. Each host still maps to one app, and TypeScript, Python and Go give the same host the same name. Apps named `Verify: <host>` aren't found under the new name, so the next `open()` for each host creates one new app and prints its id with `created;`; you can delete the old `Verify: <host>` apps in Revyl, or keep using one by passing its `appId`. The web app's build still records the URL it opens.
+
+## Go 0.8.3 (unreleased)
+
+- Without `AppID`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Python 0.7.3 give that host. The next `Open` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
+
+## Python 0.7.3 (unreleased)
+
+- Without `app_id`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Go 0.8.3 give that host. The next `open()` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
+
 ## 0.9.2 (unreleased)
 
 Released together with Python 0.7.2 and Go v0.8.2: the three are the same release, with the same features.

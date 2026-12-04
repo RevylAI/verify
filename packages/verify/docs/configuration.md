@@ -32,7 +32,7 @@ Mac computers are available to organizations on a current paid Revyl plan. See [
 | Option | Meaning |
 | --- | --- |
 | `platform: 'web'` | |
-| `app.url` | A public HTTPS URL to open, registered as a build each time a session opens. Without `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify: <host>`, and prints its id. |
+| `app.url` | A public HTTPS URL to open, registered as a build each time a session opens; Revyl reuses the build that already holds the same URL. Without `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a SHA-256 of the host, and prints its id. |
 | `app.appId` | Optional. Pins the Revyl web app, such as the id Verify printed. Required with `buildId` or `branch`. |
 | `app.buildId` | An exact Revyl web build to open instead of a URL. Needs `appId`. |
 | `app.branch` | Branch to register the URL on, or to take the newest build from. Needs `appId`. |

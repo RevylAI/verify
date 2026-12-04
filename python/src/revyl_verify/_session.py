@@ -1744,7 +1744,8 @@ def _web_app_id(
     client: Client, target: Target, deadline: Deadline, log: Callable[[str], None] | None
 ) -> str:
     """The target's app_id, or the Revyl web app for its url's origin, found or created once
-    per process and named "Verify: <host>"."""
+    per process and named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the
+    host, so the name in Revyl doesn't reveal the host."""
     if target.app_id:
         return target.app_id
     parts = urlsplit(target.url or "")
@@ -1756,7 +1757,7 @@ def _web_app_id(
         cached = _WEB_APP_IDS.get(key)
     if cached:
         return cached
-    name = f"Verify: {host}"
+    name = "Verify web " + hashlib.sha256(host.encode()).hexdigest()[:10]
     response = client.request(
         "POST",
         "/api/v1/apps/",

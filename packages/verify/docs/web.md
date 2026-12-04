@@ -12,7 +12,7 @@ Web is available to every organization, including the Free plan.
 }
 ```
 
-A URL is all a web target needs. Every web session belongs to a web app in Revyl, so on the first `open()` for a URL's origin (`https://pr-123.preview.example.com` above), Verify finds or creates one Revyl web app for it, named `Verify: <host>`, and prints its id once:
+A URL is all a web target needs. Every web session belongs to a web app in Revyl, so on the first `open()` for a URL's origin (`https://pr-123.preview.example.com` above), Verify finds or creates one Revyl web app for it, named `Verify web <hash>`, where `<hash>` is the first 10 hex digits of the SHA-256 of the host, so the app list in Revyl doesn't show the host. It prints the app's id once:
 
 ```text
 [verify] web: Revyl web app 3f6c2a4e-… for https://pr-123.preview.example.com (created; pin it with app: { appId: '3f6c2a4e-…' })
@@ -37,7 +37,7 @@ npx @revyl/verify init --platform web --app-id <app-id> --url https://example.co
 
 ## What it opens
 
-- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
+- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. Revyl keeps one build per app and URL, so opening the same URL again reuses that build; the build holds the full URL. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
 - With `app.appId` and `app.buildId`, it opens that exact build.
 - With `app.appId` alone, it opens the newest web build of the app, on `app.branch` when set and otherwise on the app's default branch.
 

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1281,13 +1281,16 @@ export class DeviceSession implements Session {
 
 const webAppIds = new Map<string, Promise<string>>();
 
-/** The Revyl web app for a URL's origin, found or created once per process and named "Verify: <host>". */
+/**
+ * The Revyl web app for a URL's origin, found or created once per process and named "Verify web <hash>": the first
+ * 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't reveal the host.
+ */
 function resolveWebAppId(client: RevylClient, targetName: string, url: string, log: SessionOptions['log']): Promise<string> {
   const { host, origin } = new URL(url);
   const key = `${client.identity}\n${host}`;
   const cached = webAppIds.get(key);
   if (cached) return cached;
-  const name = `Verify: ${host}`;
+  const name = `Verify web ${createHash('sha256').update(host).digest('hex').slice(0, 10)}`;
   const pending = (async () => {
     const app = await client.createOrFindWebApp(name);
     if (!app.created) {

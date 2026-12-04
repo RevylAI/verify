@@ -26,7 +26,7 @@ Finish login before recording and verify the selected organization with `revyl a
 
 Avoid `npm run demo` when the process inherits secrets: npm rewrites its process title, and macOS Terminal's argument display can expose inherited environment text after that rewrite. Direct Node launch avoids this observed trigger; it is not a guarantee that a secret-bearing process environment is safe to record. Keep credentials out of dependency installation and build processes too. For unattended use, Verify also accepts a securely injected `REVYL_API_KEY`; don't record that environment or dump process metadata.
 
-**This starts two billable cloud sessions.** The web target is just the public TodoMVC URL: Verify finds or creates the Revyl web app for its origin (`Verify: demo.playwright.dev`), prints its id, and registers the URL as a build. There is no automatic retry that starts another session. The built-in iOS Settings app needs no upload. Both targets close in `finally`; inspect any reported stop failure before starting again.
+**This starts two billable cloud sessions.** The web target is just the public TodoMVC URL: Verify finds or creates the Revyl web app for its origin (`Verify web <hash>`, from a hash of `demo.playwright.dev`), prints its id, and registers the URL as a build. There is no automatic retry that starts another session. The built-in iOS Settings app needs no upload. Both targets close in `finally`; inspect any reported stop failure before starting again.
 
 ```sh
 node demo.ts --android               # three sessions: web + iOS + Android

@@ -38,7 +38,7 @@ type Target struct {
 	AppID    string
 	BundleID string
 	// URL is the public HTTPS URL a web target opens. Without AppID, Verify finds or creates one Revyl web app for the
-	// URL's origin, named "Verify: <host>", and logs its ID once per process.
+	// URL's origin, named "Verify web <hash>" from a SHA-256 of the host, and logs its ID once per process.
 	URL                string
 	BuildID            string
 	ArtifactURL        string

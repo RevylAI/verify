@@ -33,7 +33,7 @@ try {
 }
 ```
 
-Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify: <host>`, and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` and `branch` need it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`. Or open the configured target and go to the page:
+Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a hash of the host, and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` and `branch` need it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`. Or open the configured target and go to the page:
 
 ```ts
 const session = await open('web'); // the web target in verify.config.ts

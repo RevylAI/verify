@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -265,7 +267,8 @@ var (
 )
 
 // webAppID returns the target's AppID, or the Revyl web app for its URL's origin, found or created once per process and
-// named "Verify: <host>".
+// named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't reveal the
+// host.
 func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (string, error) {
 	if t.AppID != "" {
 		return t.AppID, nil
@@ -288,7 +291,8 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 	if ok {
 		return id, nil
 	}
-	name := "Verify: " + host
+	digest := sha256.Sum256([]byte(host))
+	name := "Verify web " + hex.EncodeToString(digest[:])[:10]
 	r, err := c.send(ctx, http.MethodPost, "/api/v1/apps/", map[string]string{"name": name, "platform": "web"}, true, 30*time.Second, false)
 	if err != nil {
 		return "", err
