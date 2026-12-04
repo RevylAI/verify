@@ -254,6 +254,15 @@ def start_failure_reason(report: dict[str, Json]) -> str | None:
     return None
 
 
+def start_failure_explanation(failure: str | None) -> str:
+    """Why a computer start failed, for the failure_reason values Verify explains, or ""."""
+    if failure == "no_host":
+        return " No host claimed the start within the 120-second unclaimed-start window."
+    if failure == "device_limit":
+        return " Queued work or the concurrency limit prevented the start."
+    return ""
+
+
 def _invalid() -> VerifyError:
     return VerifyError("API_ERROR", "Revyl returned an invalid computer response.")
 
@@ -588,15 +597,8 @@ class ComputerSession(Session):
                         return session
                 elif report["state"] != "starting":
                     failure = start_failure_reason(report)
-                    reason = ""
-                    if failure == "no_host":
-                        reason = (
-                            " No host claimed the start within the "
-                            "120-second unclaimed-start window."
-                        )
-                    elif failure == "device_limit":
-                        reason = " Queued work or the concurrency limit prevented the start."
-                    elif failure:
+                    reason = start_failure_explanation(failure)
+                    if failure and not reason:
                         reason = " It is safe to try again: open() starts a new computer."
                     raise VerifyError(
                         "SESSION_START_FAILED",

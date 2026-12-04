@@ -174,6 +174,19 @@ func startFailureReason(reason string) string {
 	return ""
 }
 
+// startFailureDetail is the state a computer start ended in, with Revyl's reason and, for no_host and device_limit, why.
+func startFailureDetail(state, code string) string {
+	switch code {
+	case "":
+		return state
+	case "no_host":
+		return state + ": no_host; the unclaimed start expired after 120 seconds without a free host"
+	case "device_limit":
+		return state + ": device_limit; queued work or the concurrency limit prevented the start"
+	}
+	return state + ": " + code
+}
+
 type computerReport struct {
 	ID             string          `json:"computer_session_id"`
 	OS             string          `json:"os"`
@@ -274,16 +287,10 @@ func startComputer(ctx context.Context, c *client, viewer string, target Target,
 				return nil
 			}
 			if report.State != "starting" && report.State != "active" {
-				reason := report.State
+				code := startFailureReason(report.FailureReason)
+				reason := startFailureDetail(report.State, code)
 				fix := ""
-				switch code := startFailureReason(report.FailureReason); code {
-				case "":
-				case "no_host":
-					reason += ": no_host; the unclaimed start expired after 120 seconds without a free host"
-				case "device_limit":
-					reason += ": device_limit; queued work or the concurrency limit prevented the start"
-				default:
-					reason += ": " + code
+				if code != "" && code != "no_host" && code != "device_limit" {
 					fix = " It is safe to try again: Open starts a new computer."
 				}
 				return failure(ErrSessionStartFailed, fmt.Sprintf("The %s computer ended before it was ready (%s).%s See %s", s.platform, reason, fix, s.viewer))

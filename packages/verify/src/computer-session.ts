@@ -121,8 +121,9 @@ export class ComputerSession implements Session {
         if (profile.status === 'succeeded') break;
       } else if (report.state !== 'starting' && !(await this.startContinues(signal))) {
         const failure = typeof report.failure_reason === 'string' && /^[a-z0-9_]{1,64}$/.test(report.failure_reason) ? report.failure_reason : undefined;
-        const reason = failure === 'no_host' ? ' No host claimed the start within the 120-second unclaimed-start window.' : failure === 'device_limit' ? ` ${COMPUTER_CAPACITY}` : failure ? ` ${this.startFailureFix()}` : '';
-        throw new VerifyError('SESSION_START_FAILED', `The ${this.target} computer ended before it was ready (${report.state}${failure ? `: ${failure}` : ''}).${reason} See ${this.viewerUrl}`);
+        const explanation = failure === 'no_host' ? ' No host claimed the start within the 120-second unclaimed-start window.' : failure === 'device_limit' ? ` ${COMPUTER_CAPACITY}` : '';
+        const fix = this.startFailureFix(failure);
+        throw new VerifyError('SESSION_START_FAILED', `The ${this.target} computer ended before it was ready (${report.state}${failure ? `: ${failure}` : ''}).${explanation}${fix ? ` ${fix}` : ''} See ${this.viewerUrl}`);
       }
       await delay(2_000, undefined, { signal });
       report = this.parseReport(await this.request('GET', '/report', undefined, signal));
@@ -131,9 +132,9 @@ export class ComputerSession implements Session {
     this.log('ready');
   }
 
-  /** What to do after Revyl reports why a start failed, other than no_host and device_limit. */
-  protected startFailureFix(): string {
-    return 'It is safe to try again: open() starts a new computer.';
+  /** What to do after a start failed: for Revyl's reasons other than no_host and device_limit, retry with a new computer. */
+  protected startFailureFix(failure: string | undefined): string {
+    return failure && failure !== 'no_host' && failure !== 'device_limit' ? 'It is safe to try again: open() starts a new computer.' : '';
   }
 
   /** Whether a computer whose run ended before it was ready is still starting, on a run Revyl started to replace it. */

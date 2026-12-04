@@ -1263,7 +1263,7 @@ export class DeviceSession implements Session {
       if (connection.status === 'cancelled' || connection.status === 'stopped' || connection.status === 'failed') {
         const detail = this.id ? await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined) : undefined;
         if (this.options.profile?.name && this.id) this.profileDone(reportedSessionProfile(detail), false);
-        const reason = detail?.error_message ? withoutAppHost(detail.error_message, this.appUrl) : (connection.message ?? 'no reason given');
+        const reason = withoutAppHost(detail?.error_message?.trim() || connection.message?.trim() || 'no reason given', this.appUrl);
         throw new VerifyError(
           'SESSION_START_FAILED',
           `The ${this.target} device did not start (${connection.status}): ${sentence(reason)}${this.id ? ` See ${this.viewerUrl}` : ''}`,
@@ -1350,9 +1350,12 @@ function webSessionLabel(targetName: string): string {
   return targetName === 'web' ? 'web session' : `${targetName} web session`;
 }
 
+/** Replaces the app URL's host, as parsed and as written, in any letter case. */
 function withoutAppHost(reason: string, appUrl: string | undefined): string {
-  const host = appUrl ? URL.parse(appUrl)?.hostname : undefined;
-  return host ? reason.replaceAll(host, 'the app URL') : reason;
+  if (!appUrl) return reason;
+  const written = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(appUrl)?.[1];
+  const hosts = [URL.parse(appUrl)?.hostname, written].filter((host): host is string => !!host);
+  return hosts.reduce((text, host) => text.replace(new RegExp(host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), 'the app URL'), reason);
 }
 
 function isExecutionUncertain(response: RawResponse): boolean {

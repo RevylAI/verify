@@ -543,9 +543,13 @@ class Session:
     def _start_reason(self, reason: object) -> str:
         """Revyl's reason a start failed, as a sentence that leaves out the app URL's host."""
         said = reason.strip() if isinstance(reason, str) and reason.strip() else "no reason given"
-        host = urlsplit(self._app_url).hostname if self._app_url else None
-        if host:
-            said = said.replace(host, "the app URL")
+        if self._app_url:
+            written = re.match(
+                r"[a-z][a-z0-9+.-]*://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)", self._app_url, re.I
+            )
+            for host in (urlsplit(self._app_url).hostname, written.group(1) if written else None):
+                if host:
+                    said = re.sub(re.escape(host), "the app URL", said, flags=re.I)
         return said if said[-1] in ".!?" else said + "."
 
     def _wait_for_profile(self, deadline: Deadline) -> None:
@@ -631,7 +635,9 @@ class Session:
                     "SESSION_START_FAILED",
                     f"The {self.platform} device did not start ({connection.get('status')}): "
                     + self._start_reason(
-                        said if isinstance(said, str) and said else connection.get("message")
+                        said
+                        if isinstance(said, str) and said.strip()
+                        else connection.get("message")
                     )
                     + (f" See {self.viewer_url}" if self.id else ""),
                 )

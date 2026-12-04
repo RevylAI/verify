@@ -406,10 +406,7 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 					return err
 				}
 				if !continues {
-					state := report.State
-					if code := startFailureReason(report.FailureReason); code != "" {
-						state += ": " + code
-					}
+					state := startFailureDetail(report.State, startFailureReason(report.FailureReason))
 					return failure(ErrSessionStartFailed, fmt.Sprintf("%s ended before it was ready (%s). Call OpenPersistent again; its disk is kept. See %s", name, state, s.viewer))
 				}
 			}

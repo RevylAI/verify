@@ -573,7 +573,7 @@ func (s *Session) startReason(reason *string) string {
 		said = *reason
 	}
 	if u, err := url.Parse(s.appURL); s.appURL != "" && err == nil && u.Hostname() != "" {
-		said = strings.ReplaceAll(said, strings.ToLower(u.Hostname()), "the app URL")
+		said = regexp.MustCompile("(?i)"+regexp.QuoteMeta(u.Hostname())).ReplaceAllLiteralString(said, "the app URL")
 	}
 	return sentence(said)
 }
