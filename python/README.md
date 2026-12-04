@@ -2,7 +2,7 @@
 
 <p align="center"><em>Cloud browsers, mobile devices and computers from Python.</em></p>
 
-**One release, three languages.** Python `revyl-verify` 0.7.1 = TypeScript `@revyl/verify` 0.9.1 = Go `github.com/RevylAI/verify/go` v0.8.1: the same release with the same features. Each language keeps its own version line, so "since" notes name the Python version.
+**One release, three languages.** Python `revyl-verify` 0.7.2 = TypeScript `@revyl/verify` 0.9.2 = Go `github.com/RevylAI/verify/go` v0.8.2: the same release with the same features. Each language keeps its own version line, so "since" notes name the Python version.
 
 Verify is a thin [Revyl](https://revyl.com) SDK, not a test runner. Open a web browser, iOS simulator or Android emulator for natural-language instructions and validations, or an early-access Mac computer for commands, files, processes, screenshots and, on a Mac opened with inference, validations and extracts.
 
@@ -333,7 +333,7 @@ The example starts billable Mac computers and takes several minutes: `save_snaps
 - **Limits.** 100 snapshots per organization by default.
 - **Cleanup.** `delete_persistent(name_or_id)` stops a running computer the normal way, which saves its disk, then deletes the computer and its saved disk for good. Its snapshots stay. `delete_snapshot(name_or_id)` deletes a snapshot; computers made from it keep their disks. Both raise `NOT_FOUND` when nothing has that name or ID, including one already deleted, so cleanup that may run twice catches it.
 - **Paths.** File calls take paths relative to the workspace, `/Users/computer/workspace`, which is also `$HOME` for commands, as the example's `$HOME/notes.txt` shows. They don't expand `~` and refuse absolute paths; reach other folders, such as `/Users/computer/Desktop`, through `exec()`.
-- **In CI, budget the waits.** `open_persistent()` waits up to 900 seconds, closing up to 600 for the save, `save_snapshot()` up to 900 and a copy's start another 900. A job killed by its timeout skips the `with` block's exit, so nothing closes. Pass `start_timeout`, `wait_timeout` and `timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/py/v0.7.1/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
+- **In CI, budget the waits.** `open_persistent()` waits up to 900 seconds, closing up to 600 for the save, `save_snapshot()` up to 900 and a copy's start another 900. A job killed by its timeout skips the `with` block's exit, so nothing closes. Pass `start_timeout`, `wait_timeout` and `timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/py/v0.7.2/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
 - **Lists.** `list_persistent()` returns a `PersistentComputer` for each of your organization's persistent computers, with `id`, `state`, `saved_at`, `saved_off_host`, `created_at` and `saved_disk_expires_at`. Revyl stores no names, so compare `id` with `mac.id`. `list_snapshots()` returns a `ComputerSnapshot` for each snapshot, with `id`, `name`, `computer_id`, `saved_at` and `saved_disk_expires_at`.
 
 Where the table shows no `reason`, the message names Revyl's code, shown here in parentheses.
