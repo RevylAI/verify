@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -267,7 +268,7 @@ var (
 )
 
 // webAppID returns the target's AppID, or the Revyl web app for its URL's origin, found or created once per process and
-// named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't reveal the
+// named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't show the
 // host.
 func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (string, error) {
 	if t.AppID != "" {
@@ -281,8 +282,12 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	if port := parsed.Port(); port != "" && port != "443" {
-		host += ":" + port
+	if port := parsed.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil {
+			host += ":" + port
+		} else if n != 443 {
+			host += ":" + strconv.Itoa(n)
+		}
 	}
 	key := [3]string{c.base, c.token, host}
 	webAppsMu.Lock()

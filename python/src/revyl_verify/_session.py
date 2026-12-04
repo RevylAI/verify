@@ -1745,7 +1745,7 @@ def _web_app_id(
 ) -> str:
     """The target's app_id, or the Revyl web app for its url's origin, found or created once
     per process and named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the
-    host, so the name in Revyl doesn't reveal the host."""
+    host, so the name in Revyl doesn't show the host."""
     if target.app_id:
         return target.app_id
     parts = urlsplit(target.url or "")

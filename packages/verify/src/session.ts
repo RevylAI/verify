@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { domainToUnicode } from 'node:url';
 import { inspect } from 'node:util';
 import {
   RevylClient,
@@ -1283,14 +1284,16 @@ const webAppIds = new Map<string, Promise<string>>();
 
 /**
  * The Revyl web app for a URL's origin, found or created once per process and named "Verify web <hash>": the first
- * 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't reveal the host.
+ * 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't show the host.
  */
 function resolveWebAppId(client: RevylClient, targetName: string, url: string, log: SessionOptions['log']): Promise<string> {
-  const { host, origin } = new URL(url);
+  const { host, hostname, port, origin } = new URL(url);
   const key = `${client.identity}\n${host}`;
   const cached = webAppIds.get(key);
   if (cached) return cached;
-  const name = `Verify web ${createHash('sha256').update(host).digest('hex').slice(0, 10)}`;
+  const unicodeHostname = hostname.startsWith('[') ? hostname : domainToUnicode(hostname).toLowerCase();
+  const nameHost = port && port !== '443' ? `${unicodeHostname}:${port}` : unicodeHostname;
+  const name = `Verify web ${createHash('sha256').update(nameHost).digest('hex').slice(0, 10)}`;
   const pending = (async () => {
     const app = await client.createOrFindWebApp(name);
     if (!app.created) {
