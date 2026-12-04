@@ -7,6 +7,7 @@
 - Links Verify prints, such as session links, `report()`'s `viewerUrl` and the API key hint when no credentials are found, point at the same Revyl as the API it talks to. Without `appUrl`, they follow `backendUrl`.
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host: they say `the app URL`.
 - A web target with `timeoutMs` says a web session stops after `idleTimeoutSeconds` without a step or a CDP command. The `cdp()` docs say that each CDP command the script sends counts as activity, and that a script that goes quiet longer than `idleTimeoutSeconds` sends a cheap command such as `Browser.getVersion` or raises `idleTimeoutSeconds`.
+- The CDP docs say the cloud browser accepts every JavaScript dialog itself, so `accept()` and `dismiss()` from a script fail with `No dialog is showing`, and how to stub `window.confirm`; and that a headless page may lack focus until the script turns on `Emulation.setFocusEmulationEnabled`.
 
 ## Go 0.8.3 (unreleased)
 
