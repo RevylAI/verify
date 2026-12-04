@@ -92,7 +92,7 @@ export async function report(sessionId: string, options: ReportOptions = {}): Pr
   const computer = platform === 'macos' || platform === 'linux';
   const summary = {
     id: sessionId,
-    viewerUrl: sessionViewerUrl(sessionId, computer ? 'computer' : undefined, options.appUrl),
+    viewerUrl: sessionViewerUrl(sessionId, computer ? 'computer' : undefined, options.appUrl, client.backendUrl),
     platform,
     status: detail.status,
     finished,

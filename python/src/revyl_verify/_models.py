@@ -172,7 +172,15 @@ class Target:
                 bad("timeout must be whole seconds, at least 60; Revyl sets the maximum.")
             return
         if self.timeout is not None:
-            bad("timeout applies only to mac and linux targets.")
+            bad(
+                "timeout applies only to mac and linux targets; a "
+                + (
+                    "web session stops after idle_timeout_seconds without a step or a CDP command"
+                    if self.platform == "web"
+                    else "mobile session stops after idle_timeout_seconds without a step"
+                )
+                + ", or at close()."
+            )
         if self.inference is not None and not hosted:
             bad(
                 "inference applies only to mac targets and to iOS and Web targets passed to "

@@ -406,7 +406,11 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 					return err
 				}
 				if !continues {
-					return failure(ErrSessionStartFailed, fmt.Sprintf("%s ended before it was ready (%s). Call OpenPersistent again; its disk is kept. See %s", name, report.State, s.viewer))
+					state := report.State
+					if code := startFailureReason(report.FailureReason); code != "" {
+						state += ": " + code
+					}
+					return failure(ErrSessionStartFailed, fmt.Sprintf("%s ended before it was ready (%s). Call OpenPersistent again; its disk is kept. See %s", name, state, s.viewer))
 				}
 			}
 			if err := pause(ctx, 2*time.Second); err != nil {

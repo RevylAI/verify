@@ -41,7 +41,7 @@ Give `url`, or `appId` (alone, with `buildId`, or with `branch`). See [web.md](w
 | `viewport` | `{ width, height, deviceScaleFactor? }` in CSS pixels. Screenshots, and so exact-action coordinates, are `deviceScaleFactor` times the CSS size |
 | `signIn` | `{ path, secret, persona? }`: a test-only sign-in route. See [web.md](web.md). |
 | `startTimeout` | Milliseconds to wait for the browser. Default 600000. |
-| `idleTimeoutSeconds` | Revyl stops the session after this much inactivity. Default 600. |
+| `idleTimeoutSeconds` | Revyl stops the session after this many seconds without a step or a [CDP](api.md#cdp-playwright-puppeteer) command, from 60 to 3600. Default 600. |
 
 ## iOS and Android targets
 

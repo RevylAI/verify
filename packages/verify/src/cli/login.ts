@@ -13,9 +13,9 @@ const AUTH_PATH = '/api/v1/entity/users/cli-device-authorizations';
 export async function signIn(options: { force?: boolean; backendUrl?: string; appUrl?: string } = {}): Promise<Credentials> {
   const existing = options.force ? undefined : await resolveCredentials();
   if (existing) return existing;
-  if (!process.stdin.isTTY || !process.stderr.isTTY || process.env.CI) throw new VerifyError('AUTH_MISSING', `${missingCredentialsMessage()} Set the REVYL_API_KEY secret for non-interactive runs.`);
+  if (!process.stdin.isTTY || !process.stderr.isTTY || process.env.CI) throw new VerifyError('AUTH_MISSING', `${missingCredentialsMessage(options)} Set the REVYL_API_KEY secret for non-interactive runs.`);
   const backendUrl = new RevylClient({ token: '', backendUrl: options.backendUrl }).backendUrl;
-  const viewerOrigin = new URL(appUrl(options.appUrl)).origin;
+  const viewerOrigin = new URL(appUrl(options.appUrl, backendUrl)).origin;
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.once('SIGINT', cancel);

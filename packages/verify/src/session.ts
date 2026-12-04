@@ -318,7 +318,7 @@ export class DeviceSession implements Session {
     this.appUrl = target.platform === 'web' ? target.app.url : undefined;
     this.id = id;
     this.workflowRunId = workflowRunId;
-    this.viewerUrl = sessionViewerUrl(id, undefined, options.appUrl);
+    this.viewerUrl = sessionViewerUrl(id, undefined, options.appUrl, client.backendUrl);
   }
 
   static async start(client: RevylClient, target: ResolvedDeviceTarget, options: SessionOptions, parent?: HostingParent): Promise<DeviceSession> {
@@ -1261,10 +1261,12 @@ export class DeviceSession implements Session {
       const connection = await this.client.getWorkerConnection(this.workflowRunId, this.readySignal);
       if (connection.status === 'ready' && connection.worker_ws_url) break;
       if (connection.status === 'cancelled' || connection.status === 'stopped' || connection.status === 'failed') {
-        if (this.options.profile?.name && this.id) this.profileDone(reportedSessionProfile(await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined)), false);
+        const detail = this.id ? await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined) : undefined;
+        if (this.options.profile?.name && this.id) this.profileDone(reportedSessionProfile(detail), false);
+        const reason = detail?.error_message ? withoutAppHost(detail.error_message, this.appUrl) : (connection.message ?? 'no reason given');
         throw new VerifyError(
           'SESSION_START_FAILED',
-          `The ${this.target} device did not start (${connection.status}): ${connection.message ?? 'no reason given'}`,
+          `The ${this.target} device did not start (${connection.status}): ${sentence(reason)}${this.id ? ` See ${this.viewerUrl}` : ''}`,
         );
       }
       await waitBeforeDeadline(deadline, `The ${this.target} device was not assigned in time.`);
@@ -1295,7 +1297,7 @@ function resolveWebAppId(client: RevylClient, targetName: string, url: string, l
       if (detail.platform && detail.platform.toLowerCase() !== 'web') {
         throw new VerifyError(
           'INVALID_ARGUMENT',
-          `Revyl app "${name}" (${app.id}) is for ${detail.platform}, not web, so Verify can't open ${origin} with it. Pass app: { url, appId: '<id>' } with the id of a Web app in Revyl.`,
+          `Revyl app ${app.id}, the one Verify keeps for the app URL's origin, is for ${detail.platform}, not web, so Verify can't open the app URL with it. Pass app: { url, appId: '<id>' } with the id of a Web app in Revyl.`,
         );
       }
     }
@@ -1316,7 +1318,7 @@ async function resolveWebBuildId(
   if (app.buildId) return app.buildId;
   if (app.url) {
     const build = await client.registerWebUrlBuild(appId, { url: app.url, ...(app.branch ? { branch_name: app.branch } : {}) });
-    if (!build.id) throw new VerifyError('API_ERROR', `Revyl registered ${app.url} without returning a build id.`);
+    if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
     return build.id;
   }
   let branchId: string | undefined;

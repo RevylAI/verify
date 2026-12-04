@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.3 (unreleased)
+
+- A device that fails to start says why. `SESSION_START_FAILED` used to read `The ios device did not start (failed): Session failed`; it now carries Revyl's reason for the session, without the app's host, and the session link, and keeps the old text when Revyl gives no reason.
+- A computer that fails to start names Revyl's reason, as in `The mac computer ended before it was ready (failed: host_start_failed). It is safe to try again: open() starts a new computer.` Before, only `no_host` and `device_limit` were explained and every other reason was dropped. A persistent computer's error names it too.
+- Links Verify prints, such as session links, `report()`'s `viewerUrl` and the API key hint when no credentials are found, point at the same Revyl as the API it talks to. Without `appUrl`, they follow `backendUrl`.
+- Errors about the web app Verify keeps for a URL no longer repeat the URL or its host: they say `the app URL`.
+- A web target with `timeoutMs` says a web session stops after `idleTimeoutSeconds` without a step or a CDP command. The `cdp()` docs say that each CDP command the script sends counts as activity, and that a script that goes quiet longer than `idleTimeoutSeconds` sends a cheap command such as `Browser.getVersion` or raises `idleTimeoutSeconds`.
+
+## Go 0.8.3 (unreleased)
+
+- A web session that ends before it is ready returns `ErrSessionStartFailed` with Revyl's reason, without the app's host, instead of `Web session ended before becoming ready`, as in TypeScript. A device that fails to start says Revyl's reason and the session link instead of `Device assignment failed.`, and a session that ends before its profile finishes leaves out the app's host.
+- A computer that fails to start names Revyl's reason for every value, with what to do, as in TypeScript 0.9.3; `OpenPersistent` names it too.
+- Session links point at the same Revyl as the API it talks to: without `AppURL`, they follow `BackendURL`.
+- Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
+- `Timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `IdleTimeoutSeconds`.
+
+## Python 0.7.3 (unreleased)
+
+- A web session that ends before it is ready raises `SESSION_START_FAILED` with Revyl's reason, without the app's host, instead of `Web session ended before becoming ready`, as in TypeScript. A device that fails to start says Revyl's reason and the session link instead of `Device assignment failed.`, and a session that ends before its profile finishes leaves out the app's host.
+- A computer that fails to start names Revyl's reason for every value, with what to do, as in TypeScript 0.9.3; `open_persistent()` names it too.
+- Session links point at the same Revyl as the API it talks to: without `app_url`, they follow `backend_url`.
+- Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
+- `timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `idle_timeout_seconds`.
+
 ## 0.9.2 (unreleased)
 
 Released together with Python 0.7.2 and Go v0.8.2: the three are the same release, with the same features.

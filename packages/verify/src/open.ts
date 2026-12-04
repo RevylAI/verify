@@ -36,7 +36,7 @@ const signIns = new Map<string, Promise<Credentials>>();
 export async function credentialsForUse(options: Pick<OpenOptions, 'backendUrl' | 'appUrl'>): Promise<Credentials> {
   const credentials = await resolveCredentials();
   if (credentials) return credentials;
-  if (!process.stdin.isTTY || !process.stderr.isTTY || process.env.CI) throw new VerifyError('AUTH_MISSING', missingCredentialsMessage());
+  if (!process.stdin.isTTY || !process.stderr.isTTY || process.env.CI) throw new VerifyError('AUTH_MISSING', missingCredentialsMessage(options));
   const key = JSON.stringify([options.backendUrl, options.appUrl]);
   let pending = signIns.get(key);
   if (!pending) {

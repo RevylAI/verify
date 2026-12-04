@@ -71,7 +71,7 @@ export class ComputerSession implements Session {
     this.target = target.name;
     this.platform = target.platform;
     this.inferenceRequested = target.inference === true;
-    this.viewerUrl = sessionViewerUrl(this.id, 'computer', options.appUrl);
+    this.viewerUrl = sessionViewerUrl(this.id, 'computer', options.appUrl, client.backendUrl);
     this.startTimeoutMs = target.startTimeout;
   }
 
@@ -120,14 +120,20 @@ export class ComputerSession implements Session {
         if (!profile) throw profileNotReportedError(this.platform, this.viewerUrl);
         if (profile.status === 'succeeded') break;
       } else if (report.state !== 'starting' && !(await this.startContinues(signal))) {
-        const reason = report.failure_reason === 'no_host' ? ' No host claimed the start within the 120-second unclaimed-start window.' : report.failure_reason === 'device_limit' ? ` ${COMPUTER_CAPACITY}` : '';
-        throw new VerifyError('SESSION_START_FAILED', `The ${this.target} computer ended before it was ready (${report.state}).${reason} See ${this.viewerUrl}`);
+        const failure = typeof report.failure_reason === 'string' && /^[a-z0-9_]{1,64}$/.test(report.failure_reason) ? report.failure_reason : undefined;
+        const reason = failure === 'no_host' ? ' No host claimed the start within the 120-second unclaimed-start window.' : failure === 'device_limit' ? ` ${COMPUTER_CAPACITY}` : failure ? ` ${this.startFailureFix()}` : '';
+        throw new VerifyError('SESSION_START_FAILED', `The ${this.target} computer ended before it was ready (${report.state}${failure ? `: ${failure}` : ''}).${reason} See ${this.viewerUrl}`);
       }
       await delay(2_000, undefined, { signal });
       report = this.parseReport(await this.request('GET', '/report', undefined, signal));
     }
     this.screenReadyUntilMs = Date.now() + 30_000;
     this.log('ready');
+  }
+
+  /** What to do after Revyl reports why a start failed, other than no_host and device_limit. */
+  protected startFailureFix(): string {
+    return 'It is safe to try again: open() starts a new computer.';
   }
 
   /** Whether a computer whose run ended before it was ready is still starting, on a run Revyl started to replace it. */

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -49,7 +50,7 @@ func newClient(options OpenOptions) (*client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	viewer := configuredOrigin(options.AppURL, "REVYL_APP_URL", appURL)
+	viewer := configuredOrigin(options.AppURL, "REVYL_APP_URL", appOfBackend(base))
 	_, err = validatedOrigin(viewer)
 	if err != nil {
 		return nil, "", failure(ErrConfigInvalid, "App URL must use HTTPS without credentials, query, or fragment (HTTP is allowed on loopback).")
@@ -61,6 +62,20 @@ func newClient(options OpenOptions) (*client, string, error) {
 	}
 	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &client{base: base, token: token, http: &h}, viewer, nil
+}
+
+var namedBackendHost = regexp.MustCompile(`^backend-([a-z0-9-]+)\.revyl\.ai$`)
+
+// appOfBackend is the Revyl web app that serves the Revyl API at base, or the production app.
+func appOfBackend(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return appURL
+	}
+	if match := namedBackendHost.FindStringSubmatch(strings.ToLower(u.Hostname())); match != nil {
+		return "https://" + match[1] + ".revyl.ai"
+	}
+	return appURL
 }
 
 func configuredOrigin(explicit, variable, fallback string) string {

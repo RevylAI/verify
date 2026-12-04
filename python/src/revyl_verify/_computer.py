@@ -246,6 +246,14 @@ def _screen_error(status: int, detail: str | None) -> tuple[str, str] | None:
     return None
 
 
+def start_failure_reason(report: dict[str, Json]) -> str | None:
+    """Revyl's failure_reason for a computer start, when it is a plain code."""
+    failure = report.get("failure_reason")
+    if isinstance(failure, str) and re.fullmatch(r"[a-z0-9_]{1,64}", failure):
+        return failure
+    return None
+
+
 def _invalid() -> VerifyError:
     return VerifyError("API_ERROR", "Revyl returned an invalid computer response.")
 
@@ -579,18 +587,22 @@ class ComputerSession(Session):
                         session._log("ready")
                         return session
                 elif report["state"] != "starting":
+                    failure = start_failure_reason(report)
                     reason = ""
-                    if report.get("failure_reason") == "no_host":
+                    if failure == "no_host":
                         reason = (
                             " No host claimed the start within the "
                             "120-second unclaimed-start window."
                         )
-                    elif report.get("failure_reason") == "device_limit":
+                    elif failure == "device_limit":
                         reason = " Queued work or the concurrency limit prevented the start."
+                    elif failure:
+                        reason = " It is safe to try again: open() starts a new computer."
                     raise VerifyError(
                         "SESSION_START_FAILED",
                         f"The {target.platform} computer ended before it was ready "
-                        f"({report['state']}).{reason} See {session.viewer_url}",
+                        f"({report['state']}{f': {failure}' if failure else ''}).{reason} "
+                        f"See {session.viewer_url}",
                     )
                 deadline.pause(2)
                 report = session._report(session._request("GET", "/report", None, deadline))
