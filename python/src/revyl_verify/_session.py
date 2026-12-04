@@ -1740,6 +1740,19 @@ _WEB_APP_IDS: dict[tuple[str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
 
 
+def _unicode_label(label: str) -> str:
+    """A host label with its xn-- punycode decoded and lowercased, or as written when it
+    doesn't decode, so a host names the same web app however it was typed."""
+    if not label.startswith("xn--"):
+        return label
+    try:
+        decoded = label[4:].encode("ascii").decode("punycode").lower()
+        decoded.encode()
+    except UnicodeError:
+        return label
+    return decoded
+
+
 def _web_app_id(
     client: Client, target: Target, deadline: Deadline, log: Callable[[str], None] | None
 ) -> str:
@@ -1750,7 +1763,11 @@ def _web_app_id(
         return target.app_id
     parts = urlsplit(target.url or "")
     hostname = parts.hostname or ""
-    hostname = f"[{hostname}]" if ":" in hostname else hostname
+    hostname = (
+        f"[{hostname}]"
+        if ":" in hostname
+        else ".".join(_unicode_label(label) for label in hostname.split("."))
+    )
     host = hostname if parts.port in (None, 443) else f"{hostname}:{parts.port}"
     key = (client.base, client._token, host)
     with _WEB_APP_LOCK:

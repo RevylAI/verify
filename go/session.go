@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type OpenOptions struct {
@@ -281,6 +282,12 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 	host := strings.ToLower(parsed.Hostname())
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
+	} else {
+		labels := strings.Split(host, ".")
+		for i, label := range labels {
+			labels[i] = unicodeLabel(label)
+		}
+		host = strings.Join(labels, ".")
 	}
 	if port := parsed.Port(); port != "" {
 		if n, err := strconv.Atoi(port); err != nil {
@@ -345,6 +352,79 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 		log(fmt.Sprintf("web: Revyl web app %s for https://%s (%spin it with AppID: %q)", id, host, state, id))
 	}
 	return id, nil
+}
+
+// unicodeLabel returns a host label with its xn-- punycode decoded (RFC 3492) and lowercased, or the label as written
+// when it doesn't decode, so a host names the same web app however it was typed.
+func unicodeLabel(label string) string {
+	if !strings.HasPrefix(label, "xn--") {
+		return label
+	}
+	const base, tMin, tMax, skew, damp = 36, 1, 26, 38, 700
+	encoded := label[4:]
+	var output []rune
+	if delimiter := strings.LastIndexByte(encoded, '-'); delimiter >= 0 {
+		for _, r := range encoded[:delimiter] {
+			if r >= utf8.RuneSelf {
+				return label
+			}
+			output = append(output, r)
+		}
+		encoded = encoded[delimiter+1:]
+	}
+	n, bias, i := 128, 72, 0
+	for pos := 0; pos < len(encoded); {
+		oldI, w := i, 1
+		for k := base; ; k += base {
+			if pos >= len(encoded) {
+				return label
+			}
+			c := encoded[pos]
+			pos++
+			var digit int
+			switch {
+			case '0' <= c && c <= '9':
+				digit = int(c-'0') + 26
+			case 'a' <= c && c <= 'z':
+				digit = int(c - 'a')
+			case 'A' <= c && c <= 'Z':
+				digit = int(c - 'A')
+			default:
+				return label
+			}
+			i += digit * w
+			if i > utf8.MaxRune*(len(output)+1) {
+				return label
+			}
+			t := min(max(k-bias, tMin), tMax)
+			if digit < t {
+				break
+			}
+			w *= base - t
+		}
+		count := len(output) + 1
+		delta := i - oldI
+		if oldI == 0 {
+			delta /= damp
+		} else {
+			delta /= 2
+		}
+		delta += delta / count
+		k := 0
+		for delta > (base-tMin)*tMax/2 {
+			delta /= base - tMin
+			k += base
+		}
+		bias = k + (base-tMin+1)*delta/(delta+skew)
+		n += i / count
+		i %= count
+		if n > utf8.MaxRune || (n >= 0xD800 && n <= 0xDFFF) {
+			return label
+		}
+		output = append(output[:i], append([]rune{rune(n)}, output[i:]...)...)
+		i++
+	}
+	return strings.ToLower(string(output))
 }
 
 func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, error) {
