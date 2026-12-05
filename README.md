@@ -59,9 +59,7 @@ Or install the skill as a plugin, which keeps it out of your repository and up t
 - **Cursor:** in **Customize**, add a plugin **From GitHub Repository** with `https://github.com/RevylAI/verify`.
 - **Capy:** under Settings → MCP & plugins, choose Add → **From GitHub repository** with `https://github.com/RevylAI/verify`.
 
-The plugin holds one skill, `revyl-verify`, the reference for every call, the same skill `init` writes. Verify runs in your scripts, so the plugin needs no MCP server.
-
-To check the current change end to end with `/verify` and get a pass, fail or inconclusive verdict with the session link, install revstack, Revyl's slash skills for coding agents, from `github.com/RevylAI/revstack`: `npx skills add revylai/revstack --skill verify`, or add `RevylAI/revstack` as a plugin the same way as above (in Claude Code, `/plugin install revstack@revstack`). Its `/verify` runs on the `revyl` CLI.
+The plugin ships one skill, `revyl-verify`, the SDK reference skill that `init` also writes. Verify runs in your scripts, so the plugin needs no MCP server.
 
 ## Exact actions
 

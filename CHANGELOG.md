@@ -2,7 +2,7 @@
 
 ## Verify plugin 1.4.0
 
-- The `verify` skill is removed: `/verify` now lives in [revstack](https://github.com/RevylAI/revstack), which runs it on the `revyl` CLI. Install revstack for `/verify`. The plugin holds only the `revyl-verify` skill, the one `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.
+- The `verify` skill is removed. The plugin now ships only `revyl-verify`, the SDK reference skill that `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.
 
 ## Verify plugin 1.3.2
 
