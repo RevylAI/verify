@@ -1736,7 +1736,7 @@ class Session:
         self._computer_only()
 
 
-_WEB_APP_IDS: dict[tuple[str, str, str], str] = {}
+_WEB_APP_IDS: dict[tuple[str, str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
 
 
@@ -1757,8 +1757,8 @@ def _web_app_id(
     client: Client, target: Target, deadline: Deadline, log: Callable[[str], None] | None
 ) -> str:
     """The target's app_id, or the Revyl web app for its url's origin, found or created once
-    per process and named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the
-    host, so the name in Revyl doesn't show the host."""
+    per process and named app_name or "Verify web <hash>": the first 10 hex digits of the SHA-256
+    of the host, so the name in Revyl doesn't show the host."""
     if target.app_id:
         return target.app_id
     parts = urlsplit(target.url or "")
@@ -1769,12 +1769,13 @@ def _web_app_id(
         else ".".join(_unicode_label(label) for label in hostname.split("."))
     )
     host = hostname if parts.port in (None, 443) else f"{hostname}:{parts.port}"
-    key = (client.base, client._token, host)
+    app_name = target.app_name.strip() if target.app_name is not None else None
+    key = (client.base, client._token, host, app_name or "")
     with _WEB_APP_LOCK:
         cached = _WEB_APP_IDS.get(key)
     if cached:
         return cached
-    name = "Verify web " + hashlib.sha256(host.encode()).hexdigest()[:10]
+    name = app_name or "Verify web " + hashlib.sha256(host.encode()).hexdigest()[:10]
     response = client.request(
         "POST",
         "/api/v1/apps/",
@@ -1815,7 +1816,8 @@ def _web_app_id(
             raise VerifyError(
                 "INVALID_ARGUMENT",
                 f'Revyl app "{name}" ({app_id}) is for {platform}, not web, so Verify can\'t '
-                f"open https://{host} with it. Pass app_id with the id of a Web app in Revyl.",
+                "open the URL with it. Pass app_id with the id of a Web app in Revyl, or another "
+                "app_name.",
             )
     with _WEB_APP_LOCK:
         _WEB_APP_IDS[key] = app_id

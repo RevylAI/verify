@@ -97,6 +97,10 @@ class Target:
     paid Revyl plans. Inside a computer (computer.open()), iOS and Web: run this session's steps on
     the hosting Mac's own vision model first, with Revyl's hosted model as the fallback; defaults
     to True inside a computer opened with inference=True, and False turns it off."""
+    app_name: str | None = None
+    """Web without app_id: the name of the Revyl web app Verify finds or creates for url, such as
+    "Checkout previews", 1 to 100 characters. Defaults to "Verify web <hash>", from a SHA-256 of
+    the URL's host."""
 
     def validate(self, *, hosted: bool = False) -> None:
         def bad(message: str) -> None:
@@ -132,10 +136,13 @@ class Target:
                         else "."
                     )
                 )
-            if any(value is not None for value in (self.url, self.artifact_url, self.branch)):
+            if any(
+                value is not None
+                for value in (self.url, self.artifact_url, self.branch, self.app_name)
+            ):
                 bad(
-                    "url, branch and artifact_url aren't available inside a computer; pass "
-                    "app_id and build_id" + (", or bundle_id." if ios else ".")
+                    "url, branch, artifact_url and app_name aren't available inside a computer; "
+                    "pass app_id and build_id" + (", or bundle_id." if ios else ".")
                 )
             if not ios and (self.device_model is not None or self.os_version is not None):
                 bad(
@@ -218,6 +225,22 @@ class Target:
                 bad("build_id cannot be combined with url or branch.")
             if self.branch and text_length(self.branch) > 255:
                 bad("branch must be non-empty and at most 255 characters.")
+            if self.app_name is not None:
+                if self.app_id is not None:
+                    bad(
+                        "app_name names the web app Verify creates for url; with app_id the app "
+                        "already exists, so pass app_id or app_name, not both."
+                    )
+                if (
+                    not isinstance(self.app_name, str)
+                    or re.search(r"[\x00-\x1f\x7f-\x9f]", self.app_name)
+                    or not 1 <= text_length(self.app_name.strip()) <= 100
+                ):
+                    bad(
+                        "app_name must be 1 to 100 characters after trimming, with no control "
+                        'characters, such as Target(platform="web", url="https://…", '
+                        'app_name="Checkout previews").'
+                    )
             v = self.viewport
             if v is not None:
                 if (
@@ -253,8 +276,11 @@ class Target:
                     "[a-z0-9_-] persona of at most 32 characters."
                 )
             return
-        if any(value is not None for value in (self.url, self.branch, self.viewport, self.sign_in)):
-            bad("url, branch, viewport, and sign_in apply only to web targets.")
+        if any(
+            value is not None
+            for value in (self.url, self.branch, self.app_name, self.viewport, self.sign_in)
+        ):
+            bad("url, branch, app_name, viewport, and sign_in apply only to web targets.")
         if not hosted and (
             sum(
                 value is not None

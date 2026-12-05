@@ -17,6 +17,11 @@ export interface WebAppConfig {
   buildId?: string;
   /** Revyl branch to register the URL on, or to take the newest build from. Needs appId. */
   branch?: string;
+  /**
+   * The name of the Revyl web app Verify finds or creates for url when there is no appId, such as 'Checkout previews':
+   * 1 to 100 characters. Defaults to "Verify web <hash>", from a SHA-256 of the URL's host.
+   */
+  name?: string;
 }
 
 export interface WebTargetConfig {
@@ -249,7 +254,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
   }
 
   if (platform === 'web') {
-    rejectUnknownKeys(app, ['url', 'appId', 'buildId', 'branch'], `${path}.app`, fail, 'web app');
+    rejectUnknownKeys(app, ['url', 'appId', 'buildId', 'branch', 'name'], `${path}.app`, fail, 'web app');
     if (app.appId === undefined) {
       const pinned = app.buildId !== undefined ? 'buildId' : app.branch !== undefined ? 'branch' : undefined;
       if (pinned) fail(`${path}.app.${pinned}`, `needs appId, the Revyl web app the ${pinned === 'buildId' ? 'build' : 'branch'} belongs to: pass app: { appId: '<Revyl web app id>', ${pinned}: ... }, or app: { url } alone to open a URL.`);
@@ -264,6 +269,12 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
     if (app.url !== undefined && app.buildId !== undefined) fail(`${path}.app`, 'takes url or buildId, not both.');
     optionalString(app.branch, `${path}.app.branch`, 255, fail);
     if (app.branch !== undefined && app.buildId !== undefined) fail(`${path}.app`, 'takes branch or buildId, not both.');
+    if (app.name !== undefined) {
+      if (app.appId !== undefined) fail(`${path}.app.name`, 'names the web app Verify creates for app.url; with appId the app already exists, so pass appId or name, not both.');
+      if (typeof app.name !== 'string' || /[\x00-\x1f\x7f-\x9f]/.test(app.name) || app.name.trim() === '' || app.name.trim().length > 100) {
+        fail(`${path}.app.name`, "must be 1 to 100 characters after trimming, with no control characters, such as app: { url, name: 'Checkout previews' }.");
+      }
+    }
     let viewport: WebTargetConfig['viewport'];
     if (target.viewport !== undefined) {
       const raw = asRecord(target.viewport, `${path}.viewport`, fail);
@@ -301,6 +312,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
         ...(app.appId !== undefined ? { appId: app.appId as string } : {}),
         ...(app.buildId !== undefined ? { buildId: app.buildId as string } : {}),
         ...(app.branch !== undefined ? { branch: app.branch as string } : {}),
+        ...(app.name !== undefined ? { name: (app.name as string).trim() } : {}),
       },
       ...(viewport ? { viewport } : {}),
       ...(signIn ? { signIn } : {}),
@@ -381,10 +393,11 @@ const OTHER_PLATFORM_OPTIONS: Record<string, Record<string, string>> = {
     artifactUrl: "artifactUrl applies only to iOS and Android apps; a web app opens a url or a buildId",
     bundleId: "bundleId applies only to iOS and Android apps; a web app opens a url or a buildId",
   },
-  'hosted app': Object.fromEntries(['url', 'branch', 'artifactUrl'].map((key) => [key, `${key} isn't available inside a computer yet; pass app: { appId, buildId } of an existing Revyl build, or for iOS app: { bundleId } of an app already on the simulator`])),
+  'hosted app': Object.fromEntries(['url', 'branch', 'artifactUrl', 'name'].map((key) => [key, `${key} isn't available inside a computer yet; pass app: { appId, buildId } of an existing Revyl build, or for iOS app: { bundleId } of an app already on the simulator`])),
   'mobile app': {
     url: 'url applies only to web apps; on iOS and Android, open a link with session.openUrl(url) after open()',
     branch: 'branch applies only to web apps; pin an iOS or Android build with buildId',
+    name: 'name applies only to web apps, to name the Revyl web app Verify creates for url; on iOS and Android, pass appId of an existing Revyl app',
   },
 };
 

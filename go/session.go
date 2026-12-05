@@ -265,11 +265,11 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 
 var (
 	webAppsMu sync.Mutex
-	webApps   = map[[3]string]string{}
+	webApps   = map[[4]string]string{}
 )
 
 // webAppID returns the target's AppID, or the Revyl web app for its URL's origin, found or created once per process and
-// named "Verify web <hash>": the first 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't show the
+// named AppName or "Verify web <hash>": the first 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't show the
 // host.
 func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (string, error) {
 	if t.AppID != "" {
@@ -296,15 +296,19 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 			host += ":" + strconv.Itoa(n)
 		}
 	}
-	key := [3]string{c.base, c.token, host}
+	appName := strings.TrimSpace(t.AppName)
+	key := [4]string{c.base, c.token, host, appName}
 	webAppsMu.Lock()
 	id, ok := webApps[key]
 	webAppsMu.Unlock()
 	if ok {
 		return id, nil
 	}
-	digest := sha256.Sum256([]byte(host))
-	name := "Verify web " + hex.EncodeToString(digest[:])[:10]
+	name := appName
+	if name == "" {
+		digest := sha256.Sum256([]byte(host))
+		name = "Verify web " + hex.EncodeToString(digest[:])[:10]
+	}
 	r, err := c.send(ctx, http.MethodPost, "/api/v1/apps/", map[string]string{"name": name, "platform": "web"}, true, 30*time.Second, false)
 	if err != nil {
 		return "", err
@@ -338,7 +342,7 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 			return "", err
 		}
 		if existing.Platform != "" && !strings.EqualFold(existing.Platform, "web") {
-			return "", failure(ErrInvalidArgument, fmt.Sprintf("Revyl app %q (%s) is for %s, not web, so Verify can't open https://%s with it. Pass AppID with the ID of a Web app in Revyl.", name, id, existing.Platform, host))
+			return "", failure(ErrInvalidArgument, fmt.Sprintf("Revyl app %q (%s) is for %s, not web, so Verify can't open the URL with it. Pass AppID with the ID of a Web app in Revyl, or another AppName.", name, id, existing.Platform))
 		}
 	}
 	webAppsMu.Lock()

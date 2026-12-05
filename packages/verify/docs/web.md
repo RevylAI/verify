@@ -18,7 +18,7 @@ A URL is all a web target needs. Every web session belongs to a web app in Revyl
 [verify] web: Revyl web app 3f6c2a4e-… for https://pr-123.preview.example.com (created; pin it with app: { appId: '3f6c2a4e-…' })
 ```
 
-Later opens of the same origin reuse that app, and in the same process they make no extra call. Creating the app needs an API key whose role can create apps; with a key that can't, `open()` fails with `AUTH_REJECTED` and you pass the `appId` of an existing Web app instead.
+Later opens of the same origin reuse that app, and in the same process they make no extra call. To pick the name yourself, pass `app: { url, name: 'Checkout previews' }`: Verify finds or creates the web app with exactly that name, 1 to 100 characters, and `name` can't be combined with `appId`. Creating the app needs an API key whose role can create apps; with a key that can't, `open()` fails with `AUTH_REJECTED` and you pass the `appId` of an existing Web app instead.
 
 `npx @revyl/verify init --platform web --url https://example.com` writes a config with this target.
 
