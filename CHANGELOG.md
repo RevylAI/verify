@@ -2,18 +2,28 @@
 
 ## 0.9.3 (unreleased)
 
+Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.
+
+- `openPersistent()` no longer connects to a persistent computer that another run has starting or running. It throws `SESSION_BUSY` and leaves the computer alone, since either run's `close()` would stop it under the other; before, it connected, and the first run to close stopped the computer the other was using. The message says what to do: wait for that run to close it, use another name, or open a copy from a snapshot with `fromSnapshot`. To work next to that run without stopping it, `attach(id, { stopOnClose: false })` with the ID the message names, once the computer is running; for a computer a killed script left running, `attach(id)` and `close()` stop it and keep its disk. A computer whose last stop is still saving is waited for, as before. Two runs that start the same stopped computer within moments of each other can still both connect, because Revyl answers both starts the same way.
+- The docs and the `revyl-verify` skill list a Mac's input limits: `pressKey()` takes `'meta'` for Command (`'cmd'` throws `INVALID_ARGUMENT`), no punctuation keys, and no hover, and `typeFocused()` needs `{ clear: false }`. They also say that a cloud browser's first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED`, and to warm a development server first.
 - A web target without `appId` finds or creates its Revyl web app under a name that doesn't show the URL's host: `Verify web <hash>`, where `<hash>` is the first 10 hex digits of the SHA-256 of the host (lowercase, an international name in its Unicode form, such as `bücher.de` whether you type it so or as `xn--bcher-kva.de`, with the port when it isn't 443), instead of `Verify: <host>`. Private preview hosts no longer appear in your organization's app list or the Sessions list through the app name. Each host still maps to one app, and TypeScript, Python and Go give the same host the same name. Apps named `Verify: <host>` aren't found under the new name, so the next `open()` for each host creates one new app and prints its id with `created;`; you can delete the old `Verify: <host>` apps in Revyl, or keep using one by passing its `appId`. The web app's build still records the URL it opens.
 - A web target takes `app: { url, name }` to name the Revyl web app Verify finds or creates, such as `app: { url: 'https://pr-123.preview.example.com', name: 'Checkout previews' }`, in `open()` and in `verify.config.ts`. Without `name` it stays `Verify web <hash>`. Verify finds the app with exactly that name or creates it, the same way as the default name. `name` must be 1 to 100 characters after trimming, with no control characters, and can't be combined with `appId`, since an `appId` app already exists; iOS, Android and apps opened inside a computer reject it. When an app of that name exists but isn't a web app, `open()` throws `INVALID_ARGUMENT` saying to pass another `name` or an `appId`; that error, and the one for a URL Revyl registered without a build id, no longer show the URL.
 
 ## Go 0.8.3 (unreleased)
 
+- `OpenPersistent` returns `ErrSessionBusy` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `Attach` with `StopOnClose` false for working next to that run, and `Attach` then `Close` for a computer a killed program left running.
 - Without `AppID`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Python 0.7.3 give that host. The next `Open` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
 - `Target.AppName` names the Revyl web app Verify finds or creates for `URL`, such as `AppName: "Checkout previews"`, as `app.name` does in TypeScript 0.9.3: 1 to 100 characters after trimming, no control characters, not with `AppID`, and web only. Empty keeps `Verify web <hash>`.
 
 ## Python 0.7.3 (unreleased)
 
+- `open_persistent()` raises `SESSION_BUSY` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `attach(id, stop_on_close=False)` for working next to that run, and `attach(id)` then `close()` for a computer a killed script left running.
 - Without `app_id`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Go 0.8.3 give that host. The next `open()` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
 - `Target(app_name=...)` names the Revyl web app Verify finds or creates for `url`, such as `app_name="Checkout previews"`, as `app.name` does in TypeScript 0.9.3: 1 to 100 characters after trimming, no control characters, not with `app_id`, and web only. `None` keeps `Verify web <hash>`.
+
+## Verify plugin 1.3.2
+
+- The `verify` skill says a failed script prints a `CODE: message` line, as Verify 0.9.2 does.
 
 ## 0.9.2 (unreleased)
 
@@ -94,7 +104,6 @@ Same release as TypeScript 0.9.1.
 The plugin ships from this repository's `main` branch, not in the npm package, and `init` still writes only the `revyl-verify` skill.
 
 - New `verify` skill: run `/verify` and your agent checks the current change end to end. It reads the diff to see what changed (an iOS or Android app, a website, a signed-in flow, or an app or tool that runs on a Mac), picks the platform, writes and runs one script, and ends with one verdict, pass, fail or inconclusive, with the session link and what was checked. On a fail or inconclusive it reads the session with `verify report`. Each platform links its guide on docs.revyl.com.
-- `revyl-verify` describes how a failure prints as it does in 0.9.1: after `close()` in `finally`, Node prints the `VerifyError` with its `code` below; a `CODE: message` line appears only while a session is still open.
 - `npm run check:links` checks the new skill's links, and the npm package still bundles only `skills/revyl-verify/`.
 
 ## 0.9.0 (unreleased)

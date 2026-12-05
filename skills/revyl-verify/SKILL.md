@@ -35,6 +35,8 @@ try {
 
 Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a hash of the host, or the name in `app: { url, name: 'Checkout previews' }` (not with `appId`), and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` and `branch` need it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`. Or open the configured target and go to the page:
 
+The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open the app URL: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
+
 ```ts
 const session = await open('web'); // the web target in verify.config.ts
 await session.navigate('https://example.com/pricing');
@@ -75,6 +77,8 @@ try {
 
 A Mac runs commands with `exec()`, which takes an argument array rather than a shell string. It reads and writes files, takes screenshots, and clicks and types with `tap({ target })` and `type({ target }, text)`. `instruction()` is not available on a Mac.
 
+On a Mac, `pressKey()` takes the named keys (`'enter'`, `'tab'`, `'escape'`, arrows and the like) or a lowercase letter or digit with modifiers, such as `pressKey('s', { modifiers: ['meta'] })`. Command is `'meta'`: `'cmd'` throws `INVALID_ARGUMENT`. Punctuation keys such as `,` aren't accepted, so a shortcut like Command+, can't be pressed: use the app's menu with `tap()`, and type punctuation with `typeFocused(text, { clear: false })`, or `type()`, which replaces the field's text. There's no hover: `tap()` always clicks. `typeFocused()` throws `INVALID_ARGUMENT` unless you pass `{ clear: false }`; to replace a field's text, use `type({ target }, text)`.
+
 To check the screen in a sentence, open the Mac with `inference: true`. Its own vision model then answers `validation()` and `extract()`, with no per-check fee; on a Mac opened without `inference` they throw `NOT_AVAILABLE_ON_PLATFORM`.
 
 ```ts
@@ -96,7 +100,7 @@ await settings.validation('The Settings app is showing');
 await settings.launchApp('com.apple.Preferences');    // launchApp works inside a Mac too
 ```
 
-To keep a Mac's disk between runs, open it with `openPersistent('<name>')` instead of `open()`: `close()` stops it and keeps the disk, and `deletePersistent('<name>')` stops it if it is running, which saves the disk, then removes the computer and its disk for good. `deletePersistent` and `deleteSnapshot` throw `NOT_FOUND` when nothing has that name or ID, so cleanup that may run twice catches it. Saved disks and snapshots bill at $0.04 per GB-month until deleted, so delete the ones you no longer need. A persistent computer gets the Mac's model only when it is created, so pass `openPersistent('<name>', { inference: true })` the first time if you will call `validation()` or `extract()` on it. File calls take paths relative to the Mac's workspace (`notes.txt`, not `~/notes.txt` or `/Users/...`); in `exec`, `$HOME` is that workspace.
+To keep a Mac's disk between runs, open it with `openPersistent('<name>')` instead of `open()`: `close()` stops it and keeps the disk. One run uses a persistent computer at a time: while another run has it starting or running, `openPersistent()` throws `SESSION_BUSY`, so use another name per parallel run. `deletePersistent('<name>')` stops it if it is running, which saves the disk, then removes the computer and its disk for good. `deletePersistent` and `deleteSnapshot` throw `NOT_FOUND` when nothing has that name or ID, so cleanup that may run twice catches it. Saved disks and snapshots bill at $0.04 per GB-month until deleted, so delete the ones you no longer need. A persistent computer gets the Mac's model only when it is created, so pass `openPersistent('<name>', { inference: true })` the first time if you will call `validation()` or `extract()` on it. File calls take paths relative to the Mac's workspace (`notes.txt`, not `~/notes.txt` or `/Users/...`); in `exec`, `$HOME` is that workspace.
 
 Mac computers, local inference and persistent computers come with paid Revyl plans. If Revyl refuses one (`upgrade_required`, `inference_not_enabled` or `persistent_computers_not_enabled`), tell the user their organization's plan needs an upgrade instead of retrying.
 

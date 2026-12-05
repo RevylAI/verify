@@ -64,7 +64,7 @@ type OpenPersistentOptions struct {
 	// at least 9 minutes, since the computer starts saving its disk 3 minutes before it ends, after a start
 	// that can take 6 minutes, otherwise
 	// ErrInvalidArgument. Revyl sets the maximum (24 hours today). Zero means 2 hours.
-	// Not applied when the computer was already running. Same as Target.Timeout for Open.
+	// Same as Target.Timeout for Open.
 	Timeout time.Duration
 	// Inference is used only when this call creates the computer: run it on Macs whose own vision model is loaded, as
 	// Target.Inference does for Open, so Validation and Extract work on it. The computer keeps this for every later start.
@@ -143,7 +143,8 @@ type ComputerSnapshot struct {
 // stopped, and waiting until it is ready. Its disk outlives every stop: Close keeps it, and the next OpenPersistent
 // with the same name boots from it. Names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or
 // digit; the same name opens the same computer from Go, TypeScript and Python. Pass an ID from ListPersistent to
-// open an existing computer without creating one. If it is already running, OpenPersistent connects to it.
+// open an existing computer without creating one. A computer that is already starting or running is in use by another
+// run, so OpenPersistent returns ErrSessionBusy and leaves it alone: either run's Close would stop it under the other.
 //
 // Persistent computers come with paid Revyl plans. Without one, OpenPersistent and SaveSnapshot return
 // ErrNotAvailableOnPlatform with Reason ReasonPersistentComputersNotEnabled:
@@ -154,8 +155,8 @@ type ComputerSnapshot struct {
 //	}
 //
 // Every persistent-computer function returns a *Error; test it with errors.Is(err, verify.ErrNotFound) and read its
-// Message for what to do: ErrNotFound (no computer or snapshot by that name or ID), ErrSessionBusy (the computer is
-// running, or its last stop hasn't finished), ErrTimeout (a wait ran out; the call can be repeated),
+// Message for what to do: ErrNotFound (no computer or snapshot by that name or ID), ErrSessionBusy (another run is
+// using the computer, or its last stop hasn't finished), ErrTimeout (a wait ran out; the call can be repeated),
 // ErrComputerLimit (the organization keeps its maximum number of snapshots, or can't start another computer now),
 // ErrNotAvailableOnPlatform, ErrInvalidArgument, ErrAuthRejected, ErrSessionStartFailed and ErrAPI.
 //
@@ -363,6 +364,7 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 						s.logLine("starting from its saved disk " + s.viewer)
 						break
 					}
+					attempted = false
 				}
 				if !waiting {
 					s.logLine("waiting for its last stop to finish saving its disk")
@@ -379,8 +381,9 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 					status = next
 				}
 			}
-			if status.State == "running" || status.State == "starting" {
-				s.logLine("already " + status.State + "; connecting " + s.viewer)
+			if !started {
+				attempted = false
+				return computerInUse(name, id, status.State)
 			}
 			r, err = persistentCall(ctx, c, "GET", persistentBase+"/"+id+"/report", nil, false, "")
 			if err != nil {
@@ -797,6 +800,14 @@ func timeoutOr(ctx context.Context, err error, message string) error {
 		return err
 	}
 	return &Error{Code: ErrTimeout, Message: message, Cause: err}
+}
+
+func computerInUse(name, id, state string) error {
+	once := ""
+	if state == "starting" {
+		once = " once ListPersistent shows it running"
+	}
+	return failure(ErrSessionBusy, fmt.Sprintf("%s is already %s in another run, so OpenPersistent didn't connect: that run's Close would stop it under this one. Wait for that run to close it and call OpenPersistent(ctx, %q) again, use another name, or open a copy from one of its snapshots with OpenPersistent(ctx, \"<new name>\", OpenPersistentOptions{FromSnapshot: ...}). To work next to that run without stopping it, use Attach(ctx, %q, OpenOptions{StopOnClose: &keep}) with keep := false%s. If no run is using it, such as after a killed script, Attach(ctx, %q) and Close it, which keeps its disk.", name, state, name, id, once, id))
 }
 
 func computerNotFound(reference string) error {

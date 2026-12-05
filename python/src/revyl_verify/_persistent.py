@@ -173,7 +173,9 @@ def open_persistent(
     the next open_persistent() with the same name boots from it. Names are 1-64 letters, digits,
     '.', '_' or '-', starting with a letter or digit; the same name opens the same computer from
     Python, TypeScript and Go. Pass an ID from list_persistent() to open an existing computer
-    without creating one. If it is already running, open_persistent() connects to it.
+    without creating one. A computer that is already starting or running is in use by another
+    run, so open_persistent() raises SESSION_BUSY and leaves it alone: either run's close() would
+    stop it under the other.
 
     from_snapshot: used only when this call creates the computer: its disk starts as this
     snapshot's (a name or ID from list_snapshots()). If the computer already exists it opens as it
@@ -182,8 +184,7 @@ def open_persistent(
     timeout: how long this run may last before the computer stops itself (keeping its disk), in
     whole seconds, at least 540, since it starts saving its disk 3 minutes before it ends, after a
     start that can take 6 minutes. Revyl
-    sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was
-    already running. Same as Target("mac", timeout=...).
+    sets the maximum (24 hours today). Defaults to 2 hours. Same as Target("mac", timeout=...).
 
     inference: used only when this call creates the computer: run it on Macs whose own vision
     model is loaded, as Target("mac", inference=True) does, so validation() and extract() work on
@@ -202,9 +203,9 @@ def open_persistent(
 
     Every persistent-computer call raises VerifyError, with .code saying what happened and the
     message saying what to do: NOT_FOUND (no computer or snapshot by that name or ID), SESSION_BUSY
-    (the computer is running, or its last stop hasn't finished), TIMEOUT (a wait ran out; the call
-    can be repeated), COMPUTER_LIMIT (the organization keeps its maximum number of snapshots,
-    or can't start another computer now), NOT_AVAILABLE_ON_PLATFORM, INVALID_ARGUMENT,
+    (another run is using the computer, or its last stop hasn't finished), TIMEOUT (a wait ran
+    out; the call can be repeated), COMPUTER_LIMIT (the organization keeps its maximum number of
+    snapshots, or can't start another computer now), NOT_AVAILABLE_ON_PLATFORM, INVALID_ARGUMENT,
     AUTH_REJECTED, SESSION_START_FAILED and API_ERROR.
 
     Example::
@@ -317,13 +318,15 @@ def open_persistent(
                         started = True
                         session._log(f"starting from its saved disk {session.viewer_url}")
                         break
+                    attempted = False
                 if not waiting:
                     session._log("waiting for its last stop to finish saving its disk")
                 waiting = True
                 deadline.pause(5)
                 status = _read_status(client, computer_id, deadline) or status
-            if status.state in ("running", "starting"):
-                session._log(f"already {status.state}; connecting {session.viewer_url}")
+            if not started:
+                attempted = False
+                raise _computer_in_use(name, computer_id, status.state)
             response = _call(client, "GET", f"{_BASE}/{computer_id}/report", deadline)
         started = True
         track(session)
@@ -837,6 +840,21 @@ def _min_timeout_seconds(response: Response) -> int | None:
     if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum <= 0:
         return None
     return minimum
+
+
+def _computer_in_use(name: str, computer_id: str, state: str) -> VerifyError:
+    return VerifyError(
+        "SESSION_BUSY",
+        f"{name} is already {state} in another run, so open_persistent() didn't connect: that "
+        "run's close() would stop it under this one. Wait for that run to close it and call "
+        f"open_persistent('{name}') again, use another name, or open a copy from one of its "
+        "snapshots with open_persistent('<new name>', from_snapshot=...). To work next to that "
+        f"run without stopping it, use attach('{computer_id}', stop_on_close=False)"
+        + (" once list_persistent() shows it running" if state == "starting" else "")
+        + ". If no run is "
+        f"using it, such as after a killed script, attach('{computer_id}') and close() it, which "
+        "keeps its disk.",
+    )
 
 
 def _computer_not_found(reference: str) -> VerifyError:

@@ -465,7 +465,7 @@ import { openPersistent, saveSnapshot, listPersistent, listSnapshots, deletePers
 
 | Call | Result |
 | --- | --- |
-| `openPersistent(name, { fromSnapshot?, inference?, withoutInference?, timeoutMs?, startTimeout?, log? }?)` | A running Mac with every computer method, plus `name` and `created`. Creates the computer the first time, boots a stopped one from its disk, and connects to a running one. `close()` stops it and keeps its disk |
+| `openPersistent(name, { fromSnapshot?, inference?, withoutInference?, timeoutMs?, startTimeout?, log? }?)` | A running Mac with every computer method, plus `name` and `created`. Creates the computer the first time and boots a stopped one from its disk. One that another run has starting or running throws `SESSION_BUSY`, since either run's `close()` would stop it under the other. `close()` stops it and keeps its disk |
 | `saveSnapshot(computer, name, { waitTimeout? }?)` | A `ComputerSnapshot` of a stopped computer's disk, once the save is copied off its Mac |
 | `listPersistent()` | `{ id, state, savedAt?, savedOffHost, createdAt, savedDiskExpiresAt? }[]` |
 | `listSnapshots()` | `{ id, name, computerId, savedAt, expiresAt?, savedDiskExpiresAt? }[]` |
