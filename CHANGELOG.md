@@ -1,5 +1,9 @@
 # Changelog
 
+## Verify plugin 1.4.0
+
+- The `verify` skill is removed. The plugin now ships only `revyl-verify`, the SDK reference skill that `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.
+
 ## Verify plugin 1.3.2
 
 - The `verify` skill says a failed script prints a `CODE: message` line, as Verify 0.9.2 does.
