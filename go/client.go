@@ -20,7 +20,7 @@ import (
 const (
 	backendURL = "https://backend.revyl.ai"
 	appURL     = "https://app.revyl.ai"
-	Version    = "0.8.2"
+	Version    = "0.8.3"
 )
 
 type client struct {

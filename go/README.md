@@ -1,6 +1,6 @@
 # Verify for Go
 
-**One release, three languages.** Go `github.com/RevylAI/verify/go` v0.8.2 = TypeScript `@revyl/verify` 0.9.2 = Python `revyl-verify` 0.7.2: the same release with the same features. Each language keeps its own version line, so "since" notes name the Go version.
+**One release, three languages.** Go `github.com/RevylAI/verify/go` v0.8.3 = TypeScript `@revyl/verify` 0.9.3 = Python `revyl-verify` 0.7.3: the same release with the same features. Each language keeps its own version line, so "since" notes name the Go version.
 
 Open a Revyl cloud browser or mobile device for instruction and validation steps, or a Mac computer for commands and files. This Go SDK uses the standard library plus `gopkg.in/yaml.v3`, which reads `.revyl/config.yaml` for session profiles. It is not a test runner. It does not provide `test`, `describe`, or `expect`.
 
@@ -11,10 +11,10 @@ Use Go 1.26.9 or later and a Revyl account. Set `REVYL_API_KEY` through your she
 The module lives in the repository's `go/` subdirectory. Install the tagged release with:
 
 ```sh
-go get github.com/RevylAI/verify/go@v0.8.2
+go get github.com/RevylAI/verify/go@v0.8.3
 ```
 
-Go releases use independent repository tags such as `go/v0.8.2`; npm versions do not version this module. Commit the resulting `go.mod` and `go.sum` in your app to pin dependencies.
+Go releases use independent repository tags such as `go/v0.8.3`; npm versions do not version this module. Commit the resulting `go.mod` and `go.sum` in your app to pin dependencies.
 
 ## Set up your coding agent
 
@@ -42,7 +42,7 @@ This program opens the iOS Settings app on a cloud simulator, which every accoun
 ```sh
 mkdir verify-go && cd verify-go
 go mod init example.com/verify-go
-go get github.com/RevylAI/verify/go@v0.8.2
+go get github.com/RevylAI/verify/go@v0.8.3
 ```
 
 Save this as `main.go`:
@@ -848,7 +848,7 @@ func run() (err error) {
 - **Limits.** 100 snapshots per organization by default. Past that, `ErrComputerLimit` (`snapshot_limit`): delete one you no longer need, then try again.
 - **Cleanup.** `DeletePersistent(ctx, nameOrID)` stops a running computer the normal way, which saves its disk, then deletes the computer and its saved disk for good; its snapshots stay. `DeleteSnapshot(ctx, nameOrID)` deletes a snapshot; computers made from it keep their disks. Both return `ErrNotFound` when nothing has that name or ID, including one already deleted, so cleanup that may run twice checks `errors.Is(err, verify.ErrNotFound)`.
 - **Paths.** File calls take paths relative to the workspace, `/Users/computer/workspace`, which is also `$HOME` for commands. They don't expand `~` and refuse absolute paths; reach other folders, such as `/Users/computer/Desktop`, through `Exec`.
-- **In CI, budget the waits.** `OpenPersistent` waits up to 15 minutes, `Close` up to 10 for the save, `SaveSnapshot` up to 15 and a copy's start another 15. A job killed by its timeout never runs your deferred `Close`. Set `StartTimeout`, `WaitTimeout` and `Timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/go/v0.8.2/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
+- **In CI, budget the waits.** `OpenPersistent` waits up to 15 minutes, `Close` up to 10 for the save, `SaveSnapshot` up to 15 and a copy's start another 15. A job killed by its timeout never runs your deferred `Close`. Set `StartTimeout`, `WaitTimeout` and `Timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/go/v0.8.3/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
 - **Lists.** `ListPersistent(ctx)` lists your organization's persistent computers by ID, because Revyl stores no names: compare with the `ID()` of a session `OpenPersistent` returned. `ListSnapshots(ctx)` lists snapshots.
 - **Busy or unavailable.** `ErrSessionBusy` (`run_conflict`) means the last run hasn't finished stopping: its disk is kept, so try again in a few minutes. `ErrSessionStartFailed` (`saved_disk_unavailable`) means the Mac holding the save is offline or no Mac can start it right now: the disk is kept, so try again later.
 

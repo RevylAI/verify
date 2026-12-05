@@ -157,7 +157,7 @@ To read a finished session's result after the script exited, run `npx @revyl/ver
 
 ## Python and Go
 
-Use the SDK in the project's language; the steps and rules above are the same, and a web app is pinned with `app_id=` in Python and `AppID:` in Go. TypeScript 0.9.2, Python 0.7.2 and Go v0.8.2 are the same release with the same features.
+Use the SDK in the project's language; the steps and rules above are the same, and a web app is pinned with `app_id=` in Python and `AppID:` in Go. TypeScript 0.9.3, Python 0.7.3 and Go v0.8.3 are the same release with the same features.
 
 ```python
 # pip install revyl-verify  (Python 3.10 or later)
@@ -168,7 +168,7 @@ with open(Target(platform="web", url="https://example.com/pricing")) as session:
 ```
 
 ```go
-// go get github.com/RevylAI/verify/go@v0.8.2
+// go get github.com/RevylAI/verify/go@v0.8.3
 session, err := verify.Open(ctx, verify.Target{Platform: verify.Web, URL: "https://example.com/pricing"})
 if err != nil {
 	return err
@@ -183,4 +183,4 @@ if _, err := session.Validation(ctx, "The page shows a pricing table with at lea
 
 - The docs for the installed version are in `node_modules/@revyl/verify/docs/`: `agents.md` for agents, `api.md` for every call, `errors.md` for every error.
 - Online: https://docs.revyl.com/verify, with guides to [check an iOS change](https://docs.revyl.com/verify/guides/check-an-ios-change), [run one script on iOS, Android and the web](https://docs.revyl.com/verify/guides/every-platform), [start signed in](https://docs.revyl.com/verify/guides/session-profiles), [use Playwright over CDP](https://docs.revyl.com/verify/guides/playwright-cdp), [drive a cloud Mac](https://docs.revyl.com/verify/guides/mac-computer), [check a Mac's screen with its own model](https://docs.revyl.com/verify/guides/mac-model-checks), [check apps inside an inference Mac](https://docs.revyl.com/verify/guides/apps-inside-an-inference-mac) and [keep a Mac between runs](https://docs.revyl.com/verify/guides/persistent-computers).
-- Python: https://github.com/RevylAI/verify/blob/py/v0.7.2/python/README.md. Go: https://github.com/RevylAI/verify/blob/go/v0.8.2/go/README.md. TypeScript docs for this version: https://github.com/RevylAI/verify/tree/v0.9.2/packages/verify/docs.
+- Python: https://github.com/RevylAI/verify/blob/py/v0.7.3/python/README.md. Go: https://github.com/RevylAI/verify/blob/go/v0.8.3/go/README.md. TypeScript docs for this version: https://github.com/RevylAI/verify/tree/v0.9.3/packages/verify/docs.
