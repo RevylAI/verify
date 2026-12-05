@@ -12,13 +12,13 @@ Web is available to every organization, including the Free plan.
 }
 ```
 
-A URL is all a web target needs. Every web session belongs to a web app in Revyl, so on the first `open()` for a URL's origin (`https://pr-123.preview.example.com` above), Verify finds or creates one Revyl web app for it, named `Verify: <host>`, and prints its id once:
+A URL is all a web target needs. Every web session belongs to a web app in Revyl, so on the first `open()` for a URL's origin (`https://pr-123.preview.example.com` above), Verify finds or creates one Revyl web app for it, named `Verify web <hash>`, where `<hash>` is the first 10 hex digits of the SHA-256 of the host, so the app list in Revyl doesn't show the host. It prints the app's id once:
 
 ```text
 [verify] web: Revyl web app 3f6c2a4e-… for https://pr-123.preview.example.com (created; pin it with app: { appId: '3f6c2a4e-…' })
 ```
 
-Later opens of the same origin reuse that app, and in the same process they make no extra call. Creating the app needs an API key whose role can create apps; with a key that can't, `open()` fails with `AUTH_REJECTED` and you pass the `appId` of an existing Web app instead.
+Later opens of the same origin reuse that app, and in the same process they make no extra call. To pick the name yourself, pass `app: { url, name: 'Checkout previews' }`: Verify finds or creates the web app with exactly that name, 1 to 100 characters, and `name` can't be combined with `appId`. Creating the app needs an API key whose role can create apps; with a key that can't, `open()` fails with `AUTH_REJECTED` and you pass the `appId` of an existing Web app instead.
 
 `npx @revyl/verify init --platform web --url https://example.com` writes a config with this target.
 
@@ -37,7 +37,8 @@ npx @revyl/verify init --platform web --app-id <app-id> --url https://example.co
 
 ## What it opens
 
-- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
+- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. Revyl keeps one build per app and URL, so opening the same URL again reuses that build; the build holds the full URL. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
+- The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open the app URL: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
 - With `app.appId` and `app.buildId`, it opens that exact build.
 - With `app.appId` alone, it opens the newest web build of the app, on `app.branch` when set and otherwise on the app's default branch.
 

@@ -60,6 +60,7 @@ from ._models import (
     StepResult,
     Target,
     text_length,
+    trim_app_name,
 )
 from ._session_profile import (
     REPOSITORY_RETRY_DELAYS,
@@ -1765,7 +1766,7 @@ class Session:
         self._computer_only()
 
 
-_WEB_APP_IDS: dict[tuple[str, str, str], str] = {}
+_WEB_APP_IDS: dict[tuple[str, str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
 
 
@@ -1787,23 +1788,42 @@ def _idna_hosts(host: str | None) -> tuple[str, ...]:
     return tuple(forms) if idna2003 in forms else (*forms, idna2003)
 
 
+def _unicode_label(label: str) -> str:
+    """A host label with its xn-- punycode decoded and lowercased, or as written when it
+    doesn't decode, so a host names the same web app however it was typed."""
+    if not label.startswith("xn--"):
+        return label
+    try:
+        decoded = label[4:].encode("ascii").decode("punycode").lower()
+        decoded.encode()
+    except UnicodeError:
+        return label
+    return decoded
+
+
 def _web_app_id(
     client: Client, target: Target, deadline: Deadline, log: Callable[[str], None] | None
 ) -> str:
     """The target's app_id, or the Revyl web app for its url's origin, found or created once
-    per process and named "Verify: <host>"."""
+    per process and named app_name or "Verify web <hash>": the first 10 hex digits of the SHA-256
+    of the host, so the name in Revyl doesn't show the host."""
     if target.app_id:
         return target.app_id
     parts = urlsplit(target.url or "")
     hostname = parts.hostname or ""
-    hostname = f"[{hostname}]" if ":" in hostname else hostname
+    hostname = (
+        f"[{hostname}]"
+        if ":" in hostname
+        else ".".join(_unicode_label(label) for label in hostname.split("."))
+    )
     host = hostname if parts.port in (None, 443) else f"{hostname}:{parts.port}"
-    key = (client.base, client._token, host)
+    app_name = trim_app_name(target.app_name) if target.app_name is not None else None
+    key = (client.base, client._token, host, app_name or "")
     with _WEB_APP_LOCK:
         cached = _WEB_APP_IDS.get(key)
     if cached:
         return cached
-    name = f"Verify: {host}"
+    name = app_name or "Verify web " + hashlib.sha256(host.encode()).hexdigest()[:10]
     response = client.request(
         "POST",
         "/api/v1/apps/",
@@ -1845,9 +1865,9 @@ def _web_app_id(
         if isinstance(platform, str) and platform.lower() != "web":
             raise VerifyError(
                 "INVALID_ARGUMENT",
-                f"Revyl app {app_id}, the one Verify keeps for the app URL's origin, is for "
-                f"{platform}, not web, so Verify can't open the app URL with it. Pass app_id "
-                "with the id of a Web app in Revyl.",
+                f'Revyl app "{name}" ({app_id}) is for {platform}, not web, so Verify can\'t '
+                "open the URL with it. Pass app_id with the id of a Web app in Revyl, or another "
+                "app_name.",
             )
     with _WEB_APP_LOCK:
         _WEB_APP_IDS[key] = app_id

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -38,8 +39,11 @@ type Target struct {
 	AppID    string
 	BundleID string
 	// URL is the public HTTPS URL a web target opens. Without AppID, Verify finds or creates one Revyl web app for the
-	// URL's origin, named "Verify: <host>", and logs its ID once per process.
-	URL                string
+	// URL's origin, named "Verify web <hash>" from a SHA-256 of the host, and logs its ID once per process.
+	URL string
+	// AppName, on a web target without AppID, names the Revyl web app Verify finds or creates for URL, such as
+	// "Checkout previews": 1 to 100 characters. Empty means "Verify web <hash>", from a SHA-256 of the URL's host.
+	AppName            string
 	BuildID            string
 	ArtifactURL        string
 	Branch             string
@@ -107,6 +111,11 @@ var personaPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 func textLength(s string) int { return len(utf16.Encode([]rune(s))) }
 
+// trimAppName removes the leading and trailing whitespace and U+FEFF that JavaScript's trim() removes.
+func trimAppName(name string) string {
+	return strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+}
+
 func (t *Target) validate(hosted bool) error {
 	bad := func(message string) error { return failure(ErrInvalidArgument, message) }
 	if t.Platform != Web && t.Platform != IOS && t.Platform != Android && !t.Platform.computer() {
@@ -119,7 +128,7 @@ func (t *Target) validate(hosted bool) error {
 		return bad("StartTimeout must be between 10 seconds and 30 minutes.")
 	}
 	if t.Platform.computer() {
-		if t.AppID != "" || t.BundleID != "" || t.URL != "" || t.BuildID != "" || t.ArtifactURL != "" || t.Branch != "" || t.DeviceModel != "" || t.OSVersion != "" || t.IdleTimeoutSeconds != 0 || t.Viewport != nil || t.SignIn != nil {
+		if t.AppID != "" || t.BundleID != "" || t.URL != "" || t.AppName != "" || t.BuildID != "" || t.ArtifactURL != "" || t.Branch != "" || t.DeviceModel != "" || t.OSVersion != "" || t.IdleTimeoutSeconds != 0 || t.Viewport != nil || t.SignIn != nil {
 			return bad("Computer targets accept only Platform, StartTimeout, Timeout, and Inference.")
 		}
 		if t.Platform == Linux && t.Inference != nil && *t.Inference {
@@ -154,8 +163,8 @@ func (t *Target) validate(hosted bool) error {
 		}
 	}
 	if hosted {
-		if t.URL != "" || t.Branch != "" || t.ArtifactURL != "" {
-			return bad("computer.Open can't select URL, Branch or ArtifactURL. Pass AppID and BuildID UUIDs, or for iOS a BundleID such as \"com.apple.Preferences\".")
+		if t.URL != "" || t.Branch != "" || t.ArtifactURL != "" || t.AppName != "" {
+			return bad("computer.Open can't select URL, Branch, ArtifactURL or AppName. Pass AppID and BuildID UUIDs, or for iOS a BundleID such as \"com.apple.Preferences\".")
 		}
 		if t.BundleID != "" && t.Platform != IOS {
 			return bad("BundleID works inside a computer only for iOS for now. For web and Android, pass AppID and BuildID UUIDs.")
@@ -191,6 +200,15 @@ func (t *Target) validate(hosted bool) error {
 		if t.Branch != "" && (strings.TrimSpace(t.Branch) == "" || textLength(t.Branch) > 255) {
 			return bad("Branch must be non-empty and at most 255 characters.")
 		}
+		if t.AppName != "" {
+			if t.AppID != "" {
+				return bad("AppName names the web app Verify creates for URL; with AppID the app already exists, so pass AppID or AppName, not both.")
+			}
+			name := trimAppName(t.AppName)
+			if name == "" || textLength(name) > 100 || strings.ContainsFunc(t.AppName, func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
+				return bad("AppName must be 1 to 100 characters after trimming, with no control characters, such as verify.Target{Platform: verify.Web, URL: \"https://…\", AppName: \"Checkout previews\"}.")
+			}
+		}
 		if v := t.Viewport; v != nil {
 			if v.Width < 320 || v.Width > 3840 || v.Height < 240 || v.Height > 2160 || (v.DeviceScaleFactor != 0 && !(v.DeviceScaleFactor >= 1 && v.DeviceScaleFactor <= 3)) {
 				return bad("Viewport dimensions must be 320–3840 by 240–2160, with scale 1–3 when set.")
@@ -203,8 +221,8 @@ func (t *Target) validate(hosted bool) error {
 		}
 		return nil
 	}
-	if t.URL != "" || t.Branch != "" || t.Viewport != nil || t.SignIn != nil {
-		return bad("URL, Branch, Viewport, and SignIn apply only to web targets.")
+	if t.URL != "" || t.Branch != "" || t.AppName != "" || t.Viewport != nil || t.SignIn != nil {
+		return bad("URL, Branch, AppName, Viewport, and SignIn apply only to web targets.")
 	}
 	if !hosted {
 		sources := 0
