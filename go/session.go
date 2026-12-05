@@ -680,7 +680,7 @@ func (s *Session) startReason(reason *string) string {
 
 // idnaHost is host with each non-ASCII label in its IDNA (punycode) form, as Revyl and browsers write it.
 func idnaHost(host string) string {
-	labels := strings.Split(strings.ToLower(host), ".")
+	labels := strings.Split(lowerHost(host), ".")
 	for i, label := range labels {
 		if encoded, ok := punycode(label); ok {
 			labels[i] = "xn--" + encoded
