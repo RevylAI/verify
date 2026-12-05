@@ -37,6 +37,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
 - `timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `idle_timeout_seconds`.
 
+## Verify plugin 1.4.0
+
+- The `verify` skill is removed. The plugin now ships only `revyl-verify`, the SDK reference skill that `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.
+
 ## Verify plugin 1.3.2
 
 - The `verify` skill says a failed script prints a `CODE: message` line, as Verify 0.9.2 does.
