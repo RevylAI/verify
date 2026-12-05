@@ -573,9 +573,105 @@ func (s *Session) startReason(reason *string) string {
 		said = *reason
 	}
 	if u, err := url.Parse(s.appURL); s.appURL != "" && err == nil && u.Hostname() != "" {
-		said = regexp.MustCompile("(?i)"+regexp.QuoteMeta(u.Hostname())).ReplaceAllLiteralString(said, "the app URL")
+		for _, host := range []string{u.Hostname(), idnaHost(u.Hostname())} {
+			said = regexp.MustCompile("(?i)"+regexp.QuoteMeta(host)).ReplaceAllLiteralString(said, "the app URL")
+		}
 	}
 	return sentence(said)
+}
+
+// idnaHost is host with each non-ASCII label in its IDNA (punycode) form, as Revyl and browsers write it.
+func idnaHost(host string) string {
+	labels := strings.Split(strings.ToLower(host), ".")
+	for i, label := range labels {
+		if encoded, ok := punycode(label); ok {
+			labels[i] = "xn--" + encoded
+		}
+	}
+	return strings.Join(labels, ".")
+}
+
+const (
+	punycodeBase = 36
+	punycodeTMin = 1
+	punycodeTMax = 26
+	punycodeSkew = 38
+	punycodeDamp = 700
+)
+
+// punycode encodes a label as RFC 3492 says, and reports false for an all-ASCII label.
+func punycode(label string) (string, bool) {
+	runes := []rune(label)
+	var out []byte
+	for _, r := range runes {
+		if r < 0x80 {
+			out = append(out, byte(r))
+		}
+	}
+	basic := len(out)
+	if basic == len(runes) {
+		return "", false
+	}
+	if basic > 0 {
+		out = append(out, '-')
+	}
+	n, delta, bias, handled := 0x80, 0, 72, basic
+	for handled < len(runes) {
+		next := int(^uint32(0) >> 1)
+		for _, r := range runes {
+			if int(r) >= n && int(r) < next {
+				next = int(r)
+			}
+		}
+		delta += (next - n) * (handled + 1)
+		n = next
+		for _, r := range runes {
+			if int(r) < n {
+				delta++
+			}
+			if int(r) != n {
+				continue
+			}
+			q := delta
+			for k := punycodeBase; ; k += punycodeBase {
+				t := min(max(k-bias, punycodeTMin), punycodeTMax)
+				if q < t {
+					break
+				}
+				out = append(out, punycodeDigit(t+(q-t)%(punycodeBase-t)))
+				q = (q - t) / (punycodeBase - t)
+			}
+			out = append(out, punycodeDigit(q))
+			bias = punycodeAdapt(delta, handled+1, handled == basic)
+			delta = 0
+			handled++
+		}
+		delta++
+		n++
+	}
+	return string(out), true
+}
+
+func punycodeDigit(d int) byte {
+	if d < 26 {
+		return byte('a' + d)
+	}
+	return byte('0' + d - 26)
+}
+
+func punycodeAdapt(delta, points int, first bool) int {
+	if first {
+		delta /= punycodeDamp
+	} else {
+		delta /= 2
+	}
+	delta += delta / points
+	k := 0
+	for delta > (punycodeBase-punycodeTMin)*punycodeTMax/2 {
+		delta /= punycodeBase - punycodeTMin
+		k += punycodeBase
+	}
+	return k + (punycodeBase-punycodeTMin+1)*delta/(delta+punycodeSkew)
 }
 
 func (s *Session) waitForProfile(ctx context.Context) error {

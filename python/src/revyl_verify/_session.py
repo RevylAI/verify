@@ -547,7 +547,8 @@ class Session:
             written = re.match(
                 r"[a-z][a-z0-9+.-]*://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)", self._app_url, re.I
             )
-            for host in (urlsplit(self._app_url).hostname, written.group(1) if written else None):
+            parsed = urlsplit(self._app_url).hostname
+            for host in (parsed, written.group(1) if written else None, _idna_host(parsed)):
                 if host:
                     said = re.sub(re.escape(host), "the app URL", said, flags=re.I)
         return said if said[-1] in ".!?" else said + "."
@@ -1766,6 +1767,16 @@ class Session:
 
 _WEB_APP_IDS: dict[tuple[str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
+
+
+def _idna_host(host: str | None) -> str | None:
+    """The host's IDNA (punycode) form, as Revyl and browsers write a non-ASCII host."""
+    if not host or host.isascii():
+        return None
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
 
 
 def _web_app_id(
