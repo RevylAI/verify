@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Session profiles work from a version 2 `.revyl/config.yaml`, which has `app_id` values and no `project.id`, in TypeScript, Python and Go. Verify asks Revyl for the config it stores for the file's apps and runs the profile from that project. Revyl has one once the config is merged to the default branch of a connected repository; until then an explicit profile fails with `CONFIG_INVALID` and says so, and the file's `session.default_profile` is skipped with a log line, so a plain `open()` no longer fails on a version 2 file. Version 1 files are read as before.
+
 ## 0.9.3 (2026-12-05)
 
 Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.

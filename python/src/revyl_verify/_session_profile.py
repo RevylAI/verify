@@ -13,7 +13,16 @@ import yaml
 
 from ._git_branch import detect_git_branch
 from ._models import UUID_PATTERN, Platform
-from ._transport import Json, RefusalReason, Response, SessionProfileOutcome, VerifyError
+from ._transport import (
+    Cancellation,
+    Client,
+    Deadline,
+    Json,
+    RefusalReason,
+    Response,
+    SessionProfileOutcome,
+    VerifyError,
+)
 
 _NONE = "none"
 _PROFILE_NAME = re.compile(r"[a-z0-9-]{1,64}")
@@ -30,6 +39,9 @@ class SessionProfilePlan:
     config_path: str | None
     fields: dict[str, Json]
     implicit: bool = False
+    # The apps a config without project.id names; open() resolves the source from them.
+    app_ids: tuple[str, ...] = ()
+    git_branch_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,7 +116,7 @@ def plan_session_profile(
             f"{os.path.abspath(cwd)} or any folder above it. Run open() from your app's "
             f"checkout, or pass {_NONE_HINT}.",
         )
-    project, session = _read_config(config_path)
+    version, app_ids, project, session = _read_config(config_path)
     name = profile
     if name is None:
         fallback = session.get("default_profile")
@@ -117,7 +129,14 @@ def plan_session_profile(
             )
         name = fallback
     project_id = project.get("id")
-    if not isinstance(project_id, str) or not UUID_PATTERN.fullmatch(project_id):
+    has_project_id = isinstance(project_id, str) and UUID_PATTERN.fullmatch(project_id) is not None
+    if not has_project_id and version == 2 and not app_ids:
+        raise VerifyError(
+            "CONFIG_INVALID",
+            f'{config_path}: session profile "{name}" needs the config\'s app_id. Run '
+            f"'revyl init' in this folder to link the app, or pass {_NONE_HINT}.",
+        )
+    if not has_project_id and not app_ids:
         raise VerifyError(
             "CONFIG_INVALID",
             f"{config_path}: project.id must be your Revyl project's UUID, which session "
@@ -153,20 +172,91 @@ def plan_session_profile(
         )
     project_root = os.path.dirname(os.path.dirname(config_path))
     files = _checkout_files(name, script, requires_checkout is True, project_root, config_path)
-    source: dict[str, Json] = {"project_id": project_id}
     branch = detect_git_branch(project_root)
+    fields: dict[str, Json] = {
+        "session_profile": {"instruction": "named", "name": name},
+        "session_profile_files": files,
+    }
+    if not has_project_id:
+        return SessionProfilePlan(
+            name,
+            config_path,
+            fields,
+            implicit=profile is None,
+            app_ids=app_ids,
+            git_branch_name=branch or None,
+        )
+    fields["session_profile_source"] = _source(cast(str, project_id), branch)
+    return SessionProfilePlan(name, config_path, fields, implicit=profile is None)
+
+
+def _source(project_id: str, branch: str | None) -> dict[str, Json]:
+    source: dict[str, Json] = {"project_id": project_id}
     if branch:
         source["git_branch_name"] = branch
-    return SessionProfilePlan(
-        name,
-        config_path,
-        {
-            "session_profile": {"instruction": "named", "name": name},
-            "session_profile_source": source,
-            "session_profile_files": files,
-        },
-        implicit=profile is None,
+    return source
+
+
+def resolve_session_profile_source(
+    client: Client,
+    plan: SessionProfilePlan | None,
+    progress: Callable[[str], None] | None,
+    cancellation: Cancellation | None = None,
+) -> SessionProfilePlan | None:
+    """Completes a plan whose config has no project.id from the config Revyl stores for its apps.
+
+    Revyl has a project for them only once the config is stored from a connected repository.
+    Without one an explicit profile fails and the config's default is skipped (None).
+    """
+    if plan is None or not plan.app_ids:
+        return plan
+    response = client.request(
+        "POST",
+        "/api/v1/app-configs/read",
+        {"app_ids": list(plan.app_ids), "config_version": 1},
+        deadline=Deadline(60, cancellation),
+        retry=True,
     )
+    project_id = _stored_project_id(response)
+    if project_id is None:
+        if plan.implicit:
+            if progress is not None:
+                try:
+                    progress(
+                        f"Skipping default session profile {plan.name}: Revyl stores no config "
+                        "from a connected repository for this app yet. Pass "
+                        f"{_NONE_HINT} to silence this."
+                    )
+                except Exception:
+                    pass
+            return None
+        raise VerifyError(
+            "CONFIG_INVALID",
+            f'{_config_name(plan)}: session profile "{plan.name}" runs from the config Revyl '
+            "stores for a connected repository, and Revyl has none for this config's apps. "
+            "Connect the repository and merge .revyl/config.yaml to its default branch, or "
+            f"pass {_NONE_HINT}.",
+        )
+    fields = dict(plan.fields)
+    fields["session_profile_source"] = _source(project_id, plan.git_branch_name)
+    return SessionProfilePlan(plan.name, plan.config_path, fields, implicit=plan.implicit)
+
+
+def _stored_project_id(response: Response) -> str | None:
+    if response.status != 200:
+        return None
+    try:
+        stored = response.json()
+    except VerifyError:
+        return None
+    if not isinstance(stored, dict) or stored.get("config_version") != 1:
+        return None
+    document = stored.get("document")
+    project = document.get("project") if isinstance(document, dict) else None
+    project_id = project.get("id") if isinstance(project, dict) else None
+    if isinstance(project_id, str) and UUID_PATTERN.fullmatch(project_id):
+        return project_id
+    return None
 
 
 def _find_config(cwd: str) -> str | None:
@@ -181,7 +271,9 @@ def _find_config(cwd: str) -> str | None:
         current = parent
 
 
-def _read_config(config_path: str) -> tuple[dict[Any, Any], dict[Any, Any]]:
+def _read_config(
+    config_path: str,
+) -> tuple[object, tuple[str, ...], dict[Any, Any], dict[Any, Any]]:
     try:
         with open(config_path, "rb") as stream:
             text = stream.read().decode("utf-8", errors="replace")
@@ -197,7 +289,12 @@ def _read_config(config_path: str) -> tuple[dict[Any, Any], dict[Any, Any]]:
         raise VerifyError("CONFIG_INVALID", f"{config_path}: project must be a mapping.")
     if session is not None and not isinstance(session, dict):
         raise VerifyError("CONFIG_INVALID", f"{config_path}: session must be a mapping.")
-    return project or {}, session or {}
+    app_ids: list[str] = []
+    for holder in (parsed, parsed.get("ios"), parsed.get("android"), parsed.get("web")):
+        app_id = holder.get("app_id") if isinstance(holder, dict) else None
+        if isinstance(app_id, str) and UUID_PATTERN.fullmatch(app_id) and app_id not in app_ids:
+            app_ids.append(app_id)
+    return parsed.get("version"), tuple(app_ids), project or {}, session or {}
 
 
 def _checkout_files(

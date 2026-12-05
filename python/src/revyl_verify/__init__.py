@@ -179,7 +179,11 @@ def open(
     profile: str | None = None,
     _cancellation: Cancellation | None = None,
 ) -> Session:
-    from ._session_profile import is_legacy_profile_refusal, plan_session_profile
+    from ._session_profile import (
+        is_legacy_profile_refusal,
+        plan_session_profile,
+        resolve_session_profile_source,
+    )
     from ._transport import Client
 
     if not isinstance(target, Target):
@@ -197,6 +201,7 @@ def open(
     seconds(step_timeout, 1, 3600, "step_timeout")
     progress = _progress(log)
     client = Client(backend_url, app_url, _cancellation)
+    plan = resolve_session_profile_source(client, plan, progress, _cancellation)
     viewer = client.app
     start = (ComputerSession if computer else Session).start
     try:

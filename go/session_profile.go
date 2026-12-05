@@ -72,6 +72,42 @@ type sessionProfilePlan struct {
 	configPath string
 	source     *profileSource
 	files      *profileFiles
+	// appIDs are the apps a config without project.id names; resolveProfileSource fills source from them.
+	appIDs        []string
+	gitBranchName string
+}
+
+// resolveProfileSource completes a plan whose config has no project.id from the config Revyl stores for its apps. Revyl has a
+// project for them only once the config is stored from a connected repository; without one an explicit profile fails and the
+// config's default is skipped, which returns nil.
+func resolveProfileSource(ctx context.Context, c *client, plan *sessionProfilePlan, log func(string)) (*sessionProfilePlan, error) {
+	if plan == nil || plan.source != nil {
+		return plan, nil
+	}
+	r, err := c.send(ctx, "POST", "/api/v1/app-configs/read", map[string]any{"app_ids": plan.appIDs, "config_version": 1}, true, 30*time.Second, false)
+	if err != nil {
+		return nil, err
+	}
+	var stored struct {
+		ConfigVersion int `json:"config_version"`
+		Document      struct {
+			Project struct {
+				ID string `json:"id"`
+			} `json:"project"`
+		} `json:"document"`
+	}
+	if r.status == 200 && json.Unmarshal(r.body, &stored) == nil && stored.ConfigVersion == 1 && uuidPattern.MatchString(stored.Document.Project.ID) {
+		resolved := *plan
+		resolved.source = &profileSource{ProjectID: stored.Document.Project.ID, GitBranchName: plan.gitBranchName}
+		return &resolved, nil
+	}
+	if plan.implicit {
+		if log != nil {
+			log("Skipping default session profile " + plan.name + ": Revyl stores no config from a connected repository for this app yet. Pass Profile: \"none\" to silence this.")
+		}
+		return nil, nil
+	}
+	return nil, failure(ErrConfigInvalid, fmt.Sprintf("%s: session profile %q runs from the config Revyl stores for a connected repository, and Revyl has none for this config's apps. Connect the repository and merge .revyl/config.yaml to its default branch, or pass %s.", profileConfigPath(plan), plan.name, profileNoneHint))
 }
 
 func (p *sessionProfilePlan) addTo(request map[string]any) {
@@ -117,7 +153,7 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 		}
 		return nil, failure(ErrConfigNotFound, fmt.Sprintf("open(): profile '%s' needs .revyl/config.yaml, but none was found in %s or any folder above it. Run open() from your app's checkout, or pass %s.", profile, cwd, profileNoneHint))
 	}
-	project, session, err := readProfileConfig(configPath)
+	version, appIDs, project, session, err := readProfileConfig(configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +171,11 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 		name = text
 	}
 	projectID, _ := project["id"].(string)
-	if !uuidPattern.MatchString(projectID) {
+	hasProjectID := uuidPattern.MatchString(projectID)
+	if !hasProjectID && version == 2 && len(appIDs) == 0 {
+		return nil, invalid(fmt.Sprintf("session profile %q needs the config's app_id. Run 'revyl init' in this folder to link the app, or pass %s.", name, profileNoneHint))
+	}
+	if !hasProjectID && len(appIDs) == 0 {
 		return nil, invalid(fmt.Sprintf("project.id must be your Revyl project's UUID, which session profile %q needs. Run open() from your app's checkout, whose .revyl/config.yaml has project.id, or pass %s.", name, profileNoneHint))
 	}
 	var profiles map[string]any
@@ -168,7 +208,13 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 	if err != nil {
 		return nil, err
 	}
-	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}, files: files}, nil
+	plan := &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, files: files}
+	if hasProjectID {
+		plan.source = &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}
+	} else {
+		plan.appIDs, plan.gitBranchName = appIDs, gitBranch(projectRoot)
+	}
+	return plan, nil
 }
 
 func findProfileConfig(cwd string) string {
@@ -198,7 +244,7 @@ func yamlMapping(value any) (map[string]any, bool) {
 	}
 }
 
-func readProfileConfig(configPath string) (project, session map[string]any, err error) {
+func readProfileConfig(configPath string) (version any, appIDs []string, project, session map[string]any, err error) {
 	var parsed any
 	data, err := os.ReadFile(configPath)
 	if err == nil {
@@ -209,23 +255,29 @@ func readProfileConfig(configPath string) (project, session map[string]any, err 
 		if match := profileYAMLLine.FindStringSubmatch(err.Error()); match != nil {
 			line = " line " + match[1]
 		}
-		return nil, nil, failure(ErrConfigInvalid, configPath+line+": is not valid YAML.")
+		return nil, nil, nil, nil, failure(ErrConfigInvalid, configPath+line+": is not valid YAML.")
 	}
 	root, isMapping := yamlMapping(parsed)
 	if !isMapping {
-		return nil, nil, failure(ErrConfigInvalid, configPath+": must be a YAML mapping.")
+		return nil, nil, nil, nil, failure(ErrConfigInvalid, configPath+": must be a YAML mapping.")
 	}
 	if raw := root["project"]; raw != nil {
 		if project, isMapping = yamlMapping(raw); !isMapping {
-			return nil, nil, failure(ErrConfigInvalid, configPath+": project must be a mapping.")
+			return nil, nil, nil, nil, failure(ErrConfigInvalid, configPath+": project must be a mapping.")
 		}
 	}
 	if raw := root["session"]; raw != nil {
 		if session, isMapping = yamlMapping(raw); !isMapping {
-			return nil, nil, failure(ErrConfigInvalid, configPath+": session must be a mapping.")
+			return nil, nil, nil, nil, failure(ErrConfigInvalid, configPath+": session must be a mapping.")
 		}
 	}
-	return project, session, nil
+	for _, holder := range []any{root, root["ios"], root["android"], root["web"]} {
+		mapping, _ := yamlMapping(holder)
+		if appID, _ := mapping["app_id"].(string); uuidPattern.MatchString(appID) && !slices.Contains(appIDs, appID) {
+			appIDs = append(appIDs, appID)
+		}
+	}
+	return root["version"], appIDs, project, session, nil
 }
 
 // checkoutFiles is the profile's definition and script file as the checkout has them, uncommitted changes included, as the Revyl

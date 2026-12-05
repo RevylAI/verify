@@ -23,6 +23,11 @@ import revyl_verify as verify
 from revyl_verify import Session, SignIn, Target, VerifyError, Viewport
 from revyl_verify._models import Platform
 from revyl_verify._session import non_blank_png
+from revyl_verify._session_profile import (
+    SessionProfilePlan,
+    plan_session_profile,
+    resolve_session_profile_source,
+)
 from revyl_verify._transport import Cancellation, Client, Deadline, Json
 
 APP_ID = "0b6a8c3e-1111-4222-8333-944455556666"
@@ -996,3 +1001,94 @@ def test_truncated_chunked_response_never_confirms_or_replays_post(fake: FakeRev
         fake.open()
     assert caught.value.code == "API_ERROR"
     assert len(fake.calls("POST", START)) == 1
+
+
+PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+STORED_CONFIG = "/api/v1/app-configs/read"
+PROFILE_SESSION = (
+    "session:\n  default_profile: signed-in\n  profiles:\n    signed-in:\n      script: sign-in\n"
+)
+FLAT_CONFIG = f"version: 2\nframework: android\napp_id: {APP_ID}\n" + PROFILE_SESSION
+
+
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> None:
+    root = tmp_path / "checkout"
+    (root / ".revyl").mkdir(parents=True)
+    (root / ".revyl" / "config.yaml").write_text(config)
+    monkeypatch.chdir(root)
+
+
+def resolve_profile(fake: FakeRevyl, profile: str | None) -> SessionProfilePlan | None:
+    plan = plan_session_profile(profile, "android", os.getcwd())
+    return resolve_session_profile_source(Client(fake.url, "https://viewer.test"), plan, None)
+
+
+def test_profile_of_version_1_config_sends_project_id_without_asking_revyl(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, f"project:\n  id: {PROJECT_ID}\n" + PROFILE_SESSION)
+
+    plan = resolve_profile(fake, "signed-in")
+
+    assert plan is not None
+    assert plan.fields["session_profile_source"] == {"project_id": PROJECT_ID}
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize(
+    ("config", "app_ids"),
+    [
+        (FLAT_CONFIG, [APP_ID]),
+        (
+            f"version: 2\nframework: expo\nios:\n  app_id: {BUILD_ID}\nandroid:\n"
+            f"  app_id: {APP_ID}\n" + PROFILE_SESSION,
+            [BUILD_ID, APP_ID],
+        ),
+    ],
+)
+def test_profile_of_version_2_config_resolves_through_stored_config(
+    fake: FakeRevyl,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    app_ids: list[str],
+) -> None:
+    checkout(tmp_path, monkeypatch, config)
+    stored: dict[str, Json] = {
+        "config_version": 1,
+        "document": {"project": {"id": PROJECT_ID}},
+    }
+    fake.handler = lambda request: Reply(body=stored) if request.path == STORED_CONFIG else None
+
+    plan = resolve_profile(fake, "signed-in")
+
+    assert plan is not None
+    assert plan.fields["session_profile_source"] == {"project_id": PROJECT_ID}
+    assert [call.body for call in fake.calls("POST", STORED_CONFIG)] == [
+        {"app_ids": app_ids, "config_version": 1}
+    ]
+
+
+def test_explicit_profile_of_version_2_config_without_stored_project_fails(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, FLAT_CONFIG)
+    fake.handler = lambda request: Reply(404) if request.path == STORED_CONFIG else None
+
+    with pytest.raises(VerifyError) as raised:
+        resolve_profile(fake, "signed-in")
+
+    assert raised.value.code == "CONFIG_INVALID"
+    assert "connected repository" in str(raised.value)
+
+
+def test_open_skips_default_profile_of_version_2_config_without_stored_project(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, FLAT_CONFIG)
+    fake.handler = lambda request: Reply(404) if request.path == STORED_CONFIG else None
+
+    session = fake.open()
+
+    assert session.id == SESSION_ID
+    assert "session_profile" not in fake.calls("POST", START)[0].body

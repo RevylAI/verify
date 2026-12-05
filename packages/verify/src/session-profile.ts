@@ -27,6 +27,9 @@ export interface SessionProfilePlan {
   implicit?: true;
   configPath?: string;
   fields: SessionProfileFields;
+  /** The apps a config without project.id names. open() resolves the profile's source from them before it starts. */
+  appIds?: string[];
+  gitBranchName?: string;
 }
 
 /** The session_profile object a start response or session report carries. */
@@ -82,7 +85,11 @@ export async function planSessionProfile(profile: unknown, platform: Platform, c
     name = fallback;
   }
   const projectId = config.project?.id;
-  if (typeof projectId !== 'string' || !UUID.test(projectId)) {
+  const hasProjectId = typeof projectId === 'string' && UUID.test(projectId);
+  if (!hasProjectId && config.version === 2 && config.appIds.length === 0) {
+    throw new VerifyError('CONFIG_INVALID', `${configPath}: session profile "${name}" needs the config's app_id. Run 'revyl init' in this folder to link the app, or pass ${NONE_HINT}.`);
+  }
+  if (!hasProjectId && config.appIds.length === 0) {
     throw new VerifyError('CONFIG_INVALID', `${configPath}: project.id must be your Revyl project's UUID, which session profile "${name}" needs. Run open() from your app's checkout, whose .revyl/config.yaml has project.id, or pass ${NONE_HINT}.`);
   }
   const profiles = session?.profiles;
@@ -106,12 +113,50 @@ export async function planSessionProfile(profile: unknown, platform: Platform, c
     name,
     configPath,
     ...(profile === undefined ? { implicit: true as const } : {}),
+    ...(hasProjectId ? {} : { appIds: config.appIds, ...(branch ? { gitBranchName: branch } : {}) }),
     fields: {
       session_profile: { instruction: 'named', name },
-      session_profile_source: { project_id: projectId, ...(branch ? { git_branch_name: branch } : {}) },
+      ...(hasProjectId ? { session_profile_source: { project_id: projectId, ...(branch ? { git_branch_name: branch } : {}) } } : {}),
       session_profile_files: files,
     },
   };
+}
+
+/** Reads what Revyl stores for some apps. The one call resolveSessionProfileSource needs from the client. */
+export interface StoredConfigReader {
+  send(method: 'POST', path: string, options: { body: unknown; retry: boolean }): Promise<RawResponse>;
+}
+
+/**
+ * Completes a plan whose config has no project.id: asks Revyl for the config it stores for the file's apps and takes the
+ * project that holds it. Revyl has one only once the config is stored from a connected repository; without it an explicit
+ * profile fails and the config's default is skipped, which returns undefined.
+ */
+export async function resolveSessionProfileSource(client: StoredConfigReader, plan: SessionProfilePlan | undefined, log?: (line: string) => void): Promise<SessionProfilePlan | undefined> {
+  if (!plan?.appIds) return plan;
+  const response = await client.send('POST', '/api/v1/app-configs/read', { body: { app_ids: plan.appIds, config_version: 1 }, retry: true });
+  const projectId = response.status === 200 ? storedProjectId(response) : undefined;
+  if (projectId === undefined) {
+    if (plan.implicit) {
+      log?.(`Skipping default session profile ${plan.name}: Revyl stores no config from a connected repository for this app yet. Pass profile: 'none' to silence this.`);
+      return undefined;
+    }
+    throw new VerifyError('CONFIG_INVALID', `${plan.configPath ?? '.revyl/config.yaml'}: session profile "${plan.name}" runs from the config Revyl stores for a connected repository, and Revyl has none for this config's apps. Connect the repository and merge .revyl/config.yaml to its default branch, or pass ${NONE_HINT}.`);
+  }
+  const { appIds: _appIds, gitBranchName, ...rest } = plan;
+  return { ...rest, fields: { ...plan.fields, session_profile_source: { project_id: projectId, ...(gitBranchName ? { git_branch_name: gitBranchName } : {}) } } };
+}
+
+function storedProjectId(response: RawResponse): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(response.body));
+  } catch {
+    return undefined;
+  }
+  if (!isMapping(parsed) || parsed.config_version !== 1 || !isMapping(parsed.document) || !isMapping(parsed.document.project)) return undefined;
+  const id = parsed.document.project.id;
+  return typeof id === 'string' && UUID.test(id) ? id : undefined;
 }
 
 function findConfig(cwd: string): string | undefined {
@@ -128,7 +173,7 @@ function isMapping(value: unknown): value is Mapping {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function readConfig(configPath: string): { project?: Mapping; session?: Mapping & { profiles?: unknown; default_profile?: unknown } } {
+function readConfig(configPath: string): { version: unknown; appIds: string[]; project?: Mapping; session?: Mapping & { profiles?: unknown; default_profile?: unknown } } {
   let parsed: unknown;
   try {
     parsed = parseYaml(readFileSync(configPath, 'utf8'));
@@ -141,7 +186,10 @@ function readConfig(configPath: string): { project?: Mapping; session?: Mapping 
   const session = parsed.session;
   if (project !== undefined && project !== null && !isMapping(project)) throw new VerifyError('CONFIG_INVALID', `${configPath}: project must be a mapping.`);
   if (session !== undefined && session !== null && !isMapping(session)) throw new VerifyError('CONFIG_INVALID', `${configPath}: session must be a mapping.`);
-  return { ...(isMapping(project) ? { project } : {}), ...(isMapping(session) ? { session } : {}) };
+  const appIds = [parsed, parsed.ios, parsed.android, parsed.web]
+    .map((holder) => (isMapping(holder) ? holder.app_id : undefined))
+    .filter((appId): appId is string => typeof appId === 'string' && UUID.test(appId));
+  return { version: parsed.version, appIds: [...new Set(appIds)], ...(isMapping(project) ? { project } : {}), ...(isMapping(session) ? { session } : {}) };
 }
 
 /** The profile's definition and script file as the checkout has them, uncommitted changes included, as the Revyl CLI's CheckoutFiles builds them. */

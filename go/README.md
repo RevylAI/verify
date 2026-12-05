@@ -209,7 +209,7 @@ Profiles work on web, iOS, Android and Mac computers. On a Linux computer, a pro
 
 ### Where Verify reads the profile
 
-Verify reads `.revyl/config.yaml` in the working directory (`os.Getwd()`) or the nearest folder above it that has one: the file `revyl init` writes in your app's checkout. In `go test`, the working directory is the package's folder, so the file is found when it sits in that folder or above it. Verify needs `project.id` and the profile under `session.profiles`, and reads nothing else from the file:
+Verify reads `.revyl/config.yaml` in the working directory (`os.Getwd()`) or the nearest folder above it that has one: the file `revyl init` writes in your app's checkout. In `go test`, the working directory is the package's folder, so the file is found when it sits in that folder or above it. Verify needs `project.id` (or, in a version 2 config, its `app_id` values) and the profile under `session.profiles`, and reads nothing else from the file. A version 2 config has no `project.id`: Verify reads its `app_id` values instead and asks Revyl for the config it stores for those apps, which exists once the config is merged to the default branch of a connected repository. Until then an explicit profile returns `ErrConfigInvalid`, and the config's `session.default_profile` is skipped with a log line. A version 1 file:
 
 ```yaml
 project:
