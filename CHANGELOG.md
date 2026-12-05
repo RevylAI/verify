@@ -1,5 +1,9 @@
 # Changelog
 
+## Verify plugin 1.3.2
+
+- The `verify` skill says a failed script prints a `CODE: message` line, as Verify 0.9.2 does.
+
 ## 0.9.2 (unreleased)
 
 Released together with Python 0.7.2 and Go v0.8.2: the three are the same release, with the same features.
