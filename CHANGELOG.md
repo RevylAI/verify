@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.3 (unreleased)
+## 0.9.3 (2026-12-05)
 
 Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.
 
@@ -15,7 +15,7 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - A web target with `timeoutMs` says a web session stops after `idleTimeoutSeconds` without a step or a CDP command. The `cdp()` docs say that each CDP command the script sends counts as activity, and that a script that goes quiet longer than `idleTimeoutSeconds` sends a cheap command such as `Browser.getVersion` or raises `idleTimeoutSeconds`.
 - The CDP docs say the cloud browser accepts every JavaScript dialog itself, so `accept()` and `dismiss()` from a script fail with `No dialog is showing`, and how to stub `window.confirm`; and that a headless page may lack focus until the script turns on `Emulation.setFocusEmulationEnabled`.
 
-## Go 0.8.3 (unreleased)
+## Go 0.8.3 (2026-12-05)
 
 - `OpenPersistent` returns `ErrSessionBusy` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `Attach` with `StopOnClose` false for working next to that run, and `Attach` then `Close` for a computer a killed program left running.
 - Without `AppID`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Python 0.7.3 give that host. The next `Open` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
@@ -26,7 +26,7 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
 - `Timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `IdleTimeoutSeconds`.
 
-## Python 0.7.3 (unreleased)
+## Python 0.7.3 (2026-12-05)
 
 - `open_persistent()` raises `SESSION_BUSY` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `attach(id, stop_on_close=False)` for working next to that run, and `attach(id)` then `close()` for a computer a killed script left running.
 - Without `app_id`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Go 0.8.3 give that host. The next `open()` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
@@ -36,6 +36,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Session links point at the same Revyl as the API it talks to: without `app_url`, they follow `backend_url`.
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
 - `timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `idle_timeout_seconds`.
+
+## Verify plugin 1.4.1
+
+- The `revyl-verify` skill lists a Mac's input limits and the `SESSION_BUSY` rule for persistent computers, and its version links name Verify 0.9.3, Python 0.7.3 and Go v0.8.3.
 
 ## Verify plugin 1.4.0
 
