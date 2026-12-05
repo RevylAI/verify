@@ -13,6 +13,12 @@ ComputerInferenceReadiness = Literal["ready", "unavailable", "unknown"]
 UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
+def trim_app_name(name: str) -> str:
+    """name without the leading and trailing whitespace and U+FEFF that JavaScript's trim()
+    removes."""
+    return re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", name)
+
+
 def text_length(text: str) -> int:
     return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
@@ -234,7 +240,7 @@ class Target:
                 if (
                     not isinstance(self.app_name, str)
                     or re.search(r"[\x00-\x1f\x7f-\x9f]", self.app_name)
-                    or not 1 <= text_length(self.app_name.strip()) <= 100
+                    or not 1 <= text_length(trim_app_name(self.app_name)) <= 100
                 ):
                     bad(
                         "app_name must be 1 to 100 characters after trimming, with no control "

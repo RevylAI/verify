@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -110,6 +111,11 @@ var personaPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 func textLength(s string) int { return len(utf16.Encode([]rune(s))) }
 
+// trimAppName removes the leading and trailing whitespace and U+FEFF that JavaScript's trim() removes.
+func trimAppName(name string) string {
+	return strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+}
+
 func (t *Target) validate(hosted bool) error {
 	bad := func(message string) error { return failure(ErrInvalidArgument, message) }
 	if t.Platform != Web && t.Platform != IOS && t.Platform != Android && !t.Platform.computer() {
@@ -195,7 +201,7 @@ func (t *Target) validate(hosted bool) error {
 			if t.AppID != "" {
 				return bad("AppName names the web app Verify creates for URL; with AppID the app already exists, so pass AppID or AppName, not both.")
 			}
-			name := strings.TrimSpace(t.AppName)
+			name := trimAppName(t.AppName)
 			if name == "" || textLength(name) > 100 || strings.ContainsFunc(t.AppName, func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
 				return bad("AppName must be 1 to 100 characters after trimming, with no control characters, such as verify.Target{Platform: verify.Web, URL: \"https://…\", AppName: \"Checkout previews\"}.")
 			}

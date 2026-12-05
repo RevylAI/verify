@@ -60,6 +60,7 @@ from ._models import (
     StepResult,
     Target,
     text_length,
+    trim_app_name,
 )
 from ._session_profile import (
     REPOSITORY_RETRY_DELAYS,
@@ -1769,7 +1770,7 @@ def _web_app_id(
         else ".".join(_unicode_label(label) for label in hostname.split("."))
     )
     host = hostname if parts.port in (None, 443) else f"{hostname}:{parts.port}"
-    app_name = target.app_name.strip() if target.app_name is not None else None
+    app_name = trim_app_name(target.app_name) if target.app_name is not None else None
     key = (client.base, client._token, host, app_name or "")
     with _WEB_APP_LOCK:
         cached = _WEB_APP_IDS.get(key)

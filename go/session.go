@@ -296,7 +296,7 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 			host += ":" + strconv.Itoa(n)
 		}
 	}
-	appName := strings.TrimSpace(t.AppName)
+	appName := trimAppName(t.AppName)
 	key := [4]string{c.base, c.token, host, appName}
 	webAppsMu.Lock()
 	id, ok := webApps[key]
