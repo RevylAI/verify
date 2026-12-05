@@ -548,7 +548,7 @@ class Session:
                 r"[a-z][a-z0-9+.-]*://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)", self._app_url, re.I
             )
             parsed = urlsplit(self._app_url).hostname
-            for host in (parsed, written.group(1) if written else None, _idna_host(parsed)):
+            for host in (parsed, written.group(1) if written else None, *_idna_hosts(parsed)):
                 if host:
                     said = re.sub(re.escape(host), "the app URL", said, flags=re.I)
         return said if said[-1] in ".!?" else said + "."
@@ -1769,14 +1769,22 @@ _WEB_APP_IDS: dict[tuple[str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
 
 
-def _idna_host(host: str | None) -> str | None:
-    """The host's IDNA (punycode) form, as Revyl and browsers write a non-ASCII host."""
+def _idna_hosts(host: str | None) -> tuple[str, ...]:
+    """A non-ASCII host's ASCII forms: each non-ASCII label in RFC 3492 (punycode), as browsers
+    write it, and the IDNA 2003 form when it differs, such as for a host with ß."""
     if not host or host.isascii():
-        return None
+        return ()
+    forms = [
+        ".".join(
+            label if label.isascii() else "xn--" + label.encode("punycode").decode("ascii")
+            for label in host.lower().split(".")
+        )
+    ]
     try:
-        return host.encode("idna").decode("ascii")
+        idna2003 = host.encode("idna").decode("ascii")
     except UnicodeError:
-        return None
+        return tuple(forms)
+    return tuple(forms) if idna2003 in forms else (*forms, idna2003)
 
 
 def _web_app_id(
