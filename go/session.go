@@ -279,7 +279,7 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 	if err != nil {
 		return "", failure(ErrInvalidArgument, "URL must be public HTTPS without credentials, query, or fragment.")
 	}
-	host := strings.ToLower(parsed.Hostname())
+	host := lowerHost(parsed.Hostname())
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	} else {
@@ -428,7 +428,12 @@ func unicodeLabel(label string) string {
 		output = append(output[:i], append([]rune{rune(n)}, output[i:]...)...)
 		i++
 	}
-	return strings.ToLower(string(output))
+	return lowerHost(string(output))
+}
+
+// lowerHost lowercases a host as TypeScript and Python do: Go's ToLower maps İ to i, they map it to i and U+0307.
+func lowerHost(host string) string {
+	return strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
 }
 
 func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, error) {
