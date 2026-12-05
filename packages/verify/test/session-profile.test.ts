@@ -19,13 +19,15 @@ function checkout(config: string): string {
   return root;
 }
 
-function storedConfig(status: number, body: unknown): StoredConfigReader & { requests: unknown[] } {
+function storedConfig(status: number, body: unknown, capabilities?: unknown): StoredConfigReader & { requests: unknown[] } {
   const requests: unknown[] = [];
+  const reply = (replyStatus: number, replyBody: unknown) => ({ status: replyStatus, headers: new Headers(), body: new TextEncoder().encode(JSON.stringify(replyBody)) });
   return {
     requests,
     send: async (_method, path, options) => {
-      requests.push({ path, body: options.body });
-      return { status, headers: new Headers(), body: new TextEncoder().encode(JSON.stringify(body)) };
+      if (path === '/api/v1/app-configs/capabilities') return capabilities === undefined ? reply(404, { detail: 'Not Found' }) : reply(200, capabilities);
+      requests.push({ path, body: options?.body });
+      return reply(status, body);
     },
   };
 }
@@ -41,7 +43,7 @@ describe('session profile source', () => {
 
     const resolved = await resolveSessionProfileSource(reader, plan);
 
-    expect(resolved?.fields.session_profile_source?.project_id).toBe(PROJECT_ID);
+    expect(resolved?.fields.session_profile_source).toMatchObject({ project_id: PROJECT_ID });
     expect(reader.requests).toEqual([]);
   });
 
@@ -52,7 +54,7 @@ describe('session profile source', () => {
     const resolved = await resolveSessionProfileSource(reader, plan);
 
     expect(reader.requests).toEqual([{ path: '/api/v1/app-configs/read', body: { app_ids: [IOS_APP_ID], config_version: 1 } }]);
-    expect(resolved?.fields.session_profile_source?.project_id).toBe(PROJECT_ID);
+    expect(resolved?.fields.session_profile_source).toMatchObject({ project_id: PROJECT_ID });
     expect(resolved?.fields.session_profile_files?.script).toBe('sign-in');
   });
 
@@ -61,6 +63,16 @@ describe('session profile source', () => {
 
     expect(plan?.appIds).toEqual([IOS_APP_ID, ANDROID_APP_ID]);
     expect(plan?.implicit).toBe(true);
+  });
+
+  it('sends the app of a version 2 config to a backend that takes one', async () => {
+    const plan = await planSessionProfile('signed-in', 'ios', checkout(`version: 2\nframework: expo\nios:\n  app_id: ${IOS_APP_ID}\nandroid:\n  app_id: ${ANDROID_APP_ID}\n${SESSION}`));
+    const reader = storedConfig(500, {}, { supported_config_versions: [1, 2], session_profile_source_accepts_app_id: true });
+
+    const resolved = await resolveSessionProfileSource(reader, plan);
+
+    expect(resolved?.fields.session_profile_source).toEqual({ app_id: IOS_APP_ID });
+    expect(reader.requests).toEqual([]);
   });
 
   it('skips the default profile of a version 2 config Revyl stores no project for', async () => {

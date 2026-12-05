@@ -30,20 +30,29 @@ type profileRequest struct {
 	body map[string]any
 }
 
-// profileBackend answers the stored config read with stored and refuses every start, recording both.
-func profileBackend(t *testing.T, storedStatus int, stored string) (verify.OpenOptions, func() []profileRequest) {
+// profileBackend answers the stored config read with stored and refuses every start, recording both. Its capabilities say it
+// takes an app as a session profile source only when acceptsAppID is set; otherwise it has no capabilities route.
+func profileBackend(t *testing.T, storedStatus int, stored string, acceptsAppID ...bool) (verify.OpenOptions, func() []profileRequest) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("REVYL_API_KEY", "test-token")
 	var mu sync.Mutex
 	var requests []profileRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/app-configs/capabilities" {
+			if len(acceptsAppID) == 0 {
+				w.WriteHeader(404)
+				return
+			}
+			_, _ = w.Write([]byte(`{"session_profile_source_accepts_app_id":true}`))
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		requests = append(requests, profileRequest{r.URL.Path, body})
 		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == storedConfigPath {
 			w.WriteHeader(storedStatus)
 			_, _ = w.Write([]byte(stored))
@@ -117,6 +126,20 @@ func TestSessionProfileSourceOfConfigWithoutProjectID(t *testing.T) {
 		source, _ := startOf(t, recorded)["session_profile_source"].(map[string]any)
 		if source["project_id"] != profileProjectID {
 			t.Fatalf("source = %v", source)
+		}
+	})
+
+	t.Run("version 2 config sends its app to a backend that takes one", func(t *testing.T) {
+		profileCheckout(t, flatProfileConfig)
+		options, requests := profileBackend(t, 500, `{}`, true)
+		options.Profile = "signed-in"
+
+		_, _ = verify.Open(context.Background(), target, options)
+
+		recorded := requests()
+		source, _ := startOf(t, recorded)["session_profile_source"].(map[string]any)
+		if _, sent := source["project_id"]; sent || source["app_id"] != profileAndroidID || recorded[0].path == storedConfigPath {
+			t.Fatalf("source = %v, first request = %s", source, recorded[0].path)
 		}
 	})
 

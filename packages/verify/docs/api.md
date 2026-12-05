@@ -49,7 +49,7 @@ Profiles work on web, iOS, Android and Mac computers. On a Linux computer, a pro
 
 ### Where Verify reads the profile
 
-Verify reads `.revyl/config.yaml` in the current folder (`process.cwd()`) or the nearest folder above it that has one: the file `revyl init` writes in your app's checkout. It needs `project.id` (or, in a version 2 config, its `app_id` values) and the profile under `session.profiles`, and reads nothing else from the file. A version 2 config has no `project.id`: Verify reads its `app_id` values instead and asks Revyl for the config it stores for those apps, which exists once the config is merged to the default branch of a connected repository. Until then an explicit profile throws `CONFIG_INVALID`, and the config's `session.default_profile` is skipped with a log line. A version 1 file:
+Verify reads `.revyl/config.yaml` in the current folder (`process.cwd()`) or the nearest folder above it that has one: the file `revyl init` writes in your app's checkout. It needs `project.id` (or, in a version 2 config, its `app_id` values) and the profile under `session.profiles`, and reads nothing else from the file. A version 2 config has no `project.id`: Verify reads its `app_id` values instead and names the first app as the profile's source. An app with no connected repository runs only a script the checkout sends, without `requires_repository_checkout`. On a Revyl backend that doesn't take an app there yet, Verify asks Revyl for the config it stores for those apps, which exists once the config is merged to the default branch of a connected repository; until then an explicit profile throws `CONFIG_INVALID`, and the config's `session.default_profile` is skipped with a log line. A version 1 file:
 
 ```yaml
 project:

@@ -203,18 +203,31 @@ def resolve_session_profile_source(
     progress: Callable[[str], None] | None,
     cancellation: Cancellation | None = None,
 ) -> SessionProfilePlan | None:
-    """Completes a plan whose config has no project.id from the config Revyl stores for its apps.
+    """Completes a plan whose config has no project.id.
 
-    Revyl has a project for them only once the config is stored from a connected repository.
-    Without one an explicit profile fails and the config's default is skipped (None).
+    A backend that takes an app as the source gets the file's first app. An older one gets the
+    project of the config Revyl stores for the file's apps, which exists only once the config
+    is stored from a connected repository; without it an explicit profile fails and the
+    config's default is skipped (None).
     """
     if plan is None or not plan.app_ids:
         return plan
+    deadline = Deadline(60, cancellation)
+    capabilities = client.request(
+        "GET", "/api/v1/app-configs/capabilities", deadline=deadline, retry=True
+    )
+    if _accepts_app_id(capabilities):
+        fields = dict(plan.fields)
+        source: dict[str, Json] = {"app_id": plan.app_ids[0]}
+        if plan.git_branch_name:
+            source["git_branch_name"] = plan.git_branch_name
+        fields["session_profile_source"] = source
+        return SessionProfilePlan(plan.name, plan.config_path, fields, implicit=plan.implicit)
     response = client.request(
         "POST",
         "/api/v1/app-configs/read",
         {"app_ids": list(plan.app_ids), "config_version": 1},
-        deadline=Deadline(60, cancellation),
+        deadline=deadline,
         retry=True,
     )
     project_id = _stored_project_id(response)
@@ -240,6 +253,19 @@ def resolve_session_profile_source(
     fields = dict(plan.fields)
     fields["session_profile_source"] = _source(project_id, plan.git_branch_name)
     return SessionProfilePlan(plan.name, plan.config_path, fields, implicit=plan.implicit)
+
+
+def _accepts_app_id(response: Response) -> bool:
+    if response.status != 200:
+        return False
+    try:
+        capabilities = response.json()
+    except VerifyError:
+        return False
+    return (
+        isinstance(capabilities, dict)
+        and capabilities.get("session_profile_source_accepts_app_id") is True
+    )
 
 
 def _stored_project_id(response: Response) -> str | None:
@@ -507,6 +533,22 @@ _REFUSALS: dict[str, tuple[str, Callable[[SessionProfilePlan], str]]] = {
         lambda plan: (
             "Connect the repository's GitHub or GitLab app to the project in Revyl, "
             "then open the session again."
+        ),
+    ),
+    "session_profile_repository_required": (
+        "CONFIG_INVALID",
+        lambda plan: (
+            "The app has no connected repository, so Revyl can run only a script the "
+            "checkout sends: keep the script in the checkout (a file path, or "
+            ".revyl/scripts) without requires_repository_checkout, or connect the "
+            "repository and merge .revyl/config.yaml to its default branch."
+        ),
+    ),
+    "app_not_found": (
+        "CONFIG_INVALID",
+        lambda plan: (
+            f"app_id in {_config_name(plan)} must name an app in this API key's organization. "
+            "Run 'revyl app list' to find it."
         ),
     ),
     "project_not_found": (

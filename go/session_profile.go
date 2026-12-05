@@ -49,7 +49,8 @@ type profileInstruction struct {
 }
 
 type profileSource struct {
-	ProjectID     string `json:"project_id"`
+	ProjectID     string `json:"project_id,omitempty"`
+	AppID         string `json:"app_id,omitempty"`
 	GitBranchName string `json:"git_branch_name,omitempty"`
 }
 
@@ -77,12 +78,25 @@ type sessionProfilePlan struct {
 	gitBranchName string
 }
 
-// resolveProfileSource completes a plan whose config has no project.id from the config Revyl stores for its apps. Revyl has a
-// project for them only once the config is stored from a connected repository; without one an explicit profile fails and the
-// config's default is skipped, which returns nil.
+// resolveProfileSource completes a plan whose config has no project.id. A backend that takes an app as the source gets the
+// file's first app. An older one gets the project of the config Revyl stores for the file's apps, which exists only once the
+// config is stored from a connected repository; without it an explicit profile fails and the config's default is skipped, which
+// returns nil.
 func resolveProfileSource(ctx context.Context, c *client, plan *sessionProfilePlan, log func(string)) (*sessionProfilePlan, error) {
 	if plan == nil || plan.source != nil {
 		return plan, nil
+	}
+	capabilities, err := c.send(ctx, "GET", "/api/v1/app-configs/capabilities", nil, true, 30*time.Second, false)
+	if err != nil {
+		return nil, err
+	}
+	var supported struct {
+		AcceptsAppID bool `json:"session_profile_source_accepts_app_id"`
+	}
+	if capabilities.status == 200 && json.Unmarshal(capabilities.body, &supported) == nil && supported.AcceptsAppID {
+		resolved := *plan
+		resolved.source = &profileSource{AppID: plan.appIDs[0], GitBranchName: plan.gitBranchName}
+		return &resolved, nil
 	}
 	r, err := c.send(ctx, "POST", "/api/v1/app-configs/read", map[string]any{"app_ids": plan.appIDs, "config_version": 1}, true, 30*time.Second, false)
 	if err != nil {
@@ -803,6 +817,12 @@ var profileRefusals = map[string]struct {
 	}},
 	"repository_connection_missing": {ErrConfigInvalid, func(*sessionProfilePlan) string {
 		return "Connect the repository's GitHub or GitLab app to the project in Revyl, then open the session again."
+	}},
+	"session_profile_repository_required": {ErrConfigInvalid, func(*sessionProfilePlan) string {
+		return "The app has no connected repository, so Revyl can run only a script the checkout sends: keep the script in the checkout (a file path, or .revyl/scripts) without requires_repository_checkout, or connect the repository and merge .revyl/config.yaml to its default branch."
+	}},
+	"app_not_found": {ErrConfigInvalid, func(plan *sessionProfilePlan) string {
+		return "app_id in " + profileConfigPath(plan) + " must name an app in this API key's organization. Run 'revyl app list' to find it."
 	}},
 	"project_not_found": {ErrConfigInvalid, func(plan *sessionProfilePlan) string {
 		return "project.id in " + profileConfigPath(plan) + " must name a project that already exists in Revyl, in this API key's organization. 'revyl init' writes a new id that Revyl doesn't know until the project is published: connect the repository to Revyl ('revyl github connect'), then run 'revyl config push' from the checkout. Or put an existing project's id in project.id, or open with " + profileNoneHint + " to start without a session profile."

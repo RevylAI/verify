@@ -167,6 +167,8 @@ class FakeRevyl:
             return Reply(body={**FIXTURES["stop"], "session_id": path.split("/")[-2]})
         if request.method == "POST" and "/device/status/cancel/" in path:
             return Reply(body={**FIXTURES["stop"], "workflow_run_id": path.rsplit("/", 1)[-1]})
+        if request.method == "GET" and path == "/api/v1/app-configs/capabilities":
+            return Reply(404, {"detail": "Not Found"})
         self.errors.append(f"Unexpected {request.method} {path}")
         return Reply(599)
 
@@ -1005,6 +1007,7 @@ def test_truncated_chunked_response_never_confirms_or_replays_post(fake: FakeRev
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 STORED_CONFIG = "/api/v1/app-configs/read"
+CAPABILITIES = "/api/v1/app-configs/capabilities"
 PROFILE_SESSION = (
     "session:\n  default_profile: signed-in\n  profiles:\n    signed-in:\n      script: sign-in\n"
 )
@@ -1067,6 +1070,22 @@ def test_profile_of_version_2_config_resolves_through_stored_config(
     assert [call.body for call in fake.calls("POST", STORED_CONFIG)] == [
         {"app_ids": app_ids, "config_version": 1}
     ]
+
+
+def test_profile_of_version_2_config_sends_app_to_backend_that_takes_one(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, FLAT_CONFIG)
+    capabilities: dict[str, Json] = {"session_profile_source_accepts_app_id": True}
+    fake.handler = lambda request: (
+        Reply(body=capabilities) if request.path == CAPABILITIES else None
+    )
+
+    plan = resolve_profile(fake, "signed-in")
+
+    assert plan is not None
+    assert plan.fields["session_profile_source"] == {"app_id": APP_ID}
+    assert fake.calls("POST", STORED_CONFIG) == []
 
 
 def test_explicit_profile_of_version_2_config_without_stored_project_fails(
