@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.3 (unreleased)
+
+Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.
+
+- `openPersistent()` no longer connects to a persistent computer that another run has starting or running. It throws `SESSION_BUSY` and leaves the computer alone, since either run's `close()` would stop it under the other; before, it connected, and the first run to close stopped the computer the other was using. The message says what to do: wait for that run to close it, use another name, or open a copy from a snapshot with `fromSnapshot`. To work next to that run without stopping it, `attach(id, { stopOnClose: false })` with the ID the message names, once the computer is running; for a computer a killed script left running, `attach(id)` and `close()` stop it and keep its disk. A computer whose last stop is still saving is waited for, as before. Two runs that start the same stopped computer within moments of each other can still both connect, because Revyl answers both starts the same way.
+- The docs and the `revyl-verify` skill list a Mac's input limits: `pressKey()` takes `'meta'` for Command (`'cmd'` throws `INVALID_ARGUMENT`), no punctuation keys, and no hover, and `typeFocused()` needs `{ clear: false }`. They also say that a cloud browser's first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED`, and to warm a development server first.
+
+## Go 0.8.3 (unreleased)
+
+- `OpenPersistent` returns `ErrSessionBusy` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `Attach` with `StopOnClose` false for working next to that run, and `Attach` then `Close` for a computer a killed program left running.
+
+## Python 0.7.3 (unreleased)
+
+- `open_persistent()` raises `SESSION_BUSY` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `attach(id, stop_on_close=False)` for working next to that run, and `attach(id)` then `close()` for a computer a killed script left running.
+
 ## Verify plugin 1.4.0
 
 - The `verify` skill is removed. The plugin now ships only `revyl-verify`, the SDK reference skill that `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.

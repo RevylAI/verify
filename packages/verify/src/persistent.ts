@@ -25,7 +25,7 @@ export type PersistentOptions = Pick<OpenOptions, 'log' | 'backendUrl' | 'appUrl
 export interface PersistentOpenOptions extends PersistentOptions {
   /** Only when this call creates the computer: start its disk as this snapshot's (a name or ID from listSnapshots()). If the computer already exists it opens as it is; check `created`. */
   fromSnapshot?: string;
-  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 540000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Not applied when the computer was already running. Same as timeoutMs on open('mac'). */
+  /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 540000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Same as timeoutMs on open('mac'). */
   timeoutMs?: number;
   /**
    * Only when this call creates the computer: run it on Macs whose own vision model is loaded, as open({ platform: 'mac', inference: true })
@@ -166,21 +166,27 @@ export class PersistentComputerSession extends ComputerSession {
         if (options.inference) session.log('already exists, so inference was not changed; a computer keeps the inference it was created with');
         let status = found.status;
         let waiting = false;
+        let startedHere = false;
         while (status.state === 'stopping' || status.state === 'stopped') {
           if (status.state === 'stopped') {
             attempted = true;
             const response = await call(client, 'POST', `${BASE}/${found.id}/start`, { body: startBody, signal, retry: true, accept: ['run_conflict'], invalid: options.withoutInference ? 'This Revyl backend refused withoutInference, which it does not offer yet. Leave it out to start the computer as it was created.' : undefined });
             if (response.status < 300) {
               session.log(`starting from its saved disk ${session.viewerUrl}`);
+              startedHere = true;
               break;
             }
+            attempted = false;
           }
           if (!waiting) session.log('waiting for its last stop to finish saving its disk');
           waiting = true;
           await delay(5_000, undefined, { signal });
           status = (await readStatus(client, found.id, signal)) ?? status;
         }
-        if (status.state === 'running' || status.state === 'starting') session.log(`already ${status.state}; connecting ${session.viewerUrl}`);
+        if (!startedHere) {
+          attempted = false;
+          throw computerInUse(name, found.id, status.state);
+        }
         started = true;
         trackSession(session);
         first = session.parseReport(await session.request('GET', '/report', undefined, signal));
@@ -202,14 +208,15 @@ export class PersistentComputerSession extends ComputerSession {
  * waiting until it is ready. Its disk outlives every stop: close() keeps it, and the next openPersistent() with
  * the same name boots from it. Names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit;
  * the same name opens the same computer from TypeScript, Python and Go. Pass an ID from listPersistent() to open
- * an existing computer without creating one. If it is already running, openPersistent() connects to it.
+ * an existing computer without creating one. A computer that is already starting or running is in use by another run, so
+ * openPersistent() throws SESSION_BUSY and leaves it alone: either run's close() would stop it under the other.
  *
  * Persistent computers come with paid Revyl plans. Without one, openPersistent() and saveSnapshot() throw
  * NOT_AVAILABLE_ON_PLATFORM with reason 'persistent_computers_not_enabled'. Credentials work as for open().
  *
  * Every persistent-computer call throws a VerifyError whose code says what happened and whose message says what to
- * do: NOT_FOUND (no computer or snapshot by that name or ID), SESSION_BUSY (the computer is running, or its last stop
- * hasn't finished), TIMEOUT (a wait ran out; the call can be repeated), COMPUTER_LIMIT (the organization keeps its
+ * do: NOT_FOUND (no computer or snapshot by that name or ID), SESSION_BUSY (another run is using the computer, or its last
+ * stop hasn't finished), TIMEOUT (a wait ran out; the call can be repeated), COMPUTER_LIMIT (the organization keeps its
  * maximum number of snapshots, or can't start another computer now), NOT_AVAILABLE_ON_PLATFORM,
  * INVALID_ARGUMENT, AUTH_REJECTED, SESSION_START_FAILED and API_ERROR.
  *
@@ -422,6 +429,10 @@ const REFUSALS: Record<string, [VerifyErrorCode, string, RefusalReason?]> = {
   inference_unavailable: ['NOT_AVAILABLE_ON_PLATFORM', "No Mac with its own vision model is up to take this computer right now (inference_unavailable), so nothing was started. Try again later; to start an existing computer without the model this once, pass withoutInference: true.", 'inference_unavailable'],
   run_conflict: ['SESSION_BUSY', "The computer's last run hasn't finished stopping (run_conflict). Its disk is kept; try again in a few minutes."],
 };
+
+function computerInUse(name: string, id: string, state: PersistentComputerState): VerifyError {
+  return new VerifyError('SESSION_BUSY', `${name} is already ${state} in another run, so openPersistent() didn't connect: that run's close() would stop it under this one. Wait for that run to close it and call openPersistent('${name}') again, use another name, or open a copy from one of its snapshots with openPersistent('<new name>', { fromSnapshot }). To work next to that run without stopping it, use attach('${id}', { stopOnClose: false })${state === 'starting' ? ' once listPersistent() shows it running' : ''}. If no run is using it, such as after a killed script, attach('${id}') and close() it, which keeps its disk.`);
+}
 
 function computerNotFound(reference: string): VerifyError {
   return new VerifyError('NOT_FOUND', `There is no persistent computer ${UUID.test(reference) ? 'with the ID' : 'named'} ${reference}. listPersistent() shows your organization's persistent computers; openPersistent() with a name creates one.`);
