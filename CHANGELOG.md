@@ -21,6 +21,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Without `app_id`, a web target's Revyl web app is named `Verify web <hash>` from a SHA-256 of the URL's host instead of `Verify: <host>`, the same name TypeScript 0.9.3 and Go 0.8.3 give that host. The next `open()` for each host creates one new app; the old `Verify: <host>` apps can be deleted in Revyl.
 - `Target(app_name=...)` names the Revyl web app Verify finds or creates for `url`, such as `app_name="Checkout previews"`, as `app.name` does in TypeScript 0.9.3: 1 to 100 characters after trimming, no control characters, not with `app_id`, and web only. `None` keeps `Verify web <hash>`.
 
+## Verify plugin 1.4.0
+
+- The `verify` skill is removed. The plugin now ships only `revyl-verify`, the SDK reference skill that `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.
+
 ## Verify plugin 1.3.2
 
 - The `verify` skill says a failed script prints a `CODE: message` line, as Verify 0.9.2 does.
