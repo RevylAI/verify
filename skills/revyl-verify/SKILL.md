@@ -35,7 +35,7 @@ try {
 
 Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify: <host>`, and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` and `branch` need it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`. Or open the configured target and go to the page:
 
-The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open <host>: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
+The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open the app URL: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
 
 ```ts
 const session = await open('web'); // the web target in verify.config.ts
