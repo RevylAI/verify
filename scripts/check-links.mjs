@@ -6,7 +6,6 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const FILES = [
   'skills/revyl-verify/SKILL.md',
-  'skills/verify/SKILL.md',
   'README.md',
   'python/README.md',
   'go/README.md',

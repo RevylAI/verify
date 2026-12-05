@@ -15,6 +15,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 
 - `open_persistent()` raises `SESSION_BUSY` for a persistent computer that another run has starting or running, and leaves it alone, instead of connecting to it, as in TypeScript 0.9.3. The message names `attach(id, stop_on_close=False)` for working next to that run, and `attach(id)` then `close()` for a computer a killed script left running.
 
+## Verify plugin 1.4.0
+
+- The `verify` skill is removed. The plugin now ships only `revyl-verify`, the SDK reference skill that `init` writes and the npm package bundles, and `npm run check:links` no longer reads `skills/verify/`.
+
 ## Verify plugin 1.3.2
 
 - The `verify` skill says a failed script prints a `CODE: message` line, as Verify 0.9.2 does.
