@@ -373,7 +373,7 @@ const COMPUTER_INSTEAD = "a computer runs commands with exec() and opens iOS and
 const OTHER_PLATFORM_OPTIONS: Record<string, Record<string, string>> = {
   web: {
     device: 'device applies only to iOS and Android targets; size the browser with viewport: { width, height }',
-    timeoutMs: 'timeoutMs applies only to mac and linux targets; a web session stops after idleTimeoutSeconds without a step, or at close()',
+    timeoutMs: 'timeoutMs applies only to mac and linux targets; a web session stops after idleTimeoutSeconds without a step or a CDP command, or at close()',
     inference: 'inference applies only to mac targets and to iOS and Web targets passed to computer.open()',
   },
   mobile: {

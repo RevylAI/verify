@@ -13,7 +13,12 @@ from typing import Literal, cast
 from urllib.parse import quote
 
 from ._cleanup import install_signal_cleanup, track
-from ._computer import ComputerSession, lifetime_unsupported_error
+from ._computer import (
+    ComputerSession,
+    lifetime_unsupported_error,
+    start_failure_explanation,
+    start_failure_reason,
+)
 from ._transport import (
     Client,
     Deadline,
@@ -335,9 +340,12 @@ def open_persistent(
             if report["state"] != "starting" and not _start_continues(
                 client, computer_id, deadline
             ):
+                failure = start_failure_reason(report)
                 raise VerifyError(
                     "SESSION_START_FAILED",
-                    f"{name} ended before it was ready ({report['state']}). Call "
+                    f"{name} ended before it was ready "
+                    f"({report['state']}{f': {failure}' if failure else ''})."
+                    f"{start_failure_explanation(failure)} Call "
                     f"open_persistent('{name}') again; "
                     f"its disk is kept. See {session.viewer_url}",
                 )

@@ -164,6 +164,29 @@ func (s *Session) Inference() ComputerInferenceReadiness {
 	return s.inferenceReadiness
 }
 
+var startFailureCode = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+// startFailureReason is Revyl's failure_reason for a computer start when it is a plain code, or "".
+func startFailureReason(reason string) string {
+	if startFailureCode.MatchString(reason) {
+		return reason
+	}
+	return ""
+}
+
+// startFailureDetail is the state a computer start ended in, with Revyl's reason and, for no_host and device_limit, why.
+func startFailureDetail(state, code string) string {
+	switch code {
+	case "":
+		return state
+	case "no_host":
+		return state + ": no_host; the unclaimed start expired after 120 seconds without a free host"
+	case "device_limit":
+		return state + ": device_limit; queued work or the concurrency limit prevented the start"
+	}
+	return state + ": " + code
+}
+
 type computerReport struct {
 	ID             string          `json:"computer_session_id"`
 	OS             string          `json:"os"`
@@ -264,13 +287,13 @@ func startComputer(ctx context.Context, c *client, viewer string, target Target,
 				return nil
 			}
 			if report.State != "starting" && report.State != "active" {
-				reason := report.State
-				if report.FailureReason == "no_host" {
-					reason += ": no_host; the unclaimed start expired after 120 seconds without a free host"
-				} else if report.FailureReason == "device_limit" {
-					reason += ": device_limit; queued work or the concurrency limit prevented the start"
+				code := startFailureReason(report.FailureReason)
+				reason := startFailureDetail(report.State, code)
+				fix := ""
+				if code != "" && code != "no_host" && code != "device_limit" {
+					fix = " It is safe to try again: Open starts a new computer."
 				}
-				return failure(ErrSessionStartFailed, fmt.Sprintf("The %s computer ended before it was ready (%s). See %s", s.platform, reason, s.viewer))
+				return failure(ErrSessionStartFailed, fmt.Sprintf("The %s computer ended before it was ready (%s).%s See %s", s.platform, reason, fix, s.viewer))
 			}
 			if err := pause(ctx, 2*time.Second); err != nil {
 				return err

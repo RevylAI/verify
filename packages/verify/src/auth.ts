@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_APP_URL, RevylClient, appUrl } from './api/client.js';
 import { VerifyError } from './errors.js';
 
 export type CredentialSource = 'REVYL_API_KEY' | 'revyl-cli-login';
@@ -48,12 +49,20 @@ export async function resolveCredentials(
   return undefined;
 }
 
-export function missingCredentialsMessage(): string {
+export function missingCredentialsMessage(options: { backendUrl?: string; appUrl?: string } = {}): string {
   return [
     'No Revyl credentials found.',
     "Sign in through your browser with 'npx @revyl/verify login' in a terminal,",
-    'or set REVYL_API_KEY to an API key from https://app.revyl.ai (Settings → API keys).',
+    `or set REVYL_API_KEY to an API key from ${apiKeysOrigin(options)} (Settings → API keys).`,
   ].join(' ');
+}
+
+function apiKeysOrigin(options: { backendUrl?: string; appUrl?: string }): string {
+  try {
+    return appUrl(options.appUrl, new RevylClient({ token: '', backendUrl: options.backendUrl }).backendUrl);
+  } catch {
+    return DEFAULT_APP_URL;
+  }
 }
 
 export async function readStoredCredentials(path: string): Promise<StoredRevylCredentials | undefined> {

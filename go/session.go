@@ -98,6 +98,7 @@ type Session struct {
 	screenshotScale          *screenshotScale
 	host                     *Session
 	profile                  *sessionProfilePlan
+	appURL                   string
 	startTimeout             time.Duration
 	persistentName           string
 	inference                bool
@@ -241,6 +242,9 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		return nil, failure(ErrSessionStartFailed, "Revyl did not acknowledge the new session.")
 	}
 	s := &Session{client: c, id: start.SessionID, runID: start.RunID, platform: target.Platform, stepTimeout: opt.StepTimeout, log: opt.Log, agent: agent, profile: profile}
+	if target.Platform == Web {
+		s.appURL = target.URL
+	}
 	s.viewer = viewer + "/sessions/" + url.PathEscape(s.id)
 	s.logStarting()
 	err = s.startProfile(start.SessionProfile)
@@ -325,12 +329,12 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 			return "", err
 		}
 		if id = app.ID; id == "" {
-			return "", failure(ErrAPI, "Revyl created the web app \""+name+"\" without its ID.")
+			return "", failure(ErrAPI, "Revyl created Verify's web app for the app URL without its ID.")
 		}
 	case r.status == http.StatusConflict && json.Unmarshal(r.body, &app) == nil && app.Code == "app_exists" && app.ExistingAppID != "":
 		id = app.ExistingAppID
 	case r.status == http.StatusForbidden:
-		return "", responseFailure(r, ErrAuthRejected, "Revyl refused to create the web app \""+name+"\" (HTTP 403): this API key's role can't create apps. Pass AppID with the ID of an existing Web app in Revyl, such as verify.Target{Platform: verify.Web, URL: ..., AppID: \"<id>\"}, or use a key whose role can create apps.")
+		return "", responseFailure(r, ErrAuthRejected, "Revyl refused to create Verify's web app for the app URL (HTTP 403): this API key's role can't create apps. Pass AppID with the ID of an existing Web app in Revyl, such as verify.Target{Platform: verify.Web, URL: ..., AppID: \"<id>\"}, or use a key whose role can create apps.")
 	default:
 		return "", httpError(r)
 	}
@@ -453,7 +457,7 @@ func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, 
 			return "", err
 		}
 		if build.ID == "" {
-			return "", failure(ErrAPI, "Revyl registered the URL without a build ID.")
+			return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
 		}
 		return build.ID, nil
 	}
@@ -495,6 +499,7 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 			var detail struct {
 				Status         string          `json:"status"`
 				RunID          string          `json:"workflow_run_id"`
+				ErrorMessage   *string         `json:"error_message"`
 				SessionProfile json.RawMessage `json:"session_profile"`
 			}
 			if err := s.client.json(ctx, "GET", "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, &detail); err != nil {
@@ -506,7 +511,7 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 			}
 			switch detail.Status {
 			case "completed", "failed", "cancelled", "timeout", "stopping":
-				return failure(ErrSessionStartFailed, "Web session ended before becoming ready. See "+s.viewer)
+				return failure(ErrSessionStartFailed, fmt.Sprintf("The web session ended before it was ready (%s): %s See %s", detail.Status, s.startReason(detail.ErrorMessage), s.viewer))
 			case "running":
 				if detail.RunID != "" {
 					s.runID = detail.RunID
@@ -539,8 +544,9 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 	}
 	for {
 		var connection struct {
-			Status string `json:"status"`
-			URL    string `json:"worker_ws_url"`
+			Status  string  `json:"status"`
+			URL     string  `json:"worker_ws_url"`
+			Message *string `json:"message"`
 		}
 		if err := s.client.json(ctx, "GET", "/api/v1/execution/streaming/worker-connection/"+url.PathEscape(s.runID), nil, true, 30*time.Second, &connection); err != nil {
 			return err
@@ -549,17 +555,26 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 			break
 		}
 		if connection.Status == "cancelled" || connection.Status == "stopped" || connection.Status == "failed" {
-			if s.profile != nil && s.profile.name != "" && s.id != "" {
+			reason := connection.Message
+			if s.id != "" {
 				var detail struct {
+					ErrorMessage   *string         `json:"error_message"`
 					SessionProfile json.RawMessage `json:"session_profile"`
 				}
 				if s.client.json(ctx, "GET", "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, &detail) == nil {
-					if profile := reportedSessionProfile(detail.SessionProfile); profile != nil && profile.status == "failed" {
+					if profile := reportedSessionProfile(detail.SessionProfile); s.profile != nil && s.profile.name != "" && profile != nil && profile.status == "failed" {
 						return profileFailedError(profile, s.profile, s.viewer)
+					}
+					if detail.ErrorMessage != nil && strings.TrimSpace(*detail.ErrorMessage) != "" {
+						reason = detail.ErrorMessage
 					}
 				}
 			}
-			return failure(ErrSessionStartFailed, "Device assignment failed.")
+			message := fmt.Sprintf("The %s device did not start (%s): %s", s.platform, connection.Status, s.startReason(reason))
+			if s.id != "" {
+				message += " See " + s.viewer
+			}
+			return failure(ErrSessionStartFailed, message)
 		}
 		if err := pause(ctx, 2*time.Second); err != nil {
 			return err
@@ -649,6 +664,114 @@ func (s *Session) profileDone(profile *reportedProfile, active bool) (bool, erro
 	return profile.status == "succeeded", nil
 }
 
+// startReason is Revyl's reason a start failed, as a sentence that leaves out the app URL's host.
+func (s *Session) startReason(reason *string) string {
+	said := "no reason given"
+	if reason != nil && strings.TrimSpace(*reason) != "" {
+		said = *reason
+	}
+	if u, err := url.Parse(s.appURL); s.appURL != "" && err == nil && u.Hostname() != "" {
+		for _, host := range []string{u.Hostname(), idnaHost(u.Hostname())} {
+			said = regexp.MustCompile("(?i)"+regexp.QuoteMeta(host)).ReplaceAllLiteralString(said, "the app URL")
+		}
+	}
+	return sentence(said)
+}
+
+// idnaHost is host with each non-ASCII label in its IDNA (punycode) form, as Revyl and browsers write it.
+func idnaHost(host string) string {
+	labels := strings.Split(lowerHost(host), ".")
+	for i, label := range labels {
+		if encoded, ok := punycode(label); ok {
+			labels[i] = "xn--" + encoded
+		}
+	}
+	return strings.Join(labels, ".")
+}
+
+const (
+	punycodeBase = 36
+	punycodeTMin = 1
+	punycodeTMax = 26
+	punycodeSkew = 38
+	punycodeDamp = 700
+)
+
+// punycode encodes a label as RFC 3492 says, and reports false for an all-ASCII label.
+func punycode(label string) (string, bool) {
+	runes := []rune(label)
+	var out []byte
+	for _, r := range runes {
+		if r < 0x80 {
+			out = append(out, byte(r))
+		}
+	}
+	basic := len(out)
+	if basic == len(runes) {
+		return "", false
+	}
+	if basic > 0 {
+		out = append(out, '-')
+	}
+	n, delta, bias, handled := 0x80, 0, 72, basic
+	for handled < len(runes) {
+		next := int(^uint32(0) >> 1)
+		for _, r := range runes {
+			if int(r) >= n && int(r) < next {
+				next = int(r)
+			}
+		}
+		delta += (next - n) * (handled + 1)
+		n = next
+		for _, r := range runes {
+			if int(r) < n {
+				delta++
+			}
+			if int(r) != n {
+				continue
+			}
+			q := delta
+			for k := punycodeBase; ; k += punycodeBase {
+				t := min(max(k-bias, punycodeTMin), punycodeTMax)
+				if q < t {
+					break
+				}
+				out = append(out, punycodeDigit(t+(q-t)%(punycodeBase-t)))
+				q = (q - t) / (punycodeBase - t)
+			}
+			out = append(out, punycodeDigit(q))
+			bias = punycodeAdapt(delta, handled+1, handled == basic)
+			delta = 0
+			handled++
+		}
+		delta++
+		n++
+	}
+	return string(out), true
+}
+
+func punycodeDigit(d int) byte {
+	if d < 26 {
+		return byte('a' + d)
+	}
+	return byte('0' + d - 26)
+}
+
+func punycodeAdapt(delta, points int, first bool) int {
+	if first {
+		delta /= punycodeDamp
+	} else {
+		delta /= 2
+	}
+	delta += delta / points
+	k := 0
+	for delta > (punycodeBase-punycodeTMin)*punycodeTMax/2 {
+		delta /= punycodeBase - punycodeTMin
+		k += punycodeBase
+	}
+	return k + (punycodeBase-punycodeTMin+1)*delta/(delta+punycodeSkew)
+}
+
 func (s *Session) waitForProfile(ctx context.Context) error {
 	if s.id == "" {
 		return profileNotReportedError(s.platform, s.viewer)
@@ -664,11 +787,7 @@ func (s *Session) waitForProfile(ctx context.Context) error {
 		}
 		profile := reportedSessionProfile(detail.SessionProfile)
 		if (profile == nil || profile.status != "failed") && endedStatuses[detail.Status] {
-			reason := "no reason given"
-			if detail.ErrorMessage != nil {
-				reason = *detail.ErrorMessage
-			}
-			return failure(ErrSessionStartFailed, fmt.Sprintf("The %s session ended before session profile %s finished (%s): %s. See %s", s.platform, s.profile.name, detail.Status, reason, s.viewer))
+			return failure(ErrSessionStartFailed, fmt.Sprintf("The %s session ended before session profile %s finished (%s): %s See %s", s.platform, s.profile.name, detail.Status, s.startReason(detail.ErrorMessage), s.viewer))
 		}
 		if done, err := s.profileDone(profile, detail.Status == "running"); done || err != nil {
 			return err

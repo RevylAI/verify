@@ -319,7 +319,7 @@ export class DeviceSession implements Session {
     this.appUrl = target.platform === 'web' ? target.app.url : undefined;
     this.id = id;
     this.workflowRunId = workflowRunId;
-    this.viewerUrl = sessionViewerUrl(id, undefined, options.appUrl);
+    this.viewerUrl = sessionViewerUrl(id, undefined, options.appUrl, client.backendUrl);
   }
 
   static async start(client: RevylClient, target: ResolvedDeviceTarget, options: SessionOptions, parent?: HostingParent): Promise<DeviceSession> {
@@ -1262,10 +1262,12 @@ export class DeviceSession implements Session {
       const connection = await this.client.getWorkerConnection(this.workflowRunId, this.readySignal);
       if (connection.status === 'ready' && connection.worker_ws_url) break;
       if (connection.status === 'cancelled' || connection.status === 'stopped' || connection.status === 'failed') {
-        if (this.options.profile?.name && this.id) this.profileDone(reportedSessionProfile(await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined)), false);
+        const detail = this.id ? await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined) : undefined;
+        if (this.options.profile?.name && this.id) this.profileDone(reportedSessionProfile(detail), false);
+        const reason = withoutAppHost(detail?.error_message?.trim() || connection.message?.trim() || 'no reason given', this.appUrl);
         throw new VerifyError(
           'SESSION_START_FAILED',
-          `The ${this.target} device did not start (${connection.status}): ${connection.message ?? 'no reason given'}`,
+          `The ${this.target} device did not start (${connection.status}): ${sentence(reason)}${this.id ? ` See ${this.viewerUrl}` : ''}`,
         );
       }
       await waitBeforeDeadline(deadline, `The ${this.target} device was not assigned in time.`);
@@ -1328,7 +1330,7 @@ async function resolveWebBuildId(
   if (app.buildId) return app.buildId;
   if (app.url) {
     const build = await client.registerWebUrlBuild(appId, { url: app.url, ...(app.branch ? { branch_name: app.branch } : {}) });
-    if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the URL without returning a build id.');
+    if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
     return build.id;
   }
   let branchId: string | undefined;
@@ -1360,9 +1362,12 @@ function webSessionLabel(targetName: string): string {
   return targetName === 'web' ? 'web session' : `${targetName} web session`;
 }
 
+/** Replaces the app URL's host, as parsed and as written, in any letter case. */
 function withoutAppHost(reason: string, appUrl: string | undefined): string {
-  const host = appUrl ? URL.parse(appUrl)?.hostname : undefined;
-  return host ? reason.replaceAll(host, 'the app URL') : reason;
+  if (!appUrl) return reason;
+  const written = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(appUrl)?.[1];
+  const hosts = [URL.parse(appUrl)?.hostname, written].filter((host): host is string => !!host);
+  return hosts.reduce((text, host) => text.replace(new RegExp(host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), 'the app URL'), reason);
 }
 
 function isExecutionUncertain(response: RawResponse): boolean {

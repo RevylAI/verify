@@ -207,6 +207,7 @@ class Session:
         self._size_from_health = False
         self._screenshot_size: tuple[ScreenSize, ScreenSize] | None = None
         self._profile: SessionProfilePlan | None = None
+        self._app_url: str | None = None
 
     def _log(self, message: str) -> None:
         if self._log_callback:
@@ -353,6 +354,7 @@ class Session:
         session._cancellation = cancellation
         session._expires_at = expires_at
         session._profile = profile
+        session._app_url = target.url if target.platform == "web" else None
         submitted = False
         refused = False
         try:
@@ -539,6 +541,19 @@ class Session:
             retry=True,
         )
 
+    def _start_reason(self, reason: object) -> str:
+        """Revyl's reason a start failed, as a sentence that leaves out the app URL's host."""
+        said = reason.strip() if isinstance(reason, str) and reason.strip() else "no reason given"
+        if self._app_url:
+            written = re.match(
+                r"[a-z][a-z0-9+.-]*://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)", self._app_url, re.I
+            )
+            parsed = urlsplit(self._app_url).hostname
+            for host in (parsed, written.group(1) if written else None, *_idna_hosts(parsed)):
+                if host:
+                    said = re.sub(re.escape(host), "the app URL", said, flags=re.I)
+        return said if said[-1] in ".!?" else said + "."
+
     def _wait_for_profile(self, deadline: Deadline) -> None:
         name = self._profile.name if self._profile is not None else None
         if not self.id:
@@ -548,11 +563,10 @@ class Session:
             profile = reported_session_profile(detail)
             status = detail.get("status")
             if (profile is None or profile.status != "failed") and status in _ENDED_STATUSES:
-                message = detail.get("error_message")
                 raise VerifyError(
                     "SESSION_START_FAILED",
                     f"The {self.platform} session ended before session profile {name} finished "
-                    f"({status}): {message if isinstance(message, str) else 'no reason given'}. "
+                    f"({status}): {self._start_reason(detail.get('error_message'))} "
                     f"See {self.viewer_url}",
                 )
             if self._profile_done(profile, status == "running"):
@@ -576,7 +590,8 @@ class Session:
                 if detail.get("status") in _ENDED_STATUSES:
                     raise VerifyError(
                         "SESSION_START_FAILED",
-                        "Web session ended before becoming ready. See " + self.viewer_url,
+                        f"The web session ended before it was ready ({detail.get('status')}): "
+                        f"{self._start_reason(detail.get('error_message'))} See {self.viewer_url}",
                     )
                 run = detail.get("workflow_run_id")
                 if detail.get("status") == "running" and isinstance(run, str) and run:
@@ -607,13 +622,27 @@ class Session:
             ):
                 break
             if connection.get("status") in ("cancelled", "stopped", "failed"):
-                if named and self.id:
+                ended: dict[str, Json] | None = None
+                if self.id:
                     try:
-                        reported = reported_session_profile(self._device_session(deadline))
+                        ended = self._device_session(deadline)
                     except VerifyError:
-                        reported = None
-                    self._profile_done(reported, False)
-                raise VerifyError("SESSION_START_FAILED", "Device assignment failed.")
+                        ended = None
+                if named and self.id:
+                    self._profile_done(
+                        reported_session_profile(ended) if ended is not None else None, False
+                    )
+                said = ended.get("error_message") if ended is not None else None
+                raise VerifyError(
+                    "SESSION_START_FAILED",
+                    f"The {self.platform} device did not start ({connection.get('status')}): "
+                    + self._start_reason(
+                        said
+                        if isinstance(said, str) and said.strip()
+                        else connection.get("message")
+                    )
+                    + (f" See {self.viewer_url}" if self.id else ""),
+                )
             deadline.pause(2)
         connected = deadline.cap(90)
         while True:
@@ -1741,6 +1770,24 @@ _WEB_APP_IDS: dict[tuple[str, str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
 
 
+def _idna_hosts(host: str | None) -> tuple[str, ...]:
+    """A non-ASCII host's ASCII forms: each non-ASCII label in RFC 3492 (punycode), as browsers
+    write it, and the IDNA 2003 form when it differs, such as for a host with ß."""
+    if not host or host.isascii():
+        return ()
+    forms = [
+        ".".join(
+            label if label.isascii() else "xn--" + label.encode("punycode").decode("ascii")
+            for label in host.lower().split(".")
+        )
+    ]
+    try:
+        idna2003 = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return tuple(forms)
+    return tuple(forms) if idna2003 in forms else (*forms, idna2003)
+
+
 def _unicode_label(label: str) -> str:
     """A host label with its xn-- punycode decoded and lowercased, or as written when it
     doesn't decode, so a host names the same web app however it was typed."""
@@ -1798,17 +1845,19 @@ def _web_app_id(
     elif response.status == 403 and edge_blocked_error(response) is None:
         raise VerifyError(
             "AUTH_REJECTED",
-            f'Revyl refused to create the web app "{name}" (HTTP 403): this API key\'s role '
-            "can't create apps. Pass app_id with the id of an existing Web app in Revyl, "
-            'such as Target(platform="web", url=..., app_id="<id>"), or use a key whose role '
-            "can create apps.",
+            "Revyl refused to create Verify's web app for the app URL (HTTP 403): this API "
+            "key's role can't create apps. Pass app_id with the id of an existing Web app in "
+            'Revyl, such as Target(platform="web", url=..., app_id="<id>"), or use a key whose '
+            "role can create apps.",
             reason=refusal_reason(response),
             http_status=403,
         )
     else:
         raise http_error(response)
     if not isinstance(app_id, str) or not app_id:
-        raise VerifyError("API_ERROR", f'Revyl created the web app "{name}" without its id.')
+        raise VerifyError(
+            "API_ERROR", "Revyl created Verify's web app for the app URL without its id."
+        )
     if not created:
         platform = client.json(
             "GET", "/api/v1/apps/" + quote(app_id, safe=""), deadline=deadline, retry=True

@@ -127,7 +127,7 @@ export class RevylClient {
     const ok = response.status >= 200 && response.status < 300;
     if (ok) {
       const app = parseJson<{ id?: unknown }>(response, `POST ${path}`);
-      if (typeof app?.id !== 'string') throw new VerifyError('API_ERROR', `Revyl created the web app "${name}" without returning its id.`);
+      if (typeof app?.id !== 'string') throw new VerifyError('API_ERROR', `Revyl created Verify's web app for the app URL without returning its id.`);
       return { id: app.id, created: true };
     }
     if (response.status === 409) {
@@ -141,7 +141,7 @@ export class RevylClient {
       const detail = responseDetail(response)?.trim();
       throw new VerifyError(
         'AUTH_REJECTED',
-        `Revyl refused to create the web app "${name}" (HTTP 403)${detail ? `: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}` : '.'} This API key's role can't create apps. Pass app: { url, appId: '<id>' } with the id of an existing Web app in Revyl instead, or use a key whose role can create apps.`,
+        `Revyl refused to create Verify's web app for the app URL (HTTP 403)${detail ? `: ${detail}${/[.!?]$/.test(detail) ? '' : '.'}` : '.'} This API key's role can't create apps. Pass app: { url, appId: '<id>' } with the id of an existing Web app in Revyl instead, or use a key whose role can create apps.`,
         { reason: responseRefusalReason(response), httpStatus: 403 },
       );
     }
@@ -237,14 +237,21 @@ export class RevylClient {
   }
 }
 
-export function appUrl(explicit?: string): string {
-  const origin = explicit ?? (process.env.REVYL_APP_URL?.trim() || DEFAULT_APP_URL);
+/** The Revyl web app origin: the explicit one, REVYL_APP_URL, or the app of the Revyl that backendUrl names. */
+export function appUrl(explicit?: string, backendUrl?: string): string {
+  const origin = explicit ?? (process.env.REVYL_APP_URL?.trim() || appUrlOfBackend(backendUrl));
   validateBackendUrl(origin, 'viewer');
   return origin.replace(/\/+$/, '');
 }
 
-export function sessionViewerUrl(sessionId: string, kind?: 'computer', origin?: string): string {
-  return `${appUrl(origin)}/sessions/${encodeURIComponent(sessionId)}${kind ? `?kind=${kind}` : ''}`;
+function appUrlOfBackend(backendUrl: string | undefined): string {
+  const host = backendUrl ? URL.parse(backendUrl)?.hostname : undefined;
+  const name = host ? /^backend-([a-z0-9-]+)\.revyl\.ai$/.exec(host)?.[1] : undefined;
+  return name ? `https://${name}.revyl.ai` : DEFAULT_APP_URL;
+}
+
+export function sessionViewerUrl(sessionId: string, kind: 'computer' | undefined, origin: string | undefined, backendUrl: string): string {
+  return `${appUrl(origin, backendUrl)}/sessions/${encodeURIComponent(sessionId)}${kind ? `?kind=${kind}` : ''}`;
 }
 
 export function parseJson<T>(response: RawResponse, what: string): T {

@@ -377,8 +377,14 @@ def backend_origin(backend_url: str | None = None) -> str:
     return _configured_origin(backend_url, "REVYL_BACKEND_URL", "https://backend.revyl.ai", False)
 
 
-def app_origin(app_url: str | None = None) -> str:
-    return _configured_origin(app_url, "REVYL_APP_URL", "https://app.revyl.ai", True)
+def app_origin(app_url: str | None = None, backend: str = "https://backend.revyl.ai") -> str:
+    """The explicit app origin, REVYL_APP_URL, or the app of the Revyl that backend names."""
+    return _configured_origin(app_url, "REVYL_APP_URL", _app_of_backend(backend), True)
+
+
+def _app_of_backend(backend: str) -> str:
+    match = re.fullmatch(r"backend-([a-z0-9-]+)\.revyl\.ai", urlsplit(backend).hostname or "")
+    return f"https://{match.group(1)}.revyl.ai" if match else "https://app.revyl.ai"
 
 
 def _configured_origin(explicit: str | None, variable: str, default: str, app: bool) -> str:
@@ -612,7 +618,7 @@ class Client:
         cancellation: Cancellation | None = None,
     ) -> None:
         self.base = backend_origin(backend_url)
-        self.app = app_origin(app_url)
+        self.app = app_origin(app_url, self.base)
         self._token = credentials(self.base, self.app, cancellation)
 
     def request(

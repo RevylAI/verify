@@ -140,7 +140,10 @@ func (t *Target) validate(hosted bool) error {
 		return nil
 	}
 	if t.Timeout != 0 {
-		return bad("Timeout applies only to computer targets.")
+		if t.Platform == Web {
+			return bad("Timeout applies only to computer targets; a web session stops after IdleTimeoutSeconds without a step or a CDP command, or at Close.")
+		}
+		return bad("Timeout applies only to computer targets; a mobile session stops after IdleTimeoutSeconds without a step, or at Close.")
 	}
 	if t.Inference != nil && !hosted {
 		return bad("Inference applies only to Mac computers and to iOS and Web sessions a computer's Open starts.")

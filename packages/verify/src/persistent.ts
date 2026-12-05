@@ -127,6 +127,10 @@ export class PersistentComputerSession extends ComputerSession {
     }
   }
 
+  protected override startFailureFix(): string {
+    return `Call openPersistent('${this.name}') again; its disk is kept.`;
+  }
+
   /** An older Revyl backend stops the computer for a moment while it replaces a start, so a stopped computer is read again after RESTART_GRACE_MS. */
   protected override async startContinues(signal: AbortSignal): Promise<boolean> {
     let status = await readStatus(this.client, this.id, signal);
