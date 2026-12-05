@@ -88,7 +88,7 @@ ios passed
 android passed
 ```
 
-A web session belongs to a web app in Revyl: Verify finds or creates one for the URL's origin, named `Verify: www.saucedemo.com`, and prints its id (with `created;` the first time). Add `appId` to pin it. The web check usually finishes first, in under a minute. The whole run takes as long as the slowest platform, about 2 minutes.
+A web session belongs to a web app in Revyl: Verify finds or creates one for the URL's origin, named `Verify web <hash>` from a hash of `www.saucedemo.com`, and prints its id (with `created;` the first time). Add `appId` to pin it. The web check usually finishes first, in under a minute. The whole run takes as long as the slowest platform, about 2 minutes.
 
 ## How it works
 

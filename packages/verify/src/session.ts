@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { domainToUnicode } from 'node:url';
 import { inspect } from 'node:util';
 import {
   RevylClient,
@@ -325,7 +326,7 @@ export class DeviceSession implements Session {
     const deadline = Math.min(Date.now() + target.startTimeout, parent?.expiresAt?.getTime() ?? Infinity);
     if (parent) return DeviceSession.startHosted(client, target, options, parent, deadline);
     if (target.platform === 'web') {
-      const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, options.log));
+      const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
       const buildId = await resolveWebBuildId(client, target, appId);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
@@ -1281,13 +1282,24 @@ export class DeviceSession implements Session {
 
 const webAppIds = new Map<string, Promise<string>>();
 
-/** The Revyl web app for a URL's origin, found or created once per process and named "Verify: <host>". */
-function resolveWebAppId(client: RevylClient, targetName: string, url: string, log: SessionOptions['log']): Promise<string> {
-  const { host, origin } = new URL(url);
-  const key = `${client.identity}\n${host}`;
+/**
+ * The Revyl web app for a URL's origin, found or created once per process and named appName or "Verify web <hash>":
+ * the first 10 hex digits of the SHA-256 of the host, so the name in Revyl doesn't show the host.
+ */
+function resolveWebAppId(
+  client: RevylClient,
+  targetName: string,
+  url: string,
+  appName: string | undefined,
+  log: SessionOptions['log'],
+): Promise<string> {
+  const { host, hostname, port, origin } = new URL(url);
+  const key = `${client.identity}\n${host}\n${appName ?? ''}`;
   const cached = webAppIds.get(key);
   if (cached) return cached;
-  const name = `Verify: ${host}`;
+  const unicodeHostname = hostname.startsWith('[') ? hostname : domainToUnicode(hostname).toLowerCase();
+  const nameHost = port && port !== '443' ? `${unicodeHostname}:${port}` : unicodeHostname;
+  const name = appName ?? `Verify web ${createHash('sha256').update(nameHost).digest('hex').slice(0, 10)}`;
   const pending = (async () => {
     const app = await client.createOrFindWebApp(name);
     if (!app.created) {
@@ -1295,7 +1307,7 @@ function resolveWebAppId(client: RevylClient, targetName: string, url: string, l
       if (detail.platform && detail.platform.toLowerCase() !== 'web') {
         throw new VerifyError(
           'INVALID_ARGUMENT',
-          `Revyl app "${name}" (${app.id}) is for ${detail.platform}, not web, so Verify can't open ${origin} with it. Pass app: { url, appId: '<id>' } with the id of a Web app in Revyl.`,
+          `Revyl app "${name}" (${app.id}) is for ${detail.platform}, not web, so Verify can't open the URL with it. Pass app: { url, appId: '<id>' } with the id of a Web app in Revyl, or app: { url, name } with another name.`,
         );
       }
     }
@@ -1316,7 +1328,7 @@ async function resolveWebBuildId(
   if (app.buildId) return app.buildId;
   if (app.url) {
     const build = await client.registerWebUrlBuild(appId, { url: app.url, ...(app.branch ? { branch_name: app.branch } : {}) });
-    if (!build.id) throw new VerifyError('API_ERROR', `Revyl registered ${app.url} without returning a build id.`);
+    if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the URL without returning a build id.');
     return build.id;
   }
   let branchId: string | undefined;
