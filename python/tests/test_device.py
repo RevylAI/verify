@@ -23,6 +23,11 @@ import revyl_verify as verify
 from revyl_verify import Session, SignIn, Target, VerifyError, Viewport
 from revyl_verify._models import Platform
 from revyl_verify._session import non_blank_png
+from revyl_verify._session_profile import (
+    SessionProfilePlan,
+    plan_session_profile,
+    resolve_session_profile_source,
+)
 from revyl_verify._transport import Cancellation, Client, Deadline, Json
 
 APP_ID = "0b6a8c3e-1111-4222-8333-944455556666"
@@ -162,6 +167,8 @@ class FakeRevyl:
             return Reply(body={**FIXTURES["stop"], "session_id": path.split("/")[-2]})
         if request.method == "POST" and "/device/status/cancel/" in path:
             return Reply(body={**FIXTURES["stop"], "workflow_run_id": path.rsplit("/", 1)[-1]})
+        if request.method == "GET" and path == "/api/v1/app-configs/capabilities":
+            return Reply(404, {"detail": "Not Found"})
         self.errors.append(f"Unexpected {request.method} {path}")
         return Reply(599)
 
@@ -996,3 +1003,189 @@ def test_truncated_chunked_response_never_confirms_or_replays_post(fake: FakeRev
         fake.open()
     assert caught.value.code == "API_ERROR"
     assert len(fake.calls("POST", START)) == 1
+
+
+PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+IOS_APP_ID = "22222222-2222-4222-8222-222222222222"
+CAPABILITIES = "/api/v1/app-configs/capabilities"
+PROFILE_SESSION = (
+    "session:\n  default_profile: signed-in\n  profiles:\n    signed-in:\n      script: sign-in\n"
+)
+FLAT_CONFIG = f"framework: android\napp_id: {APP_ID}\n" + PROFILE_SESSION
+BLOCK_CONFIG = (
+    f"framework: expo\nios:\n  app_id: {IOS_APP_ID}\nandroid:\n  app_id: {APP_ID}\n"
+    + PROFILE_SESSION
+)
+TAKES_APP: dict[str, Json] = {
+    "supported_config_versions": [1, 2],
+    "session_profile_source_accepts_app_id": True,
+}
+
+
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> None:
+    root = tmp_path / "checkout"
+    (root / ".revyl").mkdir(parents=True)
+    (root / ".revyl" / "config.yaml").write_text(config)
+    monkeypatch.chdir(root)
+
+
+def capabilities(fake: FakeRevyl, reply: Reply) -> None:
+    fake.handler = lambda request: reply if request.path == CAPABILITIES else None
+
+
+def resolve_profile(
+    fake: FakeRevyl, profile: str | None, platform: Platform = "android"
+) -> SessionProfilePlan | None:
+    plan = plan_session_profile(profile, platform, os.getcwd())
+    return resolve_session_profile_source(Client(fake.url, "https://viewer.test"), plan)
+
+
+def test_profile_of_current_format_config_sends_project_id_without_asking_revyl(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, f"project:\n  id: {PROJECT_ID}\n" + PROFILE_SESSION)
+    capabilities(fake, Reply(body=TAKES_APP))
+
+    plan = resolve_profile(fake, "signed-in")
+
+    assert plan is not None
+    assert plan.fields["session_profile_source"] == {"project_id": PROJECT_ID}
+    assert fake.requests == []
+
+
+def test_current_format_config_without_project_id_keeps_its_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, "build:\n  framework: expo\n" + PROFILE_SESSION)
+
+    with pytest.raises(VerifyError) as raised:
+        plan_session_profile("signed-in", "android", os.getcwd())
+
+    assert raised.value.code == "CONFIG_INVALID"
+    assert "project.id must be your Revyl project's UUID" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("config", "platform", "app_id"),
+    [
+        (FLAT_CONFIG, "android", APP_ID),
+        (BLOCK_CONFIG, "android", APP_ID),
+        (BLOCK_CONFIG, "ios", IOS_APP_ID),
+        ("version: 2\n" + BLOCK_CONFIG, "android", APP_ID),
+    ],
+)
+def test_profile_of_new_format_config_sends_the_app_of_the_platform_being_started(
+    fake: FakeRevyl,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    platform: Platform,
+    app_id: str,
+) -> None:
+    checkout(tmp_path, monkeypatch, config)
+    capabilities(fake, Reply(body=TAKES_APP))
+
+    plan = resolve_profile(fake, "signed-in", platform)
+
+    assert plan is not None
+    assert plan.fields["session_profile_source"] == {"app_id": app_id}
+    assert plan.app_id is None
+    assert [(call.method, call.path) for call in fake.requests] == [("GET", CAPABILITIES)]
+
+
+def test_open_sends_the_android_app_of_a_two_platform_config_for_its_default_profile(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, BLOCK_CONFIG)
+    capabilities(fake, Reply(body=TAKES_APP))
+
+    with pytest.raises(VerifyError, match="doesn't run session profiles on android yet"):
+        fake.open()  # the fake starts the session and never reports the profile
+
+    body = fake.calls("POST", START)[0].body
+    assert body["session_profile"] == {"instruction": "named", "name": "signed-in"}
+    assert body["session_profile_source"] == {"app_id": APP_ID}
+
+
+@pytest.mark.parametrize(
+    ("config", "platform", "named"),
+    [
+        (
+            f"framework: expo\nios:\n  app_id: {IOS_APP_ID}\n" + PROFILE_SESSION,
+            "android",
+            "Android",
+        ),
+        (f"framework: ios\napp_id: {IOS_APP_ID}\n" + PROFILE_SESSION, "android", "Android"),
+        (PROFILE_SESSION, "ios", "iOS"),
+        (BLOCK_CONFIG, "mac", "Mac"),
+    ],
+)
+@pytest.mark.parametrize("profile", ["signed-in", None])
+def test_new_format_config_without_an_app_for_the_platform_refuses_a_profile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    platform: Platform,
+    named: str,
+    profile: str | None,
+) -> None:
+    checkout(tmp_path, monkeypatch, config)
+
+    with pytest.raises(VerifyError) as raised:
+        plan_session_profile(profile, platform, os.getcwd())
+
+    assert raised.value.code == "CONFIG_INVALID"
+    assert (
+        f'this config has no app for {named}, so session profile "signed-in" cannot be used. '
+        "Run 'revyl init' to create one" in str(raised.value)
+    )
+
+
+def test_new_format_config_without_an_app_starts_when_no_profile_is_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, PROFILE_SESSION)
+    assert plan_session_profile("none", "ios", os.getcwd()) is None
+    (tmp_path / "checkout" / ".revyl" / "config.yaml").write_text("framework: ios\n")
+    assert plan_session_profile(None, "ios", os.getcwd()) is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        Reply(404, {"detail": "Not Found"}),
+        Reply(body={"supported_config_versions": [1, 2]}),
+        Reply(body={"session_profile_source_accepts_app_id": False}),
+    ],
+)
+@pytest.mark.parametrize("profile", ["signed-in", None])
+def test_new_format_config_is_refused_by_a_backend_that_takes_no_app(
+    fake: FakeRevyl,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: Reply,
+    profile: str | None,
+) -> None:
+    checkout(tmp_path, monkeypatch, FLAT_CONFIG)
+    capabilities(fake, reply)
+
+    with pytest.raises(VerifyError) as raised:
+        fake.open() if profile is None else resolve_profile(fake, profile)
+
+    assert raised.value.code == "CONFIG_INVALID"
+    assert "this Revyl backend doesn't take an app as a session profile's source yet" in str(
+        raised.value
+    )
+    assert fake.calls("POST", START) == []
+
+
+def test_failed_capabilities_request_is_an_api_error(
+    fake: FakeRevyl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout(tmp_path, monkeypatch, FLAT_CONFIG)
+    capabilities(fake, Reply(400, {"detail": "bad request"}))
+
+    with pytest.raises(VerifyError) as raised:
+        resolve_profile(fake, "signed-in")
+
+    assert raised.value.code == "API_ERROR"

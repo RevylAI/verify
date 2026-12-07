@@ -35,6 +35,8 @@ const (
 	profileGitTimeout     = 5 * time.Second
 )
 
+var profilePlatformNames = map[Platform]string{IOS: "iOS", Android: "Android", Web: "web", Mac: "Mac"}
+
 var (
 	profileNamePattern    = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	profileBareCode       = regexp.MustCompile(`^[a-z0-9_]+$`)
@@ -49,7 +51,8 @@ type profileInstruction struct {
 }
 
 type profileSource struct {
-	ProjectID     string `json:"project_id"`
+	ProjectID     string `json:"project_id,omitempty"`
+	AppID         string `json:"app_id,omitempty"`
 	GitBranchName string `json:"git_branch_name,omitempty"`
 }
 
@@ -72,6 +75,34 @@ type sessionProfilePlan struct {
 	configPath string
 	source     *profileSource
 	files      *profileFiles
+	// appID is the app a config in the new format names for the platform being started; resolveProfileSource fills source from it.
+	appID         string
+	gitBranchName string
+}
+
+// resolveProfileSource completes a plan whose config is in the new format, which has no project.id: the source is the app the
+// file names for the platform being started. Revyl takes an app there only when its capabilities say so; one that doesn't cannot
+// run the profile, which is an error for an explicit profile and for the config's default alike.
+func resolveProfileSource(ctx context.Context, c *client, plan *sessionProfilePlan) (*sessionProfilePlan, error) {
+	if plan == nil || plan.source != nil {
+		return plan, nil
+	}
+	capabilities, err := c.send(ctx, "GET", "/api/v1/app-configs/capabilities", nil, true, 30*time.Second, false)
+	if err != nil {
+		return nil, err
+	}
+	if capabilities.status != 200 && capabilities.status != 404 {
+		return nil, httpError(capabilities)
+	}
+	var supported struct {
+		AcceptsAppID bool `json:"session_profile_source_accepts_app_id"`
+	}
+	if capabilities.status != 200 || json.Unmarshal(capabilities.body, &supported) != nil || !supported.AcceptsAppID {
+		return nil, failure(ErrConfigInvalid, fmt.Sprintf("%s: session profile %q cannot be used: this Revyl backend doesn't take an app as a session profile's source yet, and the config has no project.id to send instead. Pass %s to start without a session profile.", profileConfigPath(plan), plan.name, profileNoneHint))
+	}
+	resolved := *plan
+	resolved.source = &profileSource{AppID: plan.appID, GitBranchName: plan.gitBranchName}
+	return &resolved, nil
 }
 
 func (p *sessionProfilePlan) addTo(request map[string]any) {
@@ -117,7 +148,7 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 		}
 		return nil, failure(ErrConfigNotFound, fmt.Sprintf("open(): profile '%s' needs .revyl/config.yaml, but none was found in %s or any folder above it. Run open() from your app's checkout, or pass %s.", profile, cwd, profileNoneHint))
 	}
-	project, session, err := readProfileConfig(configPath)
+	newFormat, appIDs, project, session, err := readProfileConfig(configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +166,11 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 		name = text
 	}
 	projectID, _ := project["id"].(string)
-	if !uuidPattern.MatchString(projectID) {
+	appID := appIDs[platform]
+	if newFormat && appID == "" {
+		return nil, invalid(fmt.Sprintf("this config has no app for %s, so session profile %q cannot be used. Run 'revyl init' to create one, or pass %s.", profilePlatformNames[platform], name, profileNoneHint))
+	}
+	if !newFormat && !uuidPattern.MatchString(projectID) {
 		return nil, invalid(fmt.Sprintf("project.id must be your Revyl project's UUID, which session profile %q needs. Run open() from your app's checkout, whose .revyl/config.yaml has project.id, or pass %s.", name, profileNoneHint))
 	}
 	var profiles map[string]any
@@ -168,7 +203,13 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 	if err != nil {
 		return nil, err
 	}
-	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}, files: files}, nil
+	plan := &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, files: files}
+	if newFormat {
+		plan.appID, plan.gitBranchName = appID, gitBranch(projectRoot)
+	} else {
+		plan.source = &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}
+	}
+	return plan, nil
 }
 
 func findProfileConfig(cwd string) string {
@@ -198,7 +239,7 @@ func yamlMapping(value any) (map[string]any, bool) {
 	}
 }
 
-func readProfileConfig(configPath string) (project, session map[string]any, err error) {
+func readProfileConfig(configPath string) (newFormat bool, appIDs map[Platform]string, project, session map[string]any, err error) {
 	var parsed any
 	data, err := os.ReadFile(configPath)
 	if err == nil {
@@ -209,23 +250,41 @@ func readProfileConfig(configPath string) (project, session map[string]any, err 
 		if match := profileYAMLLine.FindStringSubmatch(err.Error()); match != nil {
 			line = " line " + match[1]
 		}
-		return nil, nil, failure(ErrConfigInvalid, configPath+line+": is not valid YAML.")
+		return false, nil, nil, nil, failure(ErrConfigInvalid, configPath+line+": is not valid YAML.")
 	}
 	root, isMapping := yamlMapping(parsed)
 	if !isMapping {
-		return nil, nil, failure(ErrConfigInvalid, configPath+": must be a YAML mapping.")
+		return false, nil, nil, nil, failure(ErrConfigInvalid, configPath+": must be a YAML mapping.")
 	}
 	if raw := root["project"]; raw != nil {
 		if project, isMapping = yamlMapping(raw); !isMapping {
-			return nil, nil, failure(ErrConfigInvalid, configPath+": project must be a mapping.")
+			return false, nil, nil, nil, failure(ErrConfigInvalid, configPath+": project must be a mapping.")
 		}
 	}
 	if raw := root["session"]; raw != nil {
 		if session, isMapping = yamlMapping(raw); !isMapping {
-			return nil, nil, failure(ErrConfigInvalid, configPath+": session must be a mapping.")
+			return false, nil, nil, nil, failure(ErrConfigInvalid, configPath+": session must be a mapping.")
 		}
 	}
-	return project, session, nil
+	_, hasProject := root["project"]
+	build, _ := yamlMapping(root["build"])
+	_, hasBuildFramework := build["framework"]
+	_, flat := root["app_id"]
+	appIDs = map[Platform]string{}
+	for _, platform := range []Platform{IOS, Android, Web} {
+		holder := root[string(platform)]
+		if flat {
+			holder = nil
+			if root["framework"] == string(platform) {
+				holder = root
+			}
+		}
+		mapping, _ := yamlMapping(holder)
+		if appID, _ := mapping["app_id"].(string); uuidPattern.MatchString(appID) {
+			appIDs[platform] = appID
+		}
+	}
+	return !hasProject && !hasBuildFramework, appIDs, project, session, nil
 }
 
 // checkoutFiles is the profile's definition and script file as the checkout has them, uncommitted changes included, as the Revyl
@@ -751,6 +810,12 @@ var profileRefusals = map[string]struct {
 	}},
 	"repository_connection_missing": {ErrConfigInvalid, func(*sessionProfilePlan) string {
 		return "Connect the repository's GitHub or GitLab app to the project in Revyl, then open the session again."
+	}},
+	"session_profile_repository_required": {ErrConfigInvalid, func(*sessionProfilePlan) string {
+		return "The app has no connected repository, so Revyl can run only a script the checkout sends: keep the script in the checkout (a file path, or .revyl/scripts) without requires_repository_checkout, or connect the repository and merge .revyl/config.yaml to its default branch."
+	}},
+	"app_not_found": {ErrConfigInvalid, func(plan *sessionProfilePlan) string {
+		return "app_id in " + profileConfigPath(plan) + " must name an app in this API key's organization. Run 'revyl app list' to find it."
 	}},
 	"project_not_found": {ErrConfigInvalid, func(plan *sessionProfilePlan) string {
 		return "project.id in " + profileConfigPath(plan) + " must name a project that already exists in Revyl, in this API key's organization. 'revyl init' writes a new id that Revyl doesn't know until the project is published: connect the repository to Revyl ('revyl github connect'), then run 'revyl config push' from the checkout. Or put an existing project's id in project.id, or open with " + profileNoneHint + " to start without a session profile."

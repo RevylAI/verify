@@ -49,7 +49,7 @@ Profiles work on web, iOS, Android and Mac computers. On a Linux computer, a pro
 
 ### Where Verify reads the profile
 
-Verify reads `.revyl/config.yaml` in the current folder (`process.cwd()`) or the nearest folder above it that has one: the file `revyl init` writes in your app's checkout. It needs `project.id` and the profile under `session.profiles`, and reads nothing else from the file:
+Verify reads `.revyl/config.yaml` in the current folder (`process.cwd()`) or the nearest folder above it that has one: the file `revyl init` writes in your app's checkout. It needs the profile under `session.profiles` and the profile's source, and reads nothing else from the file. In the current config format the source is `project.id`. The new config format has no `project` block: there the source is the `app_id` of the platform being started, which is the `ios`, `android` or `web` block's `app_id`, or the top-level `app_id` of a file whose `framework` is that platform. A session profile needs an app: when the new-format file names no app for the platform being started (a Mac computer included), an explicit profile and the config's `session.default_profile` both fail with `CONFIG_INVALID`, and `revyl init` creates the app. An app with no connected repository runs only a script the checkout sends, without `requires_repository_checkout`. A Revyl backend that doesn't take an app as the source yet cannot run a profile from a new-format file, which throws `CONFIG_INVALID` too. A current-format file:
 
 ```yaml
 project:
