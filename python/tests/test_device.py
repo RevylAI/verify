@@ -1033,6 +1033,13 @@ def capabilities(fake: FakeRevyl, reply: Reply) -> None:
     fake.handler = lambda request: reply if request.path == CAPABILITIES else None
 
 
+def source_of(fields: dict[str, Json]) -> dict[str, Json]:
+    """The profile's source without the branch, which depends on where the tests run."""
+    source = fields["session_profile_source"]
+    assert isinstance(source, dict)
+    return {key: value for key, value in source.items() if key != "git_branch_name"}
+
+
 def resolve_profile(
     fake: FakeRevyl, profile: str | None, platform: Platform = "android"
 ) -> SessionProfilePlan | None:
@@ -1049,7 +1056,7 @@ def test_profile_of_current_format_config_sends_project_id_without_asking_revyl(
     plan = resolve_profile(fake, "signed-in")
 
     assert plan is not None
-    assert plan.fields["session_profile_source"] == {"project_id": PROJECT_ID}
+    assert source_of(plan.fields) == {"project_id": PROJECT_ID}
     assert fake.requests == []
 
 
@@ -1088,7 +1095,7 @@ def test_profile_of_new_format_config_sends_the_app_of_the_platform_being_starte
     plan = resolve_profile(fake, "signed-in", platform)
 
     assert plan is not None
-    assert plan.fields["session_profile_source"] == {"app_id": app_id}
+    assert source_of(plan.fields) == {"app_id": app_id}
     assert plan.app_id is None
     assert [(call.method, call.path) for call in fake.requests] == [("GET", CAPABILITIES)]
 
@@ -1104,7 +1111,7 @@ def test_open_sends_the_android_app_of_a_two_platform_config_for_its_default_pro
 
     body = fake.calls("POST", START)[0].body
     assert body["session_profile"] == {"instruction": "named", "name": "signed-in"}
-    assert body["session_profile_source"] == {"app_id": APP_ID}
+    assert source_of(body) == {"app_id": APP_ID}
 
 
 @pytest.mark.parametrize(
