@@ -158,7 +158,7 @@ func TestSessionProfileSourceOfNewFormatConfig(t *testing.T) {
 		{"only an iOS block, started on Android", "framework: expo\nios:\n  app_id: " + profileIOSAppID + "\n" + profileSession, "Android", android},
 		{"flat iOS config started on Android", "framework: ios\napp_id: " + profileIOSAppID + "\n" + profileSession, "Android", android},
 		{"config that names no app", profileSession, "iOS", ios},
-		{"platform blocks started on a Mac", blockProfileConfig, "Mac", verify.Target{Platform: verify.Mac}},
+		{"config that names no app, started on a Mac", profileSession, "", verify.Target{Platform: verify.Mac}},
 	} {
 		for _, profile := range []string{"signed-in", ""} {
 			t.Run("no app: "+tc.name+", profile "+profile, func(t *testing.T) {
@@ -168,7 +168,11 @@ func TestSessionProfileSourceOfNewFormatConfig(t *testing.T) {
 
 				_, err := verify.Open(context.Background(), tc.target, options)
 
-				want := "this config has no app for " + tc.named + ", so session profile \"signed-in\" cannot be used. Run 'revyl init' to create one"
+				forNamed := ""
+				if tc.named != "" {
+					forNamed = " for " + tc.named
+				}
+				want := "this config has no app" + forNamed + ", so session profile \"signed-in\" cannot be used. Run 'revyl init' to create one"
 				if !errors.Is(err, verify.ErrConfigInvalid) || !strings.Contains(err.Error(), want) {
 					t.Fatalf("Open() error = %v", err)
 				}
@@ -177,6 +181,32 @@ func TestSessionProfileSourceOfNewFormatConfig(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	for _, tc := range []struct{ name, config, profile, appID string }{
+		{"two apps send the first, iOS before Android", blockProfileConfig, "signed-in", profileIOSAppID},
+		{"two apps send the first for the config's default profile", blockProfileConfig, "", profileIOSAppID},
+		{"flat config sends its one app", flatProfileConfig, "signed-in", profileAndroidID},
+	} {
+		t.Run("Mac start: "+tc.name, func(t *testing.T) {
+			profileCheckout(t, tc.config)
+			options, requests := profileBackend(t, 200, capabilitiesTakeApp)
+			options.Profile = tc.profile
+
+			_, _ = verify.Open(context.Background(), verify.Target{Platform: verify.Mac}, options)
+
+			for _, request := range requests() {
+				if request.path != "/api/v1/computer-runs" {
+					continue
+				}
+				source, _ := request.body["session_profile_source"].(map[string]any)
+				if _, sent := source["project_id"]; sent || source["app_id"] != tc.appID {
+					t.Fatalf("source = %v", source)
+				}
+				return
+			}
+			t.Fatalf("no computer start among %+v", requests())
+		})
 	}
 
 	t.Run("config that names no app starts when no profile is asked for", func(t *testing.T) {

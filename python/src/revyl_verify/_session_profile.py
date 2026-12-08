@@ -26,7 +26,7 @@ from ._transport import (
 )
 
 _NONE = "none"
-_PLATFORM_NAMES = {"ios": "iOS", "android": "Android", "web": "web", "mac": "Mac"}
+_PLATFORM_NAMES = {"ios": "iOS", "android": "Android", "web": "web"}
 _PROFILE_NAME = re.compile(r"[a-z0-9-]{1,64}")
 _SCRIPT_EXTENSIONS = (".js", ".py", ".sh", ".ts")
 _SCRIPT_MAX_BYTES = 64 * 1024
@@ -41,8 +41,8 @@ class SessionProfilePlan:
     config_path: str | None
     fields: dict[str, Json]
     implicit: bool = False
-    # The app a new-format config names for the platform being started; open() resolves the
-    # source from it.
+    # The app a new-format config names for the platform being started, or its first app for a
+    # Mac start, which has no app of its own; open() resolves the source from it.
     app_id: str | None = None
     git_branch_name: str | None = None
 
@@ -132,11 +132,17 @@ def plan_session_profile(
             )
         name = fallback
     project_id = project.get("id")
-    app_id = app_ids.get(platform) if new_format else None
+    app_id: str | None = None
+    for_platform = ""
+    if new_format and platform == "mac":
+        app_id = next(iter(app_ids.values()), None)
+    elif new_format:
+        app_id = app_ids.get(platform)
+        for_platform = f" for {_PLATFORM_NAMES.get(platform, platform)}"
     if new_format and app_id is None:
         raise VerifyError(
             "CONFIG_INVALID",
-            f"{config_path}: this config has no app for {_PLATFORM_NAMES.get(platform, platform)}, "
+            f"{config_path}: this config has no app{for_platform}, "
             f"so session profile \"{name}\" cannot be used. Run 'revyl init' to create one, or "
             f"pass {_NONE_HINT}.",
         )

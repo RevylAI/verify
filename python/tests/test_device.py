@@ -1124,7 +1124,7 @@ def test_open_sends_the_android_app_of_a_two_platform_config_for_its_default_pro
         ),
         (f"framework: ios\napp_id: {IOS_APP_ID}\n" + PROFILE_SESSION, "android", "Android"),
         (PROFILE_SESSION, "ios", "iOS"),
-        (BLOCK_CONFIG, "mac", "Mac"),
+        (PROFILE_SESSION, "mac", ""),
     ],
 )
 @pytest.mark.parametrize("profile", ["signed-in", None])
@@ -1141,11 +1141,34 @@ def test_new_format_config_without_an_app_for_the_platform_refuses_a_profile(
     with pytest.raises(VerifyError) as raised:
         plan_session_profile(profile, platform, os.getcwd())
 
+    for_named = f" for {named}" if named else ""
     assert raised.value.code == "CONFIG_INVALID"
     assert (
-        f'this config has no app for {named}, so session profile "signed-in" cannot be used. '
+        f'this config has no app{for_named}, so session profile "signed-in" cannot be used. '
         "Run 'revyl init' to create one" in str(raised.value)
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "app_id"),
+    [(BLOCK_CONFIG, IOS_APP_ID), (FLAT_CONFIG, APP_ID)],
+)
+@pytest.mark.parametrize("profile", ["signed-in", None])
+def test_mac_start_from_new_format_config_sends_the_first_app(
+    fake: FakeRevyl,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    app_id: str,
+    profile: str | None,
+) -> None:
+    checkout(tmp_path, monkeypatch, config)
+    capabilities(fake, Reply(body=TAKES_APP))
+
+    plan = resolve_profile(fake, profile, "mac")
+
+    assert plan is not None
+    assert source_of(plan.fields) == {"app_id": app_id}
 
 
 def test_new_format_config_without_an_app_starts_when_no_profile_is_asked_for(

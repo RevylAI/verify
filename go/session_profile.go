@@ -35,7 +35,7 @@ const (
 	profileGitTimeout     = 5 * time.Second
 )
 
-var profilePlatformNames = map[Platform]string{IOS: "iOS", Android: "Android", Web: "web", Mac: "Mac"}
+var profilePlatformNames = map[Platform]string{IOS: "iOS", Android: "Android", Web: "web"}
 
 var (
 	profileNamePattern    = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
@@ -75,7 +75,8 @@ type sessionProfilePlan struct {
 	configPath string
 	source     *profileSource
 	files      *profileFiles
-	// appID is the app a config in the new format names for the platform being started; resolveProfileSource fills source from it.
+	// appID is the app a config in the new format names for the platform being started, or its first app for a Mac start, which has
+	// no app of its own; resolveProfileSource fills source from it.
 	appID         string
 	gitBranchName string
 }
@@ -166,9 +167,17 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 		name = text
 	}
 	projectID, _ := project["id"].(string)
-	appID := appIDs[platform]
+	appID, forPlatform := appIDs[platform], " for "+profilePlatformNames[platform]
+	if platform == Mac {
+		forPlatform = ""
+		for _, named := range []Platform{IOS, Android, Web} {
+			if appID = appIDs[named]; appID != "" {
+				break
+			}
+		}
+	}
 	if newFormat && appID == "" {
-		return nil, invalid(fmt.Sprintf("this config has no app for %s, so session profile %q cannot be used. Run 'revyl init' to create one, or pass %s.", profilePlatformNames[platform], name, profileNoneHint))
+		return nil, invalid(fmt.Sprintf("this config has no app%s, so session profile %q cannot be used. Run 'revyl init' to create one, or pass %s.", forPlatform, name, profileNoneHint))
 	}
 	if !newFormat && !uuidPattern.MatchString(projectID) {
 		return nil, invalid(fmt.Sprintf("project.id must be your Revyl project's UUID, which session profile %q needs. Run open() from your app's checkout, whose .revyl/config.yaml has project.id, or pass %s.", name, profileNoneHint))

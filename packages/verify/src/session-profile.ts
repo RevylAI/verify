@@ -27,7 +27,7 @@ export interface SessionProfilePlan {
   implicit?: true;
   configPath?: string;
   fields: SessionProfileFields;
-  /** The app a config in the new format names for the platform being started. open() resolves the profile's source from it before it starts. */
+  /** The app a config in the new format names for the platform being started, or its first app for a Mac start, which has no app of its own. open() resolves the profile's source from it before it starts. */
   appId?: string;
   gitBranchName?: string;
 }
@@ -57,7 +57,7 @@ const REPOSITORY_RETRY_DELAYS_MS = [1_000, 2_000];
 const PROFILE_PLATFORMS = new Set<Platform>(['web', 'ios', 'android', 'mac']);
 const NONE_HINT = "profile: 'none'";
 const APP_PLATFORMS = ['ios', 'android', 'web'] as const;
-const PLATFORM_NAMES: Partial<Record<Platform, string>> = { ios: 'iOS', android: 'Android', web: 'web', mac: 'Mac' };
+const PLATFORM_NAMES: Partial<Record<Platform, string>> = { ios: 'iOS', android: 'Android', web: 'web' };
 
 /**
  * Plans the session profile open() sends: an explicit name, or the project's session.default_profile when profile is
@@ -87,9 +87,10 @@ export async function planSessionProfile(profile: unknown, platform: Platform, c
     name = fallback;
   }
   const projectId = config.project?.id;
-  const appId = config.newFormat ? config.appIds[platform] : undefined;
+  const forPlatform = platform === 'mac' ? '' : ` for ${PLATFORM_NAMES[platform] ?? platform}`;
+  const appId = !config.newFormat ? undefined : platform === 'mac' ? APP_PLATFORMS.map((named) => config.appIds[named]).find((id) => id !== undefined) : config.appIds[platform];
   if (config.newFormat && appId === undefined) {
-    throw new VerifyError('CONFIG_INVALID', `${configPath}: this config has no app for ${PLATFORM_NAMES[platform] ?? platform}, so session profile "${name}" cannot be used. Run 'revyl init' to create one, or pass ${NONE_HINT}.`);
+    throw new VerifyError('CONFIG_INVALID', `${configPath}: this config has no app${forPlatform}, so session profile "${name}" cannot be used. Run 'revyl init' to create one, or pass ${NONE_HINT}.`);
   }
   if (!config.newFormat && (typeof projectId !== 'string' || !UUID.test(projectId))) {
     throw new VerifyError('CONFIG_INVALID', `${configPath}: project.id must be your Revyl project's UUID, which session profile "${name}" needs. Run open() from your app's checkout, whose .revyl/config.yaml has project.id, or pass ${NONE_HINT}.`);

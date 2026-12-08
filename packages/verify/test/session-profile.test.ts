@@ -78,6 +78,19 @@ describe('session profile source', () => {
     expect(ios?.fields.session_profile_source).toMatchObject({ app_id: IOS_APP_ID });
   });
 
+  it.each([
+    ['its first app, iOS before Android, from a config with two apps', BLOCKS, IOS_APP_ID],
+    ['the one app of a flat config', `framework: android\napp_id: ${ANDROID_APP_ID}\n${SESSION}`, ANDROID_APP_ID],
+  ])('sends %s for a Mac start, which has no app of its own', async (_case, config, appId) => {
+    const root = checkout(config);
+
+    const explicit = await resolveSessionProfileSource(revyl(TAKES_APP), await planSessionProfile('signed-in', 'mac', root));
+    const implicit = await resolveSessionProfileSource(revyl(TAKES_APP), await planSessionProfile(undefined, 'mac', root));
+
+    expect(explicit?.fields.session_profile_source).toMatchObject({ app_id: appId });
+    expect(implicit?.fields.session_profile_source).toMatchObject({ app_id: appId });
+  });
+
   it('accepts a version key in a new-format config and ignores it', async () => {
     const plan = await planSessionProfile('signed-in', 'android', checkout(`version: 2\n${BLOCKS}`));
 
@@ -88,10 +101,10 @@ describe('session profile source', () => {
     ['a config with only an iOS block, started on Android', `framework: expo\nios:\n  app_id: ${IOS_APP_ID}\n${SESSION}`, 'android', 'Android'],
     ['a flat iOS config started on Android', `framework: ios\napp_id: ${IOS_APP_ID}\n${SESSION}`, 'android', 'Android'],
     ['a config that names no app', SESSION, 'ios', 'iOS'],
-    ['a config with platform blocks started on a Mac', BLOCKS, 'mac', 'Mac'],
+    ['a config that names no app, started on a Mac', SESSION, 'mac', undefined],
   ] as const)('refuses a session profile for %s', async (_case, config, platform, named) => {
     const root = checkout(config);
-    const message = expect.stringContaining(`this config has no app for ${named}, so session profile "signed-in" cannot be used. Run 'revyl init' to create one`);
+    const message = expect.stringContaining(`this config has no app${named ? ` for ${named}` : ''}, so session profile "signed-in" cannot be used. Run 'revyl init' to create one`);
 
     await expect(planSessionProfile('signed-in', platform, root)).rejects.toMatchObject({ code: 'CONFIG_INVALID', message });
     await expect(planSessionProfile(undefined, platform, root)).rejects.toMatchObject({ code: 'CONFIG_INVALID', message });
