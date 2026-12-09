@@ -1,5 +1,9 @@
 # Changelog
 
+## Go 0.8.4 (unreleased)
+
+- A Mac or Linux computer is ready sooner, about 1 second on average: while it starts, `Open` and `OpenPersistent` ask Revyl to answer once it is active or has ended, up to 10 seconds, instead of reading its report every 2 seconds. An older Revyl backend that answers at once is still read at most once every 2 seconds.
+
 ## 0.9.3 (2026-12-05)
 
 Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.
