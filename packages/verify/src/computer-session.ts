@@ -13,6 +13,9 @@ import { CDP_WEB_ONLY, DeviceSession, checkLocation, checkSettle, pngSize, type 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATES = new Set(['starting', 'active', 'closing', 'stopped', 'failed', 'owner_lost']);
+const START_POLL_MS = 2_000;
+/** Revyl answers this read of a starting computer once it is active or ends, or after 10 seconds. A backend without it answers at once, so the start loop still waits out START_POLL_MS between reads. */
+const START_WAIT_QUERY = '?wait_seconds=10';
 const MAX_OUTPUT_BYTES = 1_048_576;
 const MAX_WRITE_BYTES = 65_536;
 const MAX_TRANSFER_BYTES = 1_073_741_824;
@@ -125,8 +128,14 @@ export class ComputerSession implements Session {
         const fix = this.startFailureFix(failure);
         throw new VerifyError('SESSION_START_FAILED', `The ${this.target} computer ended before it was ready (${report.state}${failure ? `: ${failure}` : ''}).${explanation}${fix ? ` ${fix}` : ''} See ${this.viewerUrl}`);
       }
-      await delay(2_000, undefined, { signal });
-      report = this.parseReport(await this.request('GET', '/report', undefined, signal));
+      if (report.state !== 'starting') {
+        await delay(START_POLL_MS, undefined, { signal });
+        report = this.parseReport(await this.request('GET', '/report', undefined, signal));
+        continue;
+      }
+      const askedAt = Date.now();
+      report = this.parseReport(await this.request('GET', START_WAIT_QUERY, undefined, signal));
+      if (report.state === 'starting') await delay(Math.max(0, START_POLL_MS - (Date.now() - askedAt)), undefined, { signal });
     }
     this.screenReadyUntilMs = Date.now() + 30_000;
     this.log('ready');

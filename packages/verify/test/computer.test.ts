@@ -17,6 +17,7 @@ vi.mock('node:timers/promises', async (importOriginal) => {
 });
 
 const sessions: Session[] = [];
+const STATE_READ = /\/computer-runs\/[^/]+(?:\/report)?$/;
 const contract: {
   active: Record<string, unknown>;
   stopped: Record<string, unknown>;
@@ -147,15 +148,28 @@ describe('computer lifecycle', () => {
     expect(fake.requests).toHaveLength(1);
   });
 
-  it('waits for the active report without submitting a probe operation', async () => {
+  it('is ready as soon as Revyl answers its waiting read, without submitting a probe operation', async () => {
     vi.useFakeTimers();
     const fake = fakeMac().on('POST', /^\/api\/v1\/computer-runs$/, ({ body }) => json({ computer_session_id: body.computer_session_id, state: 'starting' }))
-      .on('GET', /\/report$/, (_request, match) => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'active' }));
-    const pending = start(fake);
-    await vi.advanceTimersByTimeAsync(2_001);
+      .on('GET', /\/computer-runs\/[^/]+$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'active' }));
+    let ready = false;
+    const pending = start(fake).then((session) => { ready = true; return session; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready).toBe(true);
     await pending;
-    expect(fake.calls('GET', /\/report$/)).toHaveLength(1);
+    expect(fake.calls('GET', STATE_READ).map(({ path, query }) => [path.endsWith('/report'), query.get('wait_seconds')])).toEqual([[false, '10']]);
     expect(fake.calls('POST', /\/operations$/)).toHaveLength(0);
+  });
+
+  it('still pauses between reads when Revyl answers a waiting read at once', async () => {
+    vi.useFakeTimers();
+    vi.mocked(delay).mockResolvedValue(undefined);
+    let reads = 0;
+    const fake = fakeMac().on('POST', /^\/api\/v1\/computer-runs$/, ({ body }) => json({ computer_session_id: body.computer_session_id, state: 'starting' }))
+      .on('GET', /\/computer-runs\/[^/]+$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: reads++ < 2 ? 'starting' : 'active' }));
+    await start(fake);
+    expect(fake.calls('GET', STATE_READ)).toHaveLength(3);
+    expect(vi.mocked(delay).mock.calls.map(([ms]) => ms)).toEqual([2_000, 2_000]);
   });
 
   it('cleans up a failed startup and sanitizes the server failure reason', async () => {
@@ -198,11 +212,11 @@ describe('computer lifecycle', () => {
     vi.useFakeTimers();
     const beganAt = Date.now();
     const fake = fakeMac().on('POST', /^\/api\/v1\/computer-runs$/, ({ body }) => json({ computer_session_id: body.computer_session_id, state: 'starting' }))
-      .on('GET', /\/report$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: Date.now() - beganAt < 120_000 ? 'starting' : 'failed', failure_reason: 'no_host' }));
+      .on('GET', STATE_READ, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: Date.now() - beganAt < 120_000 ? 'starting' : 'failed', failure_reason: 'no_host' }));
     const pending = expect(start(fake)).rejects.toMatchObject({ code: 'SESSION_START_FAILED', message: expect.stringContaining('No host claimed the start within the 120-second unclaimed-start window.') });
     await vi.advanceTimersByTimeAsync(120_001);
     await pending;
-    expect(fake.calls('GET', /\/report$/)).toHaveLength(1);
+    expect(fake.calls('GET', STATE_READ)).toHaveLength(2);
     expect(fake.calls('POST', /\/stop$/)).toHaveLength(1);
   });
 
@@ -214,7 +228,7 @@ describe('computer lifecycle', () => {
   it('still cleans up an admitted start when a readiness read becomes unavailable', async () => {
     vi.useFakeTimers();
     const fake = fakeMac().on('POST', /^\/api\/v1\/computer-runs$/, ({ body }) => json({ computer_session_id: body.computer_session_id, state: 'starting' }))
-      .on('GET', /\/report$/, () => json({ detail: 'runtime_unavailable' }, 503));
+      .on('GET', STATE_READ, () => json({ detail: 'runtime_unavailable' }, 503));
     const pending = expect(start(fake)).rejects.toMatchObject({ code: 'NOT_AVAILABLE_ON_PLATFORM' });
     await vi.advanceTimersByTimeAsync(10_001);
     await pending;
@@ -417,11 +431,9 @@ describe('computer startup screenshots', () => {
   it('uses the full retry budget from active readiness, not creation', async () => {
     useScreenshotTimers();
     const fake: FakeRevyl = fakeMac().on('POST', /^\/api\/v1\/computer-runs$/, ({ body }) => json({ computer_session_id: body.computer_session_id, state: 'starting' }))
-      .on('GET', /\/report$/, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'active' }))
+      .on('GET', STATE_READ, () => json({ computer_session_id: fake.requests[0]?.body.computer_session_id, state: 'active' }))
       .on('GET', /\/screen\/screenshot$/, () => json({ detail: 'screen_unavailable' }, 503));
-    const opening = start(fake);
-    await vi.advanceTimersByTimeAsync(2_000);
-    const session = await opening;
+    const session = await start(fake);
     const readyAt = Date.now();
     const pending = expect(session.screenshot()).rejects.toMatchObject({ code: 'SESSION_BUSY' });
     await vi.advanceTimersByTimeAsync(30_000);
