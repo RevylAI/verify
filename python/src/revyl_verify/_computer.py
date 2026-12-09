@@ -65,6 +65,11 @@ from ._transport import (
     timestamp,
 )
 
+START_POLL_SECONDS: float = 2.0
+# Revyl answers this read of a starting computer once it is active or ends, or after 10 seconds. A
+# backend without it answers at once, so the start loop still waits out START_POLL_SECONDS between
+# reads.
+START_WAIT_QUERY: str = "?wait_seconds=10"
 _MAX_OUTPUT = 1_048_576
 _MAX_WRITE = 65_536
 _MAX_TRANSFER = 1_073_741_824
@@ -606,8 +611,14 @@ class ComputerSession(Session):
                         f"({report['state']}{f': {failure}' if failure else ''}).{reason} "
                         f"See {session.viewer_url}",
                     )
-                deadline.pause(2)
-                report = session._report(session._request("GET", "/report", None, deadline))
+                if report["state"] != "starting":
+                    deadline.pause(START_POLL_SECONDS)
+                    report = session._report(session._request("GET", "/report", None, deadline))
+                    continue
+                asked_at = time.monotonic()
+                report = session._report(session._request("GET", START_WAIT_QUERY, None, deadline))
+                if report["state"] == "starting":
+                    deadline.pause(max(0.0, START_POLL_SECONDS - (time.monotonic() - asked_at)))
         except BaseException as error:
             timed_out = isinstance(error, VerifyError) and (
                 error.code == "TIMEOUT"

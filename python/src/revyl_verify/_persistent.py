@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 from ._cleanup import install_signal_cleanup, track
 from ._computer import (
+    START_POLL_SECONDS,
+    START_WAIT_QUERY,
     ComputerSession,
     lifetime_unsupported_error,
     start_failure_explanation,
@@ -349,10 +351,18 @@ def open_persistent(
                     f"open_persistent('{name}') again; "
                     f"its disk is kept. See {session.viewer_url}",
                 )
-            deadline.pause(2)
+            if report["state"] != "starting":
+                deadline.pause(START_POLL_SECONDS)
+                report = session._report(
+                    _call(client, "GET", f"{_BASE}/{computer_id}/report", deadline)
+                )
+                continue
+            asked_at = time.monotonic()
             report = session._report(
-                _call(client, "GET", f"{_BASE}/{computer_id}/report", deadline)
+                _call(client, "GET", f"{_BASE}/{computer_id}{START_WAIT_QUERY}", deadline)
             )
+            if report["state"] == "starting":
+                deadline.pause(max(0.0, START_POLL_SECONDS - (time.monotonic() - asked_at)))
         session._screen_ready_until = time.monotonic() + 30
         session._log("ready")
         return session
