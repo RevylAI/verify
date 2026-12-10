@@ -242,7 +242,7 @@ Neither errors nor logs contain the script's content or output. Check the code w
 
 Set `keeps_script_log: true` to keep the last 1 MiB of the script's stdout and stderr for 30 days. False or absent leaves retention off. Other values, including null, return `ErrConfigInvalid`. Verify sends the opt-in only when the backend advertises support; it checks once per client, with a five-second timeout, and leaves the field out if the check fails.
 
-Before adding this setting to a shared `.revyl/config.yaml`, make sure every user and CI job that reads it has a Revyl CLI release with `revyl session-profile script-log show`. Older CLI versions reject the `keeps_script_log` key and cannot read kept logs.
+Before adding this setting to `.revyl/config.yaml`, make sure every user and CI job that reads it has a Revyl CLI release with `revyl session-profile script-log show`. Older CLI versions reject the `keeps_script_log` key and cannot read kept logs.
 
 When the backend reports script-log status, `ErrSessionProfileFailed` exposes `ScriptLogStatus` (`kept`, `not_kept` or `unavailable`), `ScriptLogID` when present, and `ScriptLogUnavailableReason` (`not_supported`, `capture_failed`, `expired` or `deleted`). A kept log adds `Read what it printed: revyl session-profile script-log show <id>` to the message. Read it deliberately with that command, using your own login or personal API key as an Owner, Admin, Member or Internal person in the session's organization. Verify never fetches the log. A log that wasn't kept or is unavailable adds a safe explanation; a backend without status keeps the existing failure message unchanged.
 
