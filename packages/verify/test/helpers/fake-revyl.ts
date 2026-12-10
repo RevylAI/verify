@@ -102,6 +102,7 @@ export const RUN_ID = 'run-1';
 export const SESSION_ID = '11111111-2222-4333-8444-555555555555';
 export const APP_ID = '0b6a8c3e-1111-4222-8333-944455556666';
 export const BUILD_ID = '9a9a9a9a-1111-4222-8333-944455556666';
+export const DEFAULT_BRANCH_ID = '7b7b7b7b-1111-4222-8333-944455556666';
 
 const STOP = /^\/api\/v1\/execution\/device\/sessions\/[^/]+\/stop$/;
 
@@ -124,6 +125,8 @@ export function fakeAndroid(fake: FakeRevyl): FakeRevyl {
 export function fakeWeb(fake: FakeRevyl): FakeRevyl {
   let polls = 0;
   return fake
+    .on('GET', /^\/api\/v1\/apps\/[^/]+$/, () => json({ id: APP_ID, platform: 'web', default_branch_id: DEFAULT_BRANCH_ID }))
+    .on('GET', /^\/api\/v1\/apps\/[^/]+\/builds$/, () => json({ items: [] }))
     .on('POST', /\/apps\/[^/]+\/builds\/external$/, () => json({ id: BUILD_ID }))
     .on('POST', /^\/api\/v1\/execution\/start_device$/, (request) =>
       json({ ...contract.webStart, session_id: request.body.session_id }),
