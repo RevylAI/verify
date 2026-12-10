@@ -1,9 +1,5 @@
 # Changelog
 
-## Python 0.7.4 (unreleased)
-
-- A Mac or Linux computer, including one `open_persistent()` starts, is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer (`GET /api/v1/computer-runs/{id}?wait_seconds=10`), which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
-
 ## 0.9.3 (2026-12-05)
 
 Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.
@@ -29,6 +25,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Session links point at the same Revyl as the API it talks to: without `AppURL`, they follow `BackendURL`.
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
 - `Timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `IdleTimeoutSeconds`.
+
+## Python 0.7.4 (unreleased)
+
+- A Mac or Linux computer, including one `open_persistent()` starts, is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer (`GET /api/v1/computer-runs/{id}?wait_seconds=10`), which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
 
 ## Python 0.7.3 (2026-12-05)
 
