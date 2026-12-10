@@ -186,7 +186,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		if err != nil {
 			return nil, err
 		}
-		build, err := c.webBuild(ctx, target, appID)
+		build, err := c.webBuild(ctx, target, appID, opt.Log)
 		if err != nil {
 			return nil, err
 		}
@@ -440,15 +440,127 @@ func lowerHost(host string) string {
 	return strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
 }
 
-func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, error) {
+// webSessionBranch is the branch a URL without a branch is registered on when the app's default branch already has a
+// web build, so an ad-hoc run never replaces the build the app's tests and workflows run. The Revyl CLI and MCP use
+// the same branch.
+const webSessionBranch = "revyl-sessions"
+
+const (
+	webURLBuildLookupPages = 10
+	webURLBuildPageSize    = 100
+)
+
+// webURLKey is the host and path a URL opens, as browsers parse them, so an address and Revyl's stored form of it
+// compare equal.
+func webURLKey(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	host := idnaHost(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		host += ":" + port
+	}
+	path := u.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	return host + path, true
+}
+
+// findWebURLBuild returns the app's existing build of the URL on any branch, which a run without a branch opens as it is.
+func (c *client) findWebURLBuild(ctx context.Context, appID, raw string) (string, error) {
+	key, ok := webURLKey(raw)
+	if !ok {
+		return "", nil
+	}
+	u, _ := url.Parse(raw)
+	path := "/api/v1/apps/" + url.PathEscape(appID) + "/builds?"
+	for page := 1; page <= webURLBuildLookupPages; page++ {
+		q := url.Values{
+			"artifact_kinds": {"web_external"},
+			"search":         {idnaHost(u.Hostname())},
+			"include_jobs":   {"false"},
+			"page":           {strconv.Itoa(page)},
+			"page_size":      {strconv.Itoa(webURLBuildPageSize)},
+		}
+		var builds struct {
+			Items []struct {
+				ID        string `json:"id"`
+				DeployURL string `json:"deploy_url"`
+			} `json:"items"`
+		}
+		if err := c.json(ctx, "GET", path+q.Encode(), nil, true, 30*time.Second, &builds); err != nil {
+			return "", err
+		}
+		for _, build := range builds.Items {
+			if build.ID == "" || build.DeployURL == "" {
+				continue
+			}
+			if candidate, ok := webURLKey(build.DeployURL); ok && candidate == key {
+				return build.ID, nil
+			}
+		}
+		if len(builds.Items) < webURLBuildPageSize {
+			break
+		}
+	}
+	return "", nil
+}
+
+// defaultBranchHasWebBuild reports whether the app's default branch has a web build.
+func (c *client) defaultBranchHasWebBuild(ctx context.Context, appID string) (bool, error) {
+	path := "/api/v1/apps/" + url.PathEscape(appID)
+	var app struct {
+		BranchID string `json:"default_branch_id"`
+	}
+	if err := c.json(ctx, "GET", path, nil, true, 30*time.Second, &app); err != nil {
+		return false, err
+	}
+	q := url.Values{"artifact_kinds": {"web_external", "web_bundle"}, "include_jobs": {"false"}, "page": {"1"}, "page_size": {"1"}}
+	if app.BranchID != "" {
+		q.Set("branch_id", app.BranchID)
+	}
+	var builds struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := c.json(ctx, "GET", path+"/builds?"+q.Encode(), nil, true, 30*time.Second, &builds); err != nil {
+		return false, err
+	}
+	return len(builds.Items) > 0 && builds.Items[0].ID != "", nil
+}
+
+func (c *client) webBuild(ctx context.Context, t Target, appID string, log func(string)) (string, error) {
 	if t.BuildID != "" {
 		return t.BuildID, nil
 	}
 	path := "/api/v1/apps/" + url.PathEscape(appID)
 	if t.URL != "" {
+		branch := t.Branch
+		if branch == "" {
+			existing, err := c.findWebURLBuild(ctx, appID, t.URL)
+			if err != nil {
+				return "", err
+			}
+			if existing != "" {
+				return existing, nil
+			}
+			hasBuild, err := c.defaultBranchHasWebBuild(ctx, appID)
+			if err != nil {
+				return "", err
+			}
+			if hasBuild {
+				branch = webSessionBranch
+			}
+		}
 		body := map[string]string{"url": t.URL}
-		if t.Branch != "" {
-			body["branch_name"] = t.Branch
+		if branch != "" {
+			body["branch_name"] = branch
 		}
 		var build struct {
 			ID string `json:"id"`
@@ -458,6 +570,9 @@ func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, 
 		}
 		if build.ID == "" {
 			return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
+		}
+		if t.Branch == "" && branch == webSessionBranch && log != nil {
+			log("web: registered the app URL on Revyl branch " + webSessionBranch + "; the app's latest build is unchanged (set Branch to choose a branch)")
 		}
 		return build.ID, nil
 	}

@@ -104,6 +104,7 @@ export interface BuildResponse {
   app_id?: string | null;
   artifact_kind?: string | null;
   version?: string | null;
+  deploy_url?: string | null;
 }
 
 export interface BuildPage {

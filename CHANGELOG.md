@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A Mac or Linux computer is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer, which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
+- A web target with `app.url` and no `app.branch` no longer makes the URL the Revyl app's latest build. It opens the app's existing build of that URL as it is, without registering it again. A URL the app has no build of becomes the first build of the app's default branch when that branch has no web build, and otherwise goes on a `revyl-sessions` branch, logging `<target>: registered the app URL on Revyl branch revyl-sessions; the app's latest build is unchanged (set app.branch to choose a branch)`. Before, every `open()` registered the URL on the default branch, or moved its existing build there to the top, so the tests and workflows that run the app's latest build ran the URL the script last opened. `app.branch` still registers the URL on that branch. Revyl keeps `revyl-sessions` builds out of All branches · Latest build.
 
 ## 0.9.3 (2026-12-05)
 
@@ -22,6 +23,7 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 ## Go 0.8.4 (unreleased)
 
 - A Mac or Linux computer is ready sooner, about 1 second on average: while it starts, `Open` and `OpenPersistent` ask Revyl to answer once it is active or has ended, up to 10 seconds, instead of reading its report every 2 seconds. An older Revyl backend that answers at once is still read at most once every 2 seconds.
+- A web target with `URL` and no `Branch` no longer makes the URL the Revyl app's latest build, as in TypeScript: `Open` uses the app's existing build of that URL, registers a new URL as the first build of an empty default branch, and otherwise on the `revyl-sessions` branch, and logs which.
 
 ## Go 0.8.3 (2026-12-05)
 
@@ -37,6 +39,7 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 ## Python 0.7.4 (unreleased)
 
 - A Mac or Linux computer, including one `open_persistent()` starts, is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer (`GET /api/v1/computer-runs/{id}?wait_seconds=10`), which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
+- A web target with `url` and no `branch` no longer makes the URL the Revyl app's latest build, as in TypeScript: `open()` uses the app's existing build of that URL, registers a new URL as the first build of an empty default branch, and otherwise on the `revyl-sessions` branch, and logs which.
 
 ## Python 0.7.3 (2026-12-05)
 
