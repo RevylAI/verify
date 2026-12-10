@@ -413,10 +413,7 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 					return failure(ErrSessionStartFailed, fmt.Sprintf("%s ended before it was ready (%s). Call OpenPersistent again; its disk is kept. See %s", name, state, s.viewer))
 				}
 			}
-			if err := pause(ctx, 2*time.Second); err != nil {
-				return err
-			}
-			r, err = s.computerRequest(ctx, "GET", "/report", nil)
+			r, err = s.readStartingComputer(ctx, report.State)
 			if err != nil {
 				return err
 			}

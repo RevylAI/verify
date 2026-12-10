@@ -307,7 +307,7 @@ func newComputerFake(t *testing.T, handler func(*fakeRevyl, http.ResponseWriter,
 			result := f.fixture("stopped")
 			result["computer_session_id"] = id
 			writeJSON(w, 200, result)
-		case r.Method == "GET" && r.URL.Path == computerPath+"/"+id+"/report":
+		case r.Method == "GET" && (r.URL.Path == computerPath+"/"+id+"/report" || r.URL.Path == computerPath+"/"+id):
 			result := f.fixture("active")
 			result["computer_session_id"] = id
 			writeJSON(w, 200, result)
@@ -798,6 +798,14 @@ func TestComputerAdmissionAndStartup(t *testing.T) {
 					}
 					return true
 				}
+				if mode == "cancelled" && r.Method == "GET" && r.URL.Path == computerPath+"/"+id {
+					select {
+					case <-r.Context().Done():
+					case <-time.After(10 * time.Second):
+					}
+					writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "starting"})
+					return true
+				}
 				return false
 			})
 			timeout := 5 * time.Second
@@ -814,8 +822,8 @@ func TestComputerAdmissionAndStartup(t *testing.T) {
 				if err := s.Close(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				if len(f.calls("GET", computerPath+"/"+id+"/report")) != 1 {
-					t.Fatal("startup did not poll report")
+				if reads := f.calls("GET", computerPath+"/"+id); len(reads) != 1 || !reflect.DeepEqual(reads[0].Query, map[string][]string{"wait_seconds": {"10"}}) {
+					t.Fatal("startup did not wait for the computer's detail")
 				}
 				return
 			}
@@ -842,6 +850,84 @@ func TestComputerAdmissionAndStartup(t *testing.T) {
 			if stops != wantStops {
 				t.Fatalf("stop count %d, want %d", stops, wantStops)
 			}
+		})
+	}
+}
+
+type computerStartRead struct {
+	request string
+	after   time.Duration
+}
+
+func openStartingComputer(t *testing.T, answer func(read int) (state string, latency time.Duration)) (ready time.Duration, reads []computerStartRead) {
+	t.Helper()
+	t.Setenv("REVYL_API_KEY", "test-token")
+	var id string
+	opened := time.Now()
+	transport := screenshotTransport(func(r *http.Request) (*http.Response, error) {
+		var body any
+		switch {
+		case r.Method == "POST" && r.URL.Path == computerPath:
+			var request map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				return nil, err
+			}
+			id = request["computer_session_id"].(string)
+			body = map[string]any{"computer_session_id": id, "state": "starting"}
+		case r.Method == "POST" && r.URL.Path == computerPath+"/"+id+"/stop":
+			body = map[string]any{"computer_session_id": id, "state": "stopped", "release": "confirmed"}
+		default:
+			reads = append(reads, computerStartRead{r.Method + " " + strings.ReplaceAll(r.URL.RequestURI(), id, "{id}"), time.Since(opened)})
+			state, latency := answer(len(reads))
+			time.Sleep(latency)
+			body = map[string]any{"computer_session_id": id, "state": state}
+		}
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})
+	s, err := verify.Open(context.Background(), verify.Target{Platform: verify.Mac}, verify.OpenOptions{BackendURL: "https://revyl.test", HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready = time.Since(opened)
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return ready, reads
+}
+
+func TestComputerStartIsReadyWhenTheWaitingReadAnswersActive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready, reads := openStartingComputer(t, func(int) (string, time.Duration) { return "active", 0 })
+		want := []computerStartRead{{"GET " + computerPath + "/{id}?wait_seconds=10", 0}}
+		if ready != 0 || !reflect.DeepEqual(reads, want) {
+			t.Fatalf("ready after %s with reads %v, want no pause and only %v", ready, reads, want)
+		}
+	})
+}
+
+func TestComputerStartPausesTheRestOfTwoSecondsAfterAWaitingReadStillStarting(t *testing.T) {
+	for _, latency := range []time.Duration{0, 1500 * time.Millisecond, 10 * time.Second} {
+		t.Run(latency.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				_, reads := openStartingComputer(t, func(read int) (string, time.Duration) {
+					if read < 3 {
+						return "starting", latency
+					}
+					return "active", 0
+				})
+				interval := max(2*time.Second, latency)
+				var want []computerStartRead
+				for i := range 3 {
+					want = append(want, computerStartRead{"GET " + computerPath + "/{id}?wait_seconds=10", time.Duration(i) * interval})
+				}
+				if !reflect.DeepEqual(reads, want) {
+					t.Fatalf("readiness reads = %v, want %v", reads, want)
+				}
+			})
 		})
 	}
 }
@@ -1534,7 +1620,7 @@ func TestComputerNoHostStopsStartupPolling(t *testing.T) {
 					writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "starting"})
 					return true
 				}
-				if strings.HasSuffix(r.URL.Path, "/report") {
+				if r.URL.Path == computerPath+"/"+id {
 					result := f.fixture("noHost")
 					result["computer_session_id"] = id
 					writeJSON(w, 200, result)
@@ -1546,7 +1632,7 @@ func TestComputerNoHostStopsStartupPolling(t *testing.T) {
 			defer cancel()
 			_, err := verify.Open(ctx, verify.Target{Platform: platform}, verify.OpenOptions{BackendURL: f.server.URL})
 			requireCode(t, err, verify.ErrSessionStartFailed)
-			if len(f.calls("GET", computerPath+"/"+id+"/report")) != 1 {
+			if len(f.calls("GET", computerPath+"/"+id)) != 1 {
 				t.Fatal("no_host continued polling")
 			}
 			if len(f.calls("POST", computerPath+"/"+id+"/stop")) != 1 {
@@ -1816,7 +1902,7 @@ func TestComputerAdmittedStartupFailureCleansUp(t *testing.T) {
 					writeJSON(w, 200, map[string]any{"computer_session_id": id, "state": "starting"})
 					return true
 				}
-				if strings.HasSuffix(r.URL.Path, "/report") {
+				if r.Method == "GET" && r.URL.Path == computerPath+"/"+id {
 					writeJSON(w, tc.status, map[string]any{"detail": tc.detail})
 					return true
 				}

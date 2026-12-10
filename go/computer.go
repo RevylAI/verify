@@ -67,6 +67,13 @@ const maxComputerOutput = 1048576
 const computerObservationTimeout = 310 * time.Second
 
 const (
+	computerStartPollInterval = 2 * time.Second
+	// Revyl answers this read of a starting computer once it is active or ends, or after 10 seconds. A backend without
+	// it answers at once, so the start loop still waits out computerStartPollInterval between reads.
+	computerStartWaitQuery = "?wait_seconds=10"
+)
+
+const (
 	maxComputerWrite    = 65536
 	maxComputerTransfer = 1 << 30
 )
@@ -295,10 +302,7 @@ func startComputer(ctx context.Context, c *client, viewer string, target Target,
 				}
 				return failure(ErrSessionStartFailed, fmt.Sprintf("The %s computer ended before it was ready (%s).%s See %s", s.platform, reason, fix, s.viewer))
 			}
-			if err := pause(ctx, 2*time.Second); err != nil {
-				return err
-			}
-			r, err = s.computerRequest(ctx, "GET", "/report", nil)
+			r, err = s.readStartingComputer(ctx, report.State)
 			if err != nil {
 				return err
 			}
@@ -642,6 +646,27 @@ func (s *Session) assertComputerOpen() error {
 		return failure(ErrSessionEnded, "The computer lifetime has expired. See "+s.viewer)
 	}
 	return nil
+}
+
+func (s *Session) readStartingComputer(ctx context.Context, state string) (response, error) {
+	if state != "starting" {
+		if err := pause(ctx, computerStartPollInterval); err != nil {
+			return response{}, err
+		}
+		return s.computerRequest(ctx, "GET", "/report", nil)
+	}
+	askedAt := time.Now()
+	r, err := s.computerRequest(ctx, "GET", computerStartWaitQuery, nil)
+	if err != nil {
+		return r, err
+	}
+	var answer struct {
+		State string `json:"state"`
+	}
+	if decode(r, &answer) == nil && answer.State == "starting" {
+		err = pause(ctx, computerStartPollInterval-time.Since(askedAt))
+	}
+	return r, err
 }
 
 func (s *Session) readComputerReport(r response) (computerReport, error) {
