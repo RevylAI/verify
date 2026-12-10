@@ -32,6 +32,7 @@ from test_device import (
 
 import revyl_verify as verify
 from revyl_verify import AsyncSession, Session, Target, VerifyError
+from revyl_verify._computer import START_WAIT_QUERY
 from revyl_verify._models import Platform
 from revyl_verify._transport import Cancellation, Client, Deadline, Json, Response, obj
 
@@ -849,7 +850,7 @@ def test_cancelled_async_start_stops_before_readiness_handler_is_released(
     def computer_handler(method: str, path: str, body: Json) -> tuple[int, Json] | None:
         if path.endswith("/stop"):
             stopped.set()
-        elif path.endswith("/report"):
+        elif path.endswith(("/report", START_WAIT_QUERY)):
             entered.set()
             assert release.wait(5)
         return None
@@ -1000,7 +1001,7 @@ def test_sigterm_during_startup_closes_known_resource_before_readiness_returns(
         return None
 
     def computer_handler(method: str, path: str, body: Json) -> tuple[int, Json] | None:
-        if path.endswith("/report"):
+        if path.endswith(("/report", START_WAIT_QUERY)):
             entered.set()
             assert release.wait(10)
         return None

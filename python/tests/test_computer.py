@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from revyl_verify._cleanup import untrack
-from revyl_verify._computer import ComputerSession
+from revyl_verify._computer import START_WAIT_QUERY, ComputerSession
 from revyl_verify._models import Target
 from revyl_verify._persistent import open_persistent
 from revyl_verify._transport import Client, Deadline, Json, Response, VerifyError, obj
@@ -153,7 +153,7 @@ class ComputerAPI:
         if suffix == "/stop":
             self.stopped = True
             return 200, self.report()
-        if suffix == "/report":
+        if suffix in ("/report", START_WAIT_QUERY):
             return 200, self.report()
         if suffix == "/recording":
             return self.recording
@@ -898,14 +898,14 @@ class ComputerTests(unittest.TestCase):
         self.api.create_state = "starting"
 
         def active(method: str, path: str, body: Json) -> tuple[int, Json] | None:
-            if path.endswith("/report"):
+            if path.endswith(START_WAIT_QUERY):
                 self.api.create_state = "active"
             return None
 
         self.api.override = active
         with patch.object(Deadline, "pause") as pause:
             session = self.start()
-        self.assertEqual(pause.call_args.args, (2,))
+        pause.assert_not_called()
         self.assertEqual(session.report()["state"], "active")
         self.api.override = lambda method, path, body: (
             (200, {"computer_session_id": "other", "state": "active"})
@@ -920,6 +920,77 @@ class ComputerTests(unittest.TestCase):
                 {"computer_session_id": session.id, "state": state},
             )
             self.assert_code("API_ERROR", session.report)
+
+    def test_start_is_ready_as_soon_as_the_waiting_read_answers_active(self) -> None:
+        self.api.create_state = "starting"
+
+        def active(method: str, path: str, body: Json) -> tuple[int, Json] | None:
+            if method == "GET":
+                self.api.create_state = "active"
+            return None
+
+        self.api.override = active
+        with patch.object(Deadline, "pause") as pause:
+            session = self.start()
+        pause.assert_not_called()
+        self.assertEqual(
+            [path for method, path, _ in self.api.calls if method == "GET"],
+            [f"/api/v1/computer-runs/{session.id}?wait_seconds=10"],
+        )
+
+    def test_start_pauses_2_seconds_between_waiting_reads_a_backend_answers_at_once(
+        self,
+    ) -> None:
+        self.api.create_state = "starting"
+        reads: list[str] = []
+
+        def active_on_third_read(method: str, path: str, body: Json) -> tuple[int, Json] | None:
+            if method == "GET":
+                reads.append(path)
+                if len(reads) == 3:
+                    self.api.create_state = "active"
+            return None
+
+        self.api.override = active_on_third_read
+        with (
+            patch.object(Deadline, "pause") as pause,
+            patch("revyl_verify._computer.time", FakeClock()),
+        ):
+            session = self.start()
+        self.assertEqual([call.args[0] for call in pause.call_args_list], [2, 2])
+        self.assertEqual(reads, [f"/api/v1/computer-runs/{session.id}?wait_seconds=10"] * 3)
+
+    def test_persistent_start_is_ready_as_soon_as_the_waiting_read_answers_active(self) -> None:
+        computer_id = "22222222-3333-4444-8555-666666666666"
+        base = f"/api/v1/computer-runs/{computer_id}"
+        backend = f"http://127.0.0.1:{self.api.server.server_port}"
+        computer: Json = {
+            "computer_id": computer_id,
+            "state": "stopped",
+            "durable": True,
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+
+        def respond(method: str, path: str, body: Json) -> tuple[int, Json] | None:
+            if path.startswith("/api/v1/computer-runs/persistent?"):
+                return 200, {"computers": [computer], "total": 1}
+            if path == f"{base}/start":
+                return 202, {**obj(computer), "state": "starting"}
+            state = "active" if path == f"{base}?wait_seconds=10" else "starting"
+            return 200, {"computer_session_id": computer_id, "state": state, "release": "pending"}
+
+        self.api.override = respond
+        with (
+            patch("revyl_verify._transport.credentials", return_value="fixture-token"),
+            patch.object(Deadline, "pause") as pause,
+        ):
+            session = open_persistent(computer_id, backend_url=backend, log=False)
+        untrack(session)
+        pause.assert_not_called()
+        self.assertEqual(
+            [path for method, path, _ in self.api.calls if method == "GET"][-2:],
+            [f"{base}/report", f"{base}?wait_seconds=10"],
+        )
 
     def test_async_requires_null_and_matching_identity(self) -> None:
         session = self.start()
