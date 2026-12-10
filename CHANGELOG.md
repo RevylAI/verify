@@ -36,6 +36,7 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 
 ## Python 0.7.4 (unreleased)
 
+- Session profiles accept `keeps_script_log: true` and send it only to backends that advertise support. Profile failures expose safe script-log status and id, with a command to read a kept log or guidance when none is available; Verify never fetches log text. Older backends keep the existing request and failure behavior.
 - A Mac or Linux computer, including one `open_persistent()` starts, is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer (`GET /api/v1/computer-runs/{id}?wait_seconds=10`), which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
 
 ## Python 0.7.3 (2026-12-05)

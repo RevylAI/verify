@@ -66,6 +66,7 @@ from ._session_profile import (
     REPOSITORY_RETRY_DELAYS,
     ReportedSessionProfile,
     SessionProfilePlan,
+    fetch_supported_session_profile_fields,
     missing_branch_notice,
     profile_failed_error,
     profile_not_reported_error,
@@ -339,7 +340,7 @@ class Session:
                 if value is not None:
                     body[key] = value
         if profile is not None:
-            body.update(profile.fields)
+            body.update(fetch_supported_session_profile_fields(profile, client, deadline))
         if hosted and target.inference:
             body["inference"] = "local"
         session = cls(
