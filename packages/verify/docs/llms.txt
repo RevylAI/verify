@@ -31,7 +31,7 @@ Mac computers are available to organizations on a current paid Revyl plan. See c
 
 ## Versions
 
-TypeScript @revyl/verify 0.9.3 = Python revyl-verify 0.7.3 = Go github.com/RevylAI/verify/go v0.8.3: one release, the same features in each language.
+TypeScript @revyl/verify 0.9.4 = Python revyl-verify 0.7.4 = Go github.com/RevylAI/verify/go v0.8.4: one release, the same features in each language.
 
 ## Exact actions and coordinates
 
