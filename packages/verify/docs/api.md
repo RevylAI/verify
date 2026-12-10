@@ -79,6 +79,10 @@ On a browser or device, the script runs on Revyl's hosted runner, not on your ma
 
 Neither errors nor logs contain the script's content or output. A refusal keeps Revyl's code in `error.reason`, such as `project_not_found`, and Revyl's sentence in the message.
 
+To keep a script log for a later, deliberate read, set `keeps_script_log: true` on the profile in `.revyl/config.yaml`. It must be a boolean; false or absent keeps nothing. Verify sends the setting only when the backend advertises `session_profile_script_logs`, checking once per client with a five-second timeout. An unsupported backend or a failed check leaves starts unchanged.
+
+When the backend reports a kept log, `SESSION_PROFILE_FAILED` includes `error.scriptLogId` and `revyl session-profile script-log show <id>` in its message, never the log text. A not-kept log gets an explanation and, unless the local profile already opts in, the setting to add for the next run. An unavailable log gets its reason. When the backend reports no script-log status, errors keep their previous text.
+
 | Error | When | What to do |
 | --- | --- | --- |
 | `INVALID_ARGUMENT` | `profile` isn't a profile name (1-64 lowercase letters, digits or hyphens) or `'none'` | Pass a name from `session.profiles`, or `'none'` |
@@ -90,7 +94,7 @@ Neither errors nor logs contain the script's content or output. A refusal keeps 
 
 | `error.outcome` | Meaning | Fix |
 | --- | --- | --- |
-| `script_failed` | The script exited with an error | Run the script yourself from the project folder to see its output |
+| `script_failed` | The script exited with an error | Read a kept script log with the command in the error, or run the script yourself from the project folder |
 | `script_timed_out` | The script ran past Revyl's 300-second limit | Make it finish sooner |
 | `script_unavailable` | The script isn't in this checkout or in Git, or the Library Script is missing | Commit the script or add it to `.revyl/scripts`, or create the Library Script |
 | `output_invalid` | A file the script wrote broke a rule; `failureReason` names the file and the line | Fix what the script writes there |

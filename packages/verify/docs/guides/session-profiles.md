@@ -126,6 +126,27 @@ Both read the same `.revyl/config.yaml` and send the same script.
 
 Verify sends the profile's definition, its script as it is on disk (uncommitted changes included, up to 64 KiB) and your project id, plus your Git branch when it finds one. The script's output never comes back to Verify, because setup scripts often handle secrets. Don't commit real passwords in a script: keep them in Revyl and read them from the script, as [Session profiles](https://docs.revyl.com/devices/session-profiles) in the Revyl docs describes.
 
+To keep what the script prints for a deliberate read later, add the boolean `keeps_script_log: true` to its profile:
+
+```yaml
+session:
+  profiles:
+    signed-in:
+      script: scripts/revyl/signed-in.sh
+      keeps_script_log: true
+```
+
+On a backend that supports script logs, Revyl keeps the last 1 MiB for 30 days. Owner, Admin, Member and Internal people of the organization can read it with their own login or personal API key. Verify checks support once per client and omits the setting if the backend lacks it or the check fails. False or absent keeps today's discard behavior.
+
+A failed profile with a kept log adds `error.scriptLogId` and the read command to the error, never the log text:
+
+```bash
+# Read a kept script log using the id from the error.
+revyl session-profile script-log show <script-log-id>
+```
+
+If Revyl reports that it kept no log, the error says so; an unavailable log gets a short reason. Backends that report no script-log status keep the previous error text.
+
 ## Limits and errors
 
 | What happened | Error | What to do |
@@ -133,7 +154,7 @@ Verify sends the profile's definition, its script as it is on disk (uncommitted 
 | No `.revyl/config.yaml` here or above | `CONFIG_NOT_FOUND` | Run from your app's checkout, or pass `profile: 'none'` |
 | No `project.id`, or an unknown profile name | `CONFIG_INVALID` | The message names the file and the fix |
 | `project.id` isn't a project in Revyl in this API key's organization, for example a new id from `revyl init` that was never published | `CONFIG_INVALID`, reason `project_not_found` | Connect the repository (`revyl github connect`) and run `revyl config push`, put an existing project's id in `project.id`, or pass `profile: 'none'` |
-| The script exited with an error, ran past 300 seconds, or wrote a bad file | `SESSION_PROFILE_FAILED`, with `error.outcome` | Run the script yourself; `outcome` and `failureReason` say what broke. Revyl stops the session |
+| The script exited with an error, ran past 300 seconds, or wrote a bad file | `SESSION_PROFILE_FAILED`, with `error.outcome` | Read a kept script log with the command in the error, or run the script yourself; `outcome` and `failureReason` say what broke. Revyl stops the session |
 | The first page didn't load | `SESSION_START_FAILED` | Write a path that answers 200 to `$REVYL_DEEP_LINK_FILE`; on a static host, `/` rather than a single-page app's route |
 | A Linux computer | `NOT_AVAILABLE_ON_PLATFORM` | Profiles run on web, iOS, Android and Mac computers |
 

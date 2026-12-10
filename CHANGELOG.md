@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- TypeScript: session profiles accept `keeps_script_log: true` in `.revyl/config.yaml`. Verify requests capture only when the backend advertises support; a failed capability check leaves starts unchanged. When the backend reports a kept script log, `SESSION_PROFILE_FAILED` includes `scriptLogId` and the command to read it. Not-kept and unavailable logs get an explanation; older backends keep today's error text. Verify never fetches or prints script log text.
 - A Mac or Linux computer is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer, which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
 
 ## 0.9.3 (2026-12-05)

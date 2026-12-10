@@ -54,6 +54,7 @@ export class RevylClient {
   private readonly token: string;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
+  private backendCapabilities?: Promise<string[]>;
 
   constructor(options: RevylClientOptions) {
     this.token = options.token;
@@ -89,12 +90,21 @@ export class RevylClient {
   }
 
   async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan): Promise<StartDeviceResponse> {
+    if (profile?.keepsScriptLog && request.session_profile_files && (await this.fetchBackendCapabilities()).includes('session_profile_script_logs')) {
+      request = { ...request, session_profile_files: { ...request.session_profile_files, keeps_script_log: true } };
+    }
     const path = '/api/v1/execution/start_device';
     const response = await this.send('POST', path, { body: request, retry: false, timeoutMs: 120_000, signal });
     if (response.status < 200 || response.status >= 300) {
       throw (profile && profileRefusalError(response, profile, request.platform)) || (request.platform !== 'web' && mobileStartRefusal(response)) || apiError('POST', path, response);
     }
     return parseJson<StartDeviceResponse>(response, `POST ${path}`);
+  }
+
+  fetchBackendCapabilities(): Promise<string[]> {
+    return this.backendCapabilities ??= this.json<{ capabilities?: unknown }>('GET', '/api/v1/backend-capabilities', { timeoutMs: 5_000, retry: false })
+      .then((response) => Array.isArray(response?.capabilities) ? response.capabilities.filter((capability): capability is string => typeof capability === 'string') : [])
+      .catch(() => []);
   }
 
   getDeviceSession(sessionId: string, signal?: AbortSignal): Promise<DeviceSessionDetail> {
