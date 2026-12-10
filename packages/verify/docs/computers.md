@@ -232,7 +232,7 @@ Inside a Mac opened with `inference: true`, iOS and Web sessions run their valid
 
 For a computer owned by another caller, such as a CI runner, use `attach(computerId, { stopOnClose: false })`. It is not registered for automatic cleanup. Explicit close still cancels pending child starts and closes hosted children within the five-second cleanup phase, but never sends a stop for the computer. The computer's owner is responsible for releasing it; a child-cleanup failure does not authorize stopping the parent.
 
-Verify mints a session UUID, creates `/api/v1/computer-runs` with `os: 'macos'` for `platform: 'mac'`, then polls `GET /computer-runs/{id}/report` until `state: 'active'`, which means it is ready. `starting` alone is not readiness. The public Mac target spelling is `mac`, not `macos`.
+Verify mints a session UUID, creates `/api/v1/computer-runs` with `os: 'macos'` for `platform: 'mac'`, then waits with `GET /computer-runs/{id}?wait_seconds=10`, which answers once the computer is active or has ended (or after 10 seconds), until `state: 'active'`, which means it is ready. It reads at most once every 2 seconds, so a backend that answers at once is polled as before. `starting` alone is not readiness. The public Mac target spelling is `mac`, not `macos`.
 
 Each command is submitted once to `/computer-runs/{id}/operations` with its own UUID `request_id` and `Prefer: respond-async`. The operation id is UUIDv5 with the computer UUID as namespace and the request UUID string as name. A `202` response has JSON `null`; Verify reads the operation by id until it settles instead of submitting it again.
 
