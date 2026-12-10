@@ -79,7 +79,7 @@ On a browser or device, the script runs on Revyl's hosted runner, not on your ma
 
 Neither errors nor logs contain the script's content or output. A refusal keeps Revyl's code in `error.reason`, such as `project_not_found`, and Revyl's sentence in the message.
 
-To keep a script log for a later, deliberate read, set `keeps_script_log: true` on the profile in `.revyl/config.yaml`. It must be a boolean; false or absent keeps nothing. Verify sends the setting only when the backend advertises `session_profile_script_logs`, checking once per client with a five-second timeout. An unsupported backend or a failed check leaves starts unchanged.
+To keep a script log for a later, deliberate read, set `keeps_script_log: true` on the profile in `.revyl/config.yaml`. It must be a boolean; false or absent keeps nothing. Before adding it, ensure every Revyl CLI that reads that config supports `revyl session-profile script-log show`: older releases reject the new key. Verify sends the setting only when the backend advertises `session_profile_script_logs`, checking once per `open()` with a five-second timeout. An unsupported backend or a failed check leaves starts unchanged.
 
 When the backend reports a kept log, `SESSION_PROFILE_FAILED` includes `error.scriptLogId` and `revyl session-profile script-log show <id>` in its message, never the log text. A not-kept log gets an explanation and, unless the local profile already opts in, the setting to add for the next run. An unavailable log gets its reason. When the backend reports no script-log status, errors keep their previous text.
 

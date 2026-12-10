@@ -529,10 +529,12 @@ export function profileFailedError(profile: ReportedSessionProfile, plan: Sessio
   const outcome = profile.outcome ?? 'unknown';
   const reason = profile.failureReason ? `: ${sentence(profile.failureReason)}` : '.';
   let fix = OUTCOME_FIXES[outcome] ?? 'Check the session link for what happened.';
+  let scriptLogReadHint = '';
   if (profile.scriptLogStatus) {
     if (outcome === 'script_failed') fix = 'Its script exited with an error.';
     if (profile.scriptLogStatus === 'kept') {
-      fix += profile.scriptLogId ? ` Read what it printed: revyl session-profile script-log show ${profile.scriptLogId}` : ' Revyl kept its script log.';
+      if (profile.scriptLogId) scriptLogReadHint = `\nRead what it printed: revyl session-profile script-log show ${profile.scriptLogId}`;
+      else fix += ' Revyl kept its script log.';
     } else if (profile.scriptLogStatus === 'not_kept') {
       fix += " Revyl didn't keep its script log.";
       if (!plan.keepsScriptLog) fix += ` To keep the next run's, add keeps_script_log: true to session.profiles.${name} in .revyl/config.yaml.`;
@@ -546,7 +548,7 @@ export function profileFailedError(profile: ReportedSessionProfile, plan: Sessio
       fix += ` ${profile.scriptLogUnavailableReason ? reasons[profile.scriptLogUnavailableReason] : 'Its script log is unavailable.'}`;
     }
   }
-  return new VerifyError('SESSION_PROFILE_FAILED', `Session profile "${name}" failed (${outcome})${reason} ${fix} Revyl stops the session. See ${viewerUrl}`, {
+  return new VerifyError('SESSION_PROFILE_FAILED', `Session profile "${name}" failed (${outcome})${reason} ${fix} Revyl stops the session. See ${viewerUrl}${scriptLogReadHint}`, {
     outcome: profile.outcome as SessionProfileOutcome | undefined,
     failureReason: profile.failureReason,
     ...(profile.scriptLogStatus === 'kept' && profile.scriptLogId ? { scriptLogId: profile.scriptLogId } : {}),

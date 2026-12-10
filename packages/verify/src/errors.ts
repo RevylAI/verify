@@ -42,6 +42,7 @@ export class VerifyError extends Error {
   readonly outcome?: SessionProfileOutcome;
   /** On SESSION_PROFILE_FAILED: Revyl's reason, which never holds a secret or the script's output. */
   readonly failureReason?: string;
+  /** On SESSION_PROFILE_FAILED: the kept script log's id, never its text. */
   readonly scriptLogId?: string;
 
   constructor(code: VerifyErrorCode, message: string, options?: { cause?: unknown; reason?: RefusalReason; httpStatus?: number; result?: StepResult; outcome?: SessionProfileOutcome; failureReason?: string; scriptLogId?: string }) {

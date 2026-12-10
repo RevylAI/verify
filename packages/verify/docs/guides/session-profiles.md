@@ -126,7 +126,7 @@ Both read the same `.revyl/config.yaml` and send the same script.
 
 Verify sends the profile's definition, its script as it is on disk (uncommitted changes included, up to 64 KiB) and your project id, plus your Git branch when it finds one. The script's output never comes back to Verify, because setup scripts often handle secrets. Don't commit real passwords in a script: keep them in Revyl and read them from the script, as [Session profiles](https://docs.revyl.com/devices/session-profiles) in the Revyl docs describes.
 
-To keep what the script prints for a deliberate read later, add the boolean `keeps_script_log: true` to its profile:
+Before adding this setting, ensure every Revyl CLI that reads your config supports `revyl session-profile script-log show`. Older CLI releases reject the new key. Once those clients are upgraded, add the boolean `keeps_script_log: true` to keep what the script prints for a deliberate read later:
 
 ```yaml
 session:
@@ -136,7 +136,7 @@ session:
       keeps_script_log: true
 ```
 
-On a backend that supports script logs, Revyl keeps the last 1 MiB for 30 days. Owner, Admin, Member and Internal people of the organization can read it with their own login or personal API key. Verify checks support once per client and omits the setting if the backend lacks it or the check fails. False or absent keeps today's discard behavior.
+On a backend that supports script logs, Revyl keeps the last 1 MiB for 30 days. Owner, Admin, Member and Internal people of the organization can read it with their own login or personal API key. Verify checks support once per `open()` and omits the setting if the backend lacks it or the check fails. False or absent keeps today's discard behavior.
 
 A failed profile with a kept log adds `error.scriptLogId` and the read command to the error, never the log text:
 
