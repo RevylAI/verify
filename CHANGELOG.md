@@ -1,9 +1,5 @@
 # Changelog
 
-## Go 0.8.4 (unreleased)
-
-- A Mac or Linux computer is ready sooner, about 1 second on average: while it starts, `Open` and `OpenPersistent` ask Revyl to answer once it is active or has ended, up to 10 seconds, instead of reading its report every 2 seconds. An older Revyl backend that answers at once is still read at most once every 2 seconds.
-
 ## 0.9.3 (2026-12-05)
 
 Released together with Python 0.7.3 and Go v0.8.3: the three are the same release, with the same features.
@@ -18,6 +14,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host: they say `the app URL`.
 - A web target with `timeoutMs` says a web session stops after `idleTimeoutSeconds` without a step or a CDP command. The `cdp()` docs say that each CDP command the script sends counts as activity, and that a script that goes quiet longer than `idleTimeoutSeconds` sends a cheap command such as `Browser.getVersion` or raises `idleTimeoutSeconds`.
 - The CDP docs say the cloud browser accepts every JavaScript dialog itself, so `accept()` and `dismiss()` from a script fail with `No dialog is showing`, and how to stub `window.confirm`; and that a headless page may lack focus until the script turns on `Emulation.setFocusEmulationEnabled`.
+
+## Go 0.8.4 (unreleased)
+
+- A Mac or Linux computer is ready sooner, about 1 second on average: while it starts, `Open` and `OpenPersistent` ask Revyl to answer once it is active or has ended, up to 10 seconds, instead of reading its report every 2 seconds. An older Revyl backend that answers at once is still read at most once every 2 seconds.
 
 ## Go 0.8.3 (2026-12-05)
 
