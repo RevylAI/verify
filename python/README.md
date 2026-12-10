@@ -410,6 +410,8 @@ On a browser or device, the script runs on Revyl's hosted runner, not on your ma
 
 With `keeps_script_log: true`, a supporting Revyl backend keeps the last 1 MiB of the script's stdout and stderr for 30 days. Only an Owner, Admin, Member or Internal person in the run's organization, on their own login or personal API key, can read it. False or absent keeps today's behavior: nothing is kept. When present, this setting must be a boolean. Verify sends it only when true and the backend advertises `session_profile_script_logs`; the capability check runs at most once per client, including failures. An older backend or a failed check receives no new field.
 
+Before adding `keeps_script_log` to a shared `.revyl/config.yaml`, make sure every Revyl CLI user has a release with `revyl session-profile script-log show`. Older CLI releases reject the config key.
+
 ### Session profile errors
 
 Neither errors nor logs contain the script's content or output. A refusal keeps Revyl's code in `error.reason`, such as `project_not_found`, and Revyl's sentence in the message.
