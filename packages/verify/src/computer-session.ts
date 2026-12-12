@@ -87,7 +87,9 @@ export class ComputerSession implements Session {
     trackSession(session);
     try {
       session.log(`starting computer ${session.viewerUrl}`);
-      const body = { computer_session_id: session.id, os: target.platform === 'mac' ? 'macos' : 'linux', ...(target.timeoutMs !== undefined ? { timeout_seconds: target.timeoutMs / 1_000 } : {}), ...(target.inference ? { inference: true } : {}), ...options.profile?.fields };
+      const profileFields = options.profile?.fields;
+      const keepsScriptLog = options.profile?.keepsScriptLog && (await client.fetchBackendCapabilities()).includes('session_profile_script_logs');
+      const body = { computer_session_id: session.id, os: target.platform === 'mac' ? 'macos' : 'linux', ...(target.timeoutMs !== undefined ? { timeout_seconds: target.timeoutMs / 1_000 } : {}), ...(target.inference ? { inference: true } : {}), ...profileFields, ...(keepsScriptLog && profileFields?.session_profile_files ? { session_profile_files: { ...profileFields.session_profile_files, keeps_script_log: true as const } } : {}) };
       const response = await withRepositoryRetry(() => session.request('POST', '', body, signal));
       createAcknowledged = true;
       const plan = options.profile?.name ? options.profile : undefined;
