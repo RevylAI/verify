@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,21 @@ type client struct {
 	base  string
 	token string
 	http  *http.Client
+
+	backendCapabilitiesOnce sync.Once
+	backendCapabilities     []string
+}
+
+func (c *client) fetchBackendCapabilities(ctx context.Context) []string {
+	c.backendCapabilitiesOnce.Do(func() {
+		var body struct {
+			Capabilities []string `json:"capabilities"`
+		}
+		if c.json(ctx, http.MethodGet, "/api/v1/backend-capabilities", nil, false, 5*time.Second, &body) == nil {
+			c.backendCapabilities = body.Capabilities
+		}
+	})
+	return c.backendCapabilities
 }
 
 type response struct {

@@ -4,6 +4,8 @@
 
 Released together with Python 0.7.4 and Go v0.8.4: the three are the same release, with the same features.
 
+- Go: session profiles accept `keeps_script_log: true`, sending it only to backends that advertise support. Profile failures expose safe script-log status and ID with a command to read a kept log, never its text; older backends keep the existing behavior and error messages.
+
 - A Mac or Linux computer is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer, which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
 
 ## 0.9.3 (2026-12-05)

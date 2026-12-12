@@ -211,7 +211,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 			}
 		}
 	}
-	profile.addTo(request)
+	profile.fetchCapabilitiesAndAddToRequest(ctx, c, request)
 	var start struct {
 		SessionID      string          `json:"session_id"`
 		RunID          string          `json:"workflow_run_id"`
