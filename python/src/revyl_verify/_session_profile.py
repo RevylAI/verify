@@ -13,7 +13,17 @@ import yaml
 
 from ._git_branch import detect_git_branch
 from ._models import UUID_PATTERN, Platform
-from ._transport import Json, RefusalReason, Response, SessionProfileOutcome, VerifyError
+from ._transport import (
+    Client,
+    Deadline,
+    Json,
+    RefusalReason,
+    Response,
+    SessionProfileOutcome,
+    SessionProfileScriptLogStatus,
+    SessionProfileScriptLogUnavailableReason,
+    VerifyError,
+)
 
 _NONE = "none"
 _PROFILE_NAME = re.compile(r"[a-z0-9-]{1,64}")
@@ -30,6 +40,7 @@ class SessionProfilePlan:
     config_path: str | None
     fields: dict[str, Json]
     implicit: bool = False
+    keeps_script_log: bool = False
 
 
 @dataclass(frozen=True)
@@ -39,6 +50,9 @@ class ReportedSessionProfile:
     outcome: str | None = None
     failure_reason: str | None = None
     missing_git_branch_name: str | None = None
+    script_log_status: SessionProfileScriptLogStatus | None = None
+    script_log_id: str | None = None
+    script_log_unavailable_reason: SessionProfileScriptLogUnavailableReason | None = None
 
 
 class _ConfigLoader(yaml.SafeLoader):
@@ -151,6 +165,12 @@ def plan_session_profile(
             f"{config_path}: session.profiles.{name}.requires_repository_checkout must be "
             "true or false.",
         )
+    keeps_script_log = entry.get("keeps_script_log")
+    if "keeps_script_log" in entry and not isinstance(keeps_script_log, bool):
+        raise VerifyError(
+            "CONFIG_INVALID",
+            f"{config_path}: session.profiles.{name}.keeps_script_log must be true or false.",
+        )
     project_root = os.path.dirname(os.path.dirname(config_path))
     files = _checkout_files(name, script, requires_checkout is True, project_root, config_path)
     source: dict[str, Json] = {"project_id": project_id}
@@ -166,7 +186,21 @@ def plan_session_profile(
             "session_profile_files": files,
         },
         implicit=profile is None,
+        keeps_script_log=keeps_script_log is True,
     )
+
+
+def fetch_supported_session_profile_fields(
+    plan: SessionProfilePlan, client: Client, deadline: Deadline
+) -> dict[str, Json]:
+    fields = dict(plan.fields)
+    if plan.keeps_script_log and "session_profile_script_logs" in client.fetch_backend_capabilities(
+        deadline
+    ):
+        files = fields.get("session_profile_files")
+        if isinstance(files, dict):
+            fields["session_profile_files"] = {**files, "keeps_script_log": True}
+    return fields
 
 
 def _find_config(cwd: str) -> str | None:
@@ -314,12 +348,22 @@ def reported_session_profile(body: object) -> ReportedSessionProfile | None:
         value = profile.get(key)
         return value if isinstance(value, str) and value else None
 
+    script_log_status = text("script_log_status")
+    unavailable_reason = text("script_log_unavailable_reason")
+    script_log_id = text("script_log_id")
     return ReportedSessionProfile(
         text("name") or "",
         text("status") or "",
         text("outcome"),
         text("failure_reason"),
         text("missing_git_branch_name"),
+        cast(SessionProfileScriptLogStatus, script_log_status)
+        if script_log_status in ("kept", "not_kept", "unavailable")
+        else None,
+        script_log_id if script_log_id and UUID_PATTERN.fullmatch(script_log_id) else None,
+        cast(SessionProfileScriptLogUnavailableReason, unavailable_reason)
+        if unavailable_reason in _SCRIPT_LOG_UNAVAILABLE_REASONS
+        else None,
     )
 
 
@@ -347,6 +391,12 @@ _OUTCOME_FIXES = {
     "what the script writes there.",
     "runner_failed": "It failed on Revyl's side. Open the session again.",
 }
+_SCRIPT_LOG_UNAVAILABLE_REASONS: dict[str, str] = {
+    "not_supported": "this Revyl runtime doesn't support script logs",
+    "capture_failed": "Revyl couldn't capture it",
+    "expired": "it expired",
+    "deleted": "it was deleted",
+}
 
 
 def profile_failed_error(
@@ -356,12 +406,40 @@ def profile_failed_error(
     outcome = profile.outcome or "unknown"
     reason = f": {_sentence(profile.failure_reason)}" if profile.failure_reason else "."
     fix = _OUTCOME_FIXES.get(outcome, "Check the session link for what happened.")
+    script_log_hint = ""
+    if profile.script_log_status is not None:
+        if outcome == "script_failed":
+            fix = "Its script exited with an error."
+        if profile.script_log_status == "kept" and profile.script_log_id:
+            script_log_hint = (
+                " Read what it printed: revyl session-profile script-log show "
+                f"{profile.script_log_id}"
+            )
+        elif profile.script_log_status == "not_kept":
+            script_log_hint = " Revyl didn't keep its script log."
+            if not plan.keeps_script_log:
+                script_log_hint += (
+                    " To keep the next run's, add keeps_script_log: true to "
+                    f"session.profiles.{name} in .revyl/config.yaml."
+                )
+        elif profile.script_log_status == "unavailable":
+            explanation = _SCRIPT_LOG_UNAVAILABLE_REASONS.get(
+                profile.script_log_unavailable_reason or ""
+            )
+            script_log_hint = (
+                f" Its script log is unavailable: {explanation}."
+                if explanation
+                else " Its script log is unavailable."
+            )
     return VerifyError(
         "SESSION_PROFILE_FAILED",
         f'Session profile "{name}" failed ({outcome}){reason} {fix} Revyl stops the session. '
-        f"See {viewer_url}",
+        f"See {viewer_url}{script_log_hint}",
         outcome=cast("SessionProfileOutcome | None", profile.outcome),
         failure_reason=profile.failure_reason,
+        script_log_status=profile.script_log_status,
+        script_log_id=profile.script_log_id,
+        script_log_unavailable_reason=profile.script_log_unavailable_reason,
     )
 
 

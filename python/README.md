@@ -391,8 +391,10 @@ session:
     signed-in:
       script: scripts/sign-in.sh              # has a "/": a file path from the project folder, the one holding .revyl/
       requires_repository_checkout: true      # optional: Revyl clones the repository before the script runs
+      keeps_script_log: true                  # optional: keep the script's stdout and stderr for 30 days
     seeded-cart:
       script: seed-cart                       # no "/": .revyl/scripts/seed-cart.js, .py, .sh or .ts, else the Library Script named seed-cart
+      keeps_script_log: true
 ```
 
 With the profile's name, Verify sends:
@@ -404,11 +406,17 @@ On a browser or device, the script runs on Revyl's hosted runner, not on your ma
 
 ### Waiting
 
-`open()` returns when the session is ready and Revyl reports the profile's status as `succeeded`, within the target's `start_timeout` (600 seconds by default). While it waits, it logs `<platform>: waiting for session profile <name>`. Verify never shows the script's output: Revyl doesn't send it, because setup scripts often print secrets. On a Mac computer, Revyl refuses commands and screen actions with HTTP 409 `session_profile_running` while the profile runs, without running them. If a call on a computer, such as one you `attach()` to, still gets that refusal, Verify waits and sends the same call again, for up to the start timeout (600 seconds for `attach()` and `current_computer()`), then raises `TIMEOUT` naming the profile. It repeats only calls Revyl refused that way.
+`open()` returns when the session is ready and Revyl reports the profile's status as `succeeded`, within the target's `start_timeout` (600 seconds by default). While it waits, it logs `<platform>: waiting for session profile <name>`. Verify never fetches or shows the script's output, because setup scripts often print secrets. On a Mac computer, Revyl refuses commands and screen actions with HTTP 409 `session_profile_running` while the profile runs, without running them. If a call on a computer, such as one you `attach()` to, still gets that refusal, Verify waits and sends the same call again, for up to the start timeout (600 seconds for `attach()` and `current_computer()`), then raises `TIMEOUT` naming the profile. It repeats only calls Revyl refused that way.
+
+With `keeps_script_log: true`, a supporting Revyl backend keeps the last 1 MiB of the script's stdout and stderr for 30 days. Only an Owner, Admin, Member or Internal person in the run's organization, on their own login or personal API key, can read it. False or absent keeps today's behavior: nothing is kept. When present, this setting must be a boolean. Verify sends it only when true and the backend advertises `session_profile_script_logs`; the capability check runs at most once per client, including failures. An older backend or a failed check receives no new field.
+
+Before adding `keeps_script_log` to `.revyl/config.yaml`, make sure every Revyl CLI that reads your config has a release with `revyl session-profile script-log show`. Older CLI releases reject the config key.
 
 ### Session profile errors
 
 Neither errors nor logs contain the script's content or output. A refusal keeps Revyl's code in `error.reason`, such as `project_not_found`, and Revyl's sentence in the message.
+
+When Revyl reports a script log on `SESSION_PROFILE_FAILED`, `error.script_log_status` is `"kept"`, `"not_kept"` or `"unavailable"`, and `error.script_log_id` holds its id when supplied. A kept log adds `Read what it printed: revyl session-profile script-log show <id>` to the message; run that command deliberately to read it. A log that wasn't kept explains how to enable `keeps_script_log` for the next run, unless this checkout already enables it. An unavailable log gets a fixed reason, also available as `error.script_log_unavailable_reason`: `"not_supported"`, `"capture_failed"`, `"expired"` or `"deleted"`. Unknown reasons aren't echoed. Backends that report no script-log status keep the existing failure message unchanged.
 
 | Error | When | What to do |
 | --- | --- | --- |
@@ -421,7 +429,7 @@ Neither errors nor logs contain the script's content or output. A refusal keeps 
 
 | `error.outcome` | Meaning | Fix |
 | --- | --- | --- |
-| `script_failed` | The script exited with an error | Run the script yourself from the project folder to see its output |
+| `script_failed` | The script exited with an error | Read its kept script log when available; otherwise run the script yourself from the project folder |
 | `script_timed_out` | The script ran past Revyl's 300-second limit | Make it finish sooner |
 | `script_unavailable` | The script isn't in this checkout or in Git, or the Library Script is missing | Commit the script or add it to `.revyl/scripts`, or create the Library Script |
 | `output_invalid` | A file the script wrote broke a rule; `failure_reason` names the file and the line | Fix what the script writes there |

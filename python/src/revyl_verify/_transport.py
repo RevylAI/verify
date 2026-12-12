@@ -77,6 +77,10 @@ SessionProfileOutcome = Literal[
     "output_invalid",
     "runner_failed",
 ]
+SessionProfileScriptLogStatus = Literal["kept", "not_kept", "unavailable"]
+SessionProfileScriptLogUnavailableReason = Literal[
+    "not_supported", "capture_failed", "expired", "deleted"
+]
 
 Json: TypeAlias = "None | bool | int | float | str | list[Json] | dict[str, Json]"
 
@@ -92,6 +96,9 @@ class VerifyError(Exception):
         http_status: int | None = None,
         outcome: SessionProfileOutcome | None = None,
         failure_reason: str | None = None,
+        script_log_status: SessionProfileScriptLogStatus | None = None,
+        script_log_id: str | None = None,
+        script_log_unavailable_reason: SessionProfileScriptLogUnavailableReason | None = None,
     ) -> None:
         self.code = code
         self.message = message
@@ -100,6 +107,11 @@ class VerifyError(Exception):
         self.http_status: int | None = http_status
         self.outcome: SessionProfileOutcome | None = outcome
         self.failure_reason: str | None = failure_reason
+        self.script_log_status: SessionProfileScriptLogStatus | None = script_log_status
+        self.script_log_id: str | None = script_log_id
+        self.script_log_unavailable_reason: SessionProfileScriptLogUnavailableReason | None = (
+            script_log_unavailable_reason
+        )
         self.platform: Platform | None = None
         self.session_id: str | None = None
         self.workflow_run_id: str | None = None
@@ -620,6 +632,25 @@ class Client:
         self.base = backend_origin(backend_url)
         self.app = app_origin(app_url, self.base)
         self._token = credentials(self.base, self.app, cancellation)
+        self._backend_capabilities: frozenset[str] | None = None
+        self._backend_capabilities_lock = threading.Lock()
+
+    def fetch_backend_capabilities(self, deadline: Deadline) -> frozenset[str]:
+        with self._backend_capabilities_lock:
+            if self._backend_capabilities is None:
+                self._backend_capabilities = frozenset()
+                try:
+                    response = self.json(
+                        "GET", "/api/v1/backend-capabilities", deadline=deadline, timeout=5
+                    )
+                    capabilities = response.get("capabilities")
+                    if isinstance(capabilities, list):
+                        self._backend_capabilities = frozenset(
+                            name for name in capabilities if isinstance(name, str)
+                        )
+                except VerifyError:
+                    pass
+            return self._backend_capabilities
 
     def request(
         self,

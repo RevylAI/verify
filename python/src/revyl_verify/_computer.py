@@ -42,6 +42,7 @@ from ._session import Session, _check_settle, _location, png_size, save_screensh
 from ._session_profile import (
     REPOSITORY_RETRY_DELAYS,
     SessionProfilePlan,
+    fetch_supported_session_profile_fields,
     missing_branch_notice,
     profile_failed_error,
     profile_not_reported_error,
@@ -570,7 +571,7 @@ class ComputerSession(Session):
             if target.inference:
                 body["inference"] = True
             if profile is not None:
-                body.update(profile.fields)
+                body.update(fetch_supported_session_profile_fields(profile, client, deadline))
             for attempt in range(len(REPOSITORY_RETRY_DELAYS) + 1):
                 try:
                     response = session._request("POST", "", body, deadline)
