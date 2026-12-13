@@ -36,11 +36,13 @@ const (
 )
 
 var (
-	profileNamePattern    = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-	profileBareCode       = regexp.MustCompile(`^[a-z0-9_]+$`)
-	profileYAMLLine       = regexp.MustCompile(`line (\d+)`)
-	profileScriptSuffixes = []string{".js", ".py", ".sh", ".ts"}
-	profileRetryDelays    = []time.Duration{time.Second, 2 * time.Second}
+	profileNamePattern          = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+	profileBareCode             = regexp.MustCompile(`^[a-z0-9_]+$`)
+	profileYAMLLine             = regexp.MustCompile(`line (\d+)`)
+	profileScriptSuffixes       = []string{".js", ".py", ".sh", ".ts"}
+	profileRetryDelays          = []time.Duration{time.Second, 2 * time.Second}
+	gitRemoteSchemePattern      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	gitRemoteCredentialsPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@`)
 )
 
 type profileInstruction struct {
@@ -460,14 +462,10 @@ func gitMetadata(directory string) map[string]string {
 	if ok {
 		remote = strings.TrimSpace(origin)
 	}
-	lowerRemote := strings.ToLower(remote)
-	if strings.HasPrefix(lowerRemote, "http:") || strings.HasPrefix(lowerRemote, "https:") {
-		parsed, err := url.Parse(remote)
-		if err != nil {
-			remote = ""
-		} else {
-			parsed.User = nil
-			remote = parsed.String()
+	if gitRemoteSchemePattern.MatchString(remote) {
+		remote = gitRemoteCredentialsPattern.ReplaceAllString(remote, "$1")
+		if end := strings.IndexAny(remote, "?#"); end >= 0 {
+			remote = remote[:end]
 		}
 	}
 	if remote != "" {
