@@ -536,17 +536,20 @@ class Session:
         self, detected: str, start: dict[str, Json], deadline: Deadline
     ) -> None:
         """Logs that Revyl ran the default branch's build because the detected branch has no
-        build yet. The start response's branch_outcome says so; from a backend before it,
-        branch_source does on iOS and Android, and on Web the session's build being on another
-        branch."""
+        build yet, when the start response says so: branch_outcome fell_back, or from a backend
+        before it, branch_source default_branch for the detected branch. A start response with
+        neither (an older backend's Web start) doesn't say why the session ran another branch's
+        build (Git branch detection off, a pin, no build yet, and so on), so then it logs only
+        which branch's build ran."""
 
-        def notice(used: Json, version: Json) -> None:
+        def version(build: Json) -> str:
+            return f" {build}" if isinstance(build, str) and build else ""
+
+        def notice(used: Json, build: Json) -> None:
             self._log(
                 f"No build on {detected} yet: using "
                 + (f"{used}'s" if isinstance(used, str) and used else "the default branch's")
-                + " build"
-                + (f" {version}" if isinstance(version, str) and version else "")
-                + "."
+                + f" build{version(build)}."
             )
 
         outcome = start.get("branch_outcome")
@@ -567,9 +570,11 @@ class Session:
                 detail = {}
         used = detail.get("branch_name")
         used = used if isinstance(used, str) and used else None
-        if source is None and (used is None or used == detected):
-            return
-        notice(used, detail.get("build_version"))
+        if source:
+            notice(used, detail.get("build_version"))
+        elif used is not None and used != detected:
+            build = version(detail.get("build_version"))
+            self._log(f"Using {used}'s build{build}, not {detected}'s.")
 
     def _start_profile(self, start: dict[str, Json]) -> None:
         plan = self._profile

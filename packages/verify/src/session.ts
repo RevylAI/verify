@@ -1205,13 +1205,15 @@ export class DeviceSession implements Session {
   }
 
   /**
-   * Logs that Revyl ran the default branch's build because the detected branch has no build yet. The start response's
-   * branch_outcome says so; from a backend before it, branch_source does on iOS and Android, and on Web the session's
-   * build being on another branch.
+   * Logs that Revyl ran the default branch's build because the detected branch has no build yet, when the start response
+   * says so: branch_outcome fell_back, or from a backend before it, branch_source default_branch for the detected branch.
+   * A start response with neither (an older backend's Web start) doesn't say why the session ran another branch's build
+   * (Git branch detection off, a pin, no build yet, and so on), so then it logs only which branch's build ran.
    */
   private async noteBranchFallback(detected: string, start: StartDeviceResponse): Promise<void> {
-    const notice = (used: string | null | undefined, version: string | null | undefined): void =>
-      this.log(`No build on ${detected} yet: using ${used ? `${used}'s` : "the default branch's"} build${version ? ` ${version}` : ''}.`);
+    const version = (build: string | null | undefined): string => (build ? ` ${build}` : '');
+    const notice = (used: string | null | undefined, build: string | null | undefined): void =>
+      this.log(`No build on ${detected} yet: using ${used ? `${used}'s` : "the default branch's"} build${version(build)}.`);
     if (start.branch_outcome) {
       if (start.branch_outcome === 'fell_back') notice(start.branch_name, start.build_version);
       return;
@@ -1220,8 +1222,11 @@ export class DeviceSession implements Session {
     if (start.branch_source === 'default_branch' && start.git_branch_name !== detected) return;
     const detail = this.id ? await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined) : undefined;
     const used = detail?.branch_name || undefined;
-    if (!start.branch_source && (!used || used === detected)) return;
-    notice(used, detail?.build_version);
+    if (start.branch_source) {
+      notice(used, detail?.build_version);
+    } else if (used && used !== detected) {
+      this.log(`Using ${used}'s build${version(detail?.build_version)}, not ${detected}'s.`);
+    }
   }
 
   /** Logs the profile's missing-branch notice and wait, and fails at once on a profile the start response already reports failed. */
