@@ -259,7 +259,7 @@ func TestWebRequests(t *testing.T) {
 			}
 			registered := f.calls("POST", "/api/v1/apps/"+appID+"/builds/external")
 			if source == "url" {
-				if len(registered) != 1 || !reflect.DeepEqual(registered[0].Body, map[string]any{"url": target.URL, "branch_name": "preview"}) {
+				if len(registered) != 1 || !reflect.DeepEqual(registered[0].Body, map[string]any{"url": target.URL, "branch": "preview", "branch_source": "explicit_branch"}) {
 					t.Fatal("incorrect external-build registration")
 				}
 			} else if len(registered) != 0 {

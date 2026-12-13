@@ -1352,15 +1352,16 @@ function resolveWebAppId(
 /** The branch a start sends: by name with where it came from, and again in the older field a backend before branch names reads. */
 function branchFields(branch: SessionBranch | undefined): Pick<StartDeviceRequest, 'branch' | 'branch_source' | 'branch_name' | 'git_branch_name'> {
   if (!branch) return {};
-  return branch.detected
-    ? { branch: branch.name, branch_source: 'git_branch', git_branch_name: branch.name }
-    : { branch: branch.name, branch_source: 'explicit_branch', branch_name: branch.name };
+  return {
+    ...registrationBranchFields(branch),
+    ...(branch.detected ? { git_branch_name: branch.name } : { branch_name: branch.name }),
+  };
 }
 
-/** The branch a URL registration sends, in the field every backend reads: registration refuses fields it doesn't know. */
-function registrationBranchFields(branch: SessionBranch | undefined): { branch_name?: string; git_branch_name?: string } {
+/** The branch a URL registration sends: by name with where it came from. */
+function registrationBranchFields(branch: SessionBranch | undefined): Pick<StartDeviceRequest, 'branch' | 'branch_source'> {
   if (!branch) return {};
-  return branch.detected ? { git_branch_name: branch.name } : { branch_name: branch.name };
+  return { branch: branch.name, branch_source: branch.detected ? 'git_branch' : 'explicit_branch' };
 }
 
 async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined): Promise<string> {

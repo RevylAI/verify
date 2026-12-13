@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 (unreleased)
+
+Released together with Python 0.8.1 and Go v0.9.1: the three are the same release, with the same features.
+
+- A web `url` registers its build with `branch` and `branch_source`, as starts send the branch, instead of the older `branch_name` or `git_branch_name`.
+
 ## 0.10.0 (unreleased)
 
 Released together with Python 0.8.0 and Go v0.9.0: the three are the same release, with the same features.

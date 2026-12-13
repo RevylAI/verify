@@ -1951,18 +1951,19 @@ def _branch_fields(branch: SessionBranch | None) -> dict[str, Json]:
     if branch is None:
         return {}
     return {
-        "branch": branch.name,
-        "branch_source": "git_branch" if branch.detected else "explicit_branch",
         **_registration_branch_fields(branch),
+        "git_branch_name" if branch.detected else "branch_name": branch.name,
     }
 
 
 def _registration_branch_fields(branch: SessionBranch | None) -> dict[str, Json]:
-    """The branch a URL registration sends, in the field every backend reads: registration
-    refuses fields it doesn't know."""
+    """The branch a URL registration sends: by name with where it came from."""
     if branch is None:
         return {}
-    return {"git_branch_name" if branch.detected else "branch_name": branch.name}
+    return {
+        "branch": branch.name,
+        "branch_source": "git_branch" if branch.detected else "explicit_branch",
+    }
 
 
 def _register_web_url_build(

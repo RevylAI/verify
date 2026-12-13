@@ -284,7 +284,13 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
     }
     registered = fake.calls("POST", APP + "/builds/external")
     assert [r.body for r in registered] == (
-        [{"url": "https://example.test/store", "branch_name": "feature/a b"}]
+        [
+            {
+                "url": "https://example.test/store",
+                "branch": "feature/a b",
+                "branch_source": "explicit_branch",
+            }
+        ]
         if source == "url"
         else []
     )
