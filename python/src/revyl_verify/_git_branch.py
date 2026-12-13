@@ -8,7 +8,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
 
 _TIMEOUT_SECONDS = 5.0
 _OUTPUT_LIMIT = 64 * 1024
@@ -89,6 +89,29 @@ def detect_git_branch(project_root: str) -> str | None:
     else:
         name = ""
     return name or None
+
+
+def detect_git_metadata(project_root: str) -> dict[str, str] | None:
+    deadline = time.monotonic() + _TIMEOUT_SECONDS
+    inside, ok = _run_git(project_root, deadline, "rev-parse", "--is-inside-work-tree")
+    if not ok or _trim_space(inside) != "true":
+        return None
+    head, ok = _run_git(project_root, deadline, "rev-parse", "--verify", "HEAD")
+    commit = _trim_space(head)
+    if not ok or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", commit):
+        return None
+    metadata = {"commit": commit}
+    origin, ok = _run_git(project_root, deadline, "remote", "get-url", "origin")
+    remote = _trim_space(origin) if ok else ""
+    if re.match(r"https?:", remote, re.IGNORECASE):
+        try:
+            parts = urlsplit(remote)
+            remote = urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[-1]))
+        except ValueError:
+            remote = ""
+    if remote:
+        metadata["remote"] = remote
+    return metadata
 
 
 def _env(name: str) -> str:

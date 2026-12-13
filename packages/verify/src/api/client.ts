@@ -5,6 +5,7 @@ import { VERSION } from '../version.js';
 import { profileRefusalError, type SessionProfilePlan } from '../session-profile.js';
 import type {
   AppResponse,
+  BuildGitMetadata,
   BuildResponse,
   DeviceSessionDetail,
   DeviceSessionStopResponse,
@@ -151,7 +152,7 @@ export class RevylClient {
   /** Registers the URL as a web build on the named branch, else the detected Git branch, else the app's default branch. */
   registerWebUrlBuild(
     appId: string,
-    request: { url: string; branch_name?: string; git_branch_name?: string },
+    request: { url: string; branch_name?: string; git_branch_name?: string; metadata?: { git: BuildGitMetadata } },
     signal?: AbortSignal,
   ): Promise<BuildResponse> {
     return this.json('POST', `/api/v1/apps/${encodeURIComponent(appId)}/builds/external`, { body: request, retry: true, signal });

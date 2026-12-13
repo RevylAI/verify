@@ -477,6 +477,10 @@ func lowerHost(host string) string {
 func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, branch *sessionBranch, log func(string)) (string, error) {
 	body := map[string]any{"url": rawURL}
 	branch.addToRegistration(body)
+	cwd, _ := os.Getwd()
+	if git := gitMetadata(checkoutDirectory(cwd)); git != nil {
+		body["metadata"] = map[string]any{"git": git}
+	}
 	var build struct {
 		ID           string `json:"id"`
 		BranchName   string `json:"branch_name"`

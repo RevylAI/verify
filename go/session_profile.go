@@ -413,6 +413,40 @@ func gitBranch(directory string) string {
 	return name
 }
 
+func gitMetadata(directory string) map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
+	defer cancel()
+	inside, ok := runDetectionGit(ctx, directory, "rev-parse", "--is-inside-work-tree")
+	if !ok || strings.TrimSpace(inside) != "true" {
+		return nil
+	}
+	head, ok := runDetectionGit(ctx, directory, "rev-parse", "--verify", "HEAD")
+	commit := strings.TrimSpace(head)
+	if !ok || !sameCommit(commit, commit) {
+		return nil
+	}
+	metadata := map[string]string{"commit": commit}
+	origin, ok := runDetectionGit(ctx, directory, "remote", "get-url", "origin")
+	remote := ""
+	if ok {
+		remote = strings.TrimSpace(origin)
+	}
+	lowerRemote := strings.ToLower(remote)
+	if strings.HasPrefix(lowerRemote, "http:") || strings.HasPrefix(lowerRemote, "https:") {
+		parsed, err := url.Parse(remote)
+		if err != nil {
+			remote = ""
+		} else {
+			parsed.User = nil
+			remote = parsed.String()
+		}
+	}
+	if remote != "" {
+		metadata["remote"] = remote
+	}
+	return metadata
+}
+
 type gitCheckout struct {
 	branch, head, repository string
 	parents                  []string
