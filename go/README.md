@@ -191,7 +191,7 @@ The Go SDK does not read `verify.config.ts`, resolve named targets, or provide a
 
 `Branch` is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
 
-- **Empty,** Verify uses your checkout's Git branch, found the way the Revyl CLI finds it; on GitHub Actions, GitLab CI and Buildkite, the branch CI built. `AppID` opens or installs that branch's default build. A `URL`'s build doesn't take that branch: Revyl files it under an open pull or merge request whose head is your commit, if it finds one, or on the app's default branch, so name the branch to choose it. When the branch has no build yet, Revyl runs the app's default branch's default build instead, and Verify logs `No build on <branch> yet: using <default>'s build <version>.` Outside Git, Verify uses the app's default branch.
+- **Empty,** Verify uses your checkout's Git branch, found the way the Revyl CLI finds it; on GitHub Actions, GitLab CI and Buildkite, the branch CI built. A `URL`'s build lands on that branch, and `AppID` opens or installs that branch's default build. When the branch has no build yet, Revyl runs the app's default branch's default build instead, and Verify logs `No build on <branch> yet: using <default>'s build <version>.` Outside Git, Verify uses the app's default branch.
 - **Named,** as in `Target{Platform: verify.IOS, AppID: appID, Branch: "release/4.3"}`, the session runs that branch's default build, and a `URL`'s build lands on it even when Git has no such branch. When the branch has no build, `Open` returns `ErrNotFound` and starts no session rather than running another branch's build.
 
 ## Session profiles
