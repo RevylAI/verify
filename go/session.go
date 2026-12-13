@@ -546,20 +546,24 @@ type startBranch struct {
 	BuildVersion  string `json:"build_version"`
 }
 
-// noteBranchFallback logs that Revyl ran the default branch's build because the detected branch has no build yet. The start
-// response's branch_outcome says so; from a backend before it, branch_source does on iOS and Android, and on web the session's
-// build being on another branch.
+// noteBranchFallback logs that Revyl ran the default branch's build because the detected branch has no build yet, when the
+// start response says so: branch_outcome fell_back, or from a backend before it, branch_source default_branch for the detected
+// branch. A start response with neither (an older backend's web start) doesn't say why the session ran another branch's build
+// (Git branch detection off, a pin, no build yet, and so on), so then it logs only which branch's build ran.
 func (s *Session) noteBranchFallback(ctx context.Context, detected string, start startBranch) {
-	notice := func(used, version string) {
+	version := func(build string) string {
+		if build == "" {
+			return ""
+		}
+		return " " + build
+	}
+	notice := func(used, build string) {
 		if used == "" {
 			used = "the default branch's"
 		} else {
 			used += "'s"
 		}
-		if version != "" {
-			version = " " + version
-		}
-		s.logLine(fmt.Sprintf("No build on %s yet: using %s build%s.", detected, used, version))
+		s.logLine(fmt.Sprintf("No build on %s yet: using %s build%s.", detected, used, version(build)))
 	}
 	if start.BranchOutcome != "" {
 		if start.BranchOutcome == "fell_back" {
@@ -578,10 +582,11 @@ func (s *Session) noteBranchFallback(ctx context.Context, detected string, start
 	if s.id != "" && s.client.json(ctx, "GET", "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, &detail) != nil {
 		detail.BranchName, detail.BuildVersion = "", ""
 	}
-	if source == "" && (detail.BranchName == "" || detail.BranchName == detected) {
-		return
+	if source != "" {
+		notice(detail.BranchName, detail.BuildVersion)
+	} else if detail.BranchName != "" && detail.BranchName != detected {
+		s.logLine(fmt.Sprintf("Using %s's build%s, not %s's.", detail.BranchName, version(detail.BuildVersion), detected))
 	}
-	notice(detail.BranchName, detail.BuildVersion)
 }
 
 func (s *Session) ready(ctx context.Context, target Target) error {
