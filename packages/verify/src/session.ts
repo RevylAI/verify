@@ -1362,10 +1362,13 @@ function branchFields(branch: SessionBranch | undefined): Pick<StartDeviceReques
     : { branch: branch.name, branch_source: 'explicit_branch', branch_name: branch.name };
 }
 
-/** The branch a URL registration sends, in the field every backend reads: registration refuses fields it doesn't know. */
-function registrationBranchFields(branch: SessionBranch | undefined): { branch_name?: string; git_branch_name?: string } {
-  if (!branch) return {};
-  return branch.detected ? { git_branch_name: branch.name } : { branch_name: branch.name };
+/**
+ * The branch a URL registration sends, in the field every backend reads: registration refuses fields it doesn't know. A
+ * detected branch stays out, as it always has: a backend before branch names would create and land on that branch, so a
+ * checkout of the repository's default branch would split from an app default still named base.
+ */
+function registrationBranchFields(branch: SessionBranch | undefined): { branch_name?: string } {
+  return branch && !branch.detected ? { branch_name: branch.name } : {};
 }
 
 async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined, log: SessionOptions['log']): Promise<string> {

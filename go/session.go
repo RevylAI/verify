@@ -472,11 +472,14 @@ func lowerHost(host string) string {
 	return strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
 }
 
-// registerWebURLBuild registers the URL as a web build of the app on the named branch, else the detected Git branch, else the
-// app's default branch.
+// registerWebURLBuild registers the URL as a web build of the app on the named branch. A detected branch stays out, as it always
+// has: a backend before branch names would create and land on that branch, so a checkout of the repository's default branch
+// would split from an app default still named base.
 func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, branch *sessionBranch, log func(string)) (string, error) {
 	body := map[string]any{"url": rawURL}
-	branch.addToRegistration(body)
+	if branch != nil && !branch.detected {
+		body["branch_name"] = branch.name
+	}
 	cwd, _ := os.Getwd()
 	if git := gitMetadata(checkoutDirectory(cwd)); git != nil {
 		body["metadata"] = map[string]any{"git": git}

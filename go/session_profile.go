@@ -79,22 +79,11 @@ func (b *sessionBranch) addTo(request map[string]any) {
 		return
 	}
 	request["branch"] = b.name
-	request["branch_source"] = "explicit_branch"
 	if b.detected {
 		request["branch_source"] = "git_branch"
-	}
-	b.addToRegistration(request)
-}
-
-// addToRegistration adds the branch a URL registration sends, in the field every backend reads: registration refuses fields it
-// doesn't know.
-func (b *sessionBranch) addToRegistration(request map[string]any) {
-	if b == nil {
-		return
-	}
-	if b.detected {
 		request["git_branch_name"] = b.name
 	} else {
+		request["branch_source"] = "explicit_branch"
 		request["branch_name"] = b.name
 	}
 }

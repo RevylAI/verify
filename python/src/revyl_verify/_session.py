@@ -1958,19 +1958,13 @@ def _branch_fields(branch: SessionBranch | None) -> dict[str, Json]:
     falls back to the default branch's."""
     if branch is None:
         return {}
-    return {
-        "branch": branch.name,
-        "branch_source": "git_branch" if branch.detected else "explicit_branch",
-        **_registration_branch_fields(branch),
-    }
-
-
-def _registration_branch_fields(branch: SessionBranch | None) -> dict[str, Json]:
-    """The branch a URL registration sends, in the field every backend reads: registration
-    refuses fields it doesn't know."""
-    if branch is None:
-        return {}
-    return {"git_branch_name" if branch.detected else "branch_name": branch.name}
+    if branch.detected:
+        return {
+            "branch": branch.name,
+            "branch_source": "git_branch",
+            "git_branch_name": branch.name,
+        }
+    return {"branch": branch.name, "branch_source": "explicit_branch", "branch_name": branch.name}
 
 
 def _register_web_url_build(
@@ -1981,9 +1975,12 @@ def _register_web_url_build(
     deadline: Deadline,
     log: Callable[[str], None] | None,
 ) -> str:
-    """Registers the URL as a web build on the named branch, else the detected Git branch, else
-    the app's default branch."""
-    body: dict[str, Json] = {"url": url, **_registration_branch_fields(branch)}
+    """Registers the URL as a web build on the named branch. A detected branch stays out, as it
+    always has: a backend before branch names would create and land on that branch, so a checkout
+    of the repository's default branch would split from an app default still named base."""
+    body: dict[str, Json] = {"url": url}
+    if branch is not None and not branch.detected:
+        body["branch_name"] = branch.name
     git = detect_git_metadata(checkout_directory(os.getcwd()))
     if git is not None:
         body["metadata"] = {"git": {key: value for key, value in git.items()}}
