@@ -79,7 +79,7 @@ from ._transport import (
     timestamp,
 )
 
-__version__ = "0.7.4"
+__version__ = "0.8.0"
 __all__ = [
     "AsyncSession",
     "CDPEndpoint",
@@ -179,7 +179,12 @@ def open(
     profile: str | None = None,
     _cancellation: Cancellation | None = None,
 ) -> Session:
-    from ._session_profile import is_legacy_profile_refusal, plan_session_profile
+    from ._session_profile import (
+        SessionProfilePlan,
+        find_session_branch,
+        is_legacy_profile_refusal,
+        plan_session_profile,
+    )
     from ._transport import Client
 
     if not isinstance(target, Target):
@@ -192,15 +197,35 @@ def open(
             "NOT_AVAILABLE_ON_PLATFORM",
             "Your own model runs steps on browsers and devices, not on computers.",
         )
-    plan = plan_session_profile(profile, target.platform, os.getcwd())
+    find_branch = find_session_branch(target.branch, os.getcwd())
+    plan = plan_session_profile(profile, target.platform, os.getcwd(), find_branch)
+    if target.platform == "mac" and target.branch is not None and plan is None:
+        raise VerifyError(
+            "INVALID_ARGUMENT",
+            "open(): branch on a Mac computer picks the branch its session profile's setup reads "
+            "from Git, and this open() runs no session profile. Pass profile, set "
+            "session.default_profile in .revyl/config.yaml, or leave out branch.",
+        )
     install_signal_cleanup()
     seconds(step_timeout, 1, 3600, "step_timeout")
     progress = _progress(log)
     client = Client(backend_url, app_url, _cancellation)
     viewer = client.app
-    start = (ComputerSession if computer else Session).start
+
+    def start(plan: SessionProfilePlan | None) -> Session:
+        return (ComputerSession if computer else Session).start(
+            client,
+            viewer,
+            target,
+            step_timeout,
+            progress,
+            _cancellation,
+            profile=plan,
+            find_branch=find_branch,
+        )
+
     try:
-        session = start(client, viewer, target, step_timeout, progress, _cancellation, profile=plan)
+        session = start(plan)
     except VerifyError as error:
         if plan is None or not plan.implicit or not is_legacy_profile_refusal(error):
             raise
@@ -212,7 +237,7 @@ def open(
                 )
             except Exception:
                 pass
-        session = start(client, viewer, target, step_timeout, progress, _cancellation)
+        session = start(None)
     session._agent = local
     return session
 

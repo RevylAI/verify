@@ -64,6 +64,69 @@ type profileFiles struct {
 	ScriptFile                 *profileScriptFile `json:"script_file,omitempty"`
 }
 
+// sessionBranch is the branch a session runs on: one the target names, or the Git branch Verify detected in the checkout.
+type sessionBranch struct {
+	name     string
+	detected bool
+}
+
+// addTo adds the branch a start sends: by name with where it came from, and again in the older field a backend before branch
+// names reads. A named branch must have a build; a detected Git branch falls back to the default branch's.
+func (b *sessionBranch) addTo(request map[string]any) {
+	if b == nil {
+		return
+	}
+	request["branch"] = b.name
+	request["branch_source"] = "explicit_branch"
+	if b.detected {
+		request["branch_source"] = "git_branch"
+	}
+	b.addToRegistration(request)
+}
+
+// addToRegistration adds the branch a URL registration sends, in the field every backend reads: registration refuses fields it
+// doesn't know.
+func (b *sessionBranch) addToRegistration(request map[string]any) {
+	if b == nil {
+		return
+	}
+	if b.detected {
+		request["git_branch_name"] = b.name
+	} else {
+		request["branch_name"] = b.name
+	}
+}
+
+// findSessionBranch returns the branch the target names, or else the checkout's Git branch, detected at most once. Nil when
+// neither names one.
+func findSessionBranch(named, cwd string) func() *sessionBranch {
+	var detected *sessionBranch
+	var done bool
+	return func() *sessionBranch {
+		if named != "" {
+			return &sessionBranch{name: named}
+		}
+		if !done {
+			done = true
+			if name := gitBranch(checkoutDirectory(cwd)); name != "" {
+				detected = &sessionBranch{name: name, detected: true}
+			}
+		}
+		return detected
+	}
+}
+
+// checkoutDirectory is the folder whose Git branch a session runs on: the project root of the nearest .revyl/config.yaml, else cwd.
+func checkoutDirectory(cwd string) string {
+	if absolute, err := filepath.Abs(cwd); err == nil {
+		cwd = absolute
+	}
+	if configPath := findProfileConfig(cwd); configPath != "" {
+		return filepath.Dir(filepath.Dir(configPath))
+	}
+	return cwd
+}
+
 // sessionProfilePlan is what Open sends for a session profile, and the name it waits on. implicit marks the project's default,
 // which the caller didn't ask for.
 type sessionProfilePlan struct {
@@ -94,7 +157,8 @@ type reportedProfile struct {
 
 // planSessionProfile plans the session profile Open sends: an explicit name, or the project's session.default_profile when
 // profile is empty. Nil when nothing is sent, which is always the case for profile "none". Reads .revyl/config.yaml at or above cwd.
-func planSessionProfile(profile string, platform Platform, cwd string) (*sessionProfilePlan, error) {
+// Revyl reads the profile's setup from Git at findBranch's branch.
+func planSessionProfile(profile string, platform Platform, cwd string, findBranch func() *sessionBranch) (*sessionProfilePlan, error) {
 	if profile != "" && profile != profileNone && !profileNamePattern.MatchString(profile) {
 		return nil, failure(ErrInvalidArgument, "open(): profile must be a session profile name from session.profiles in .revyl/config.yaml (1-64 lowercase letters, digits or hyphens), or 'none'.")
 	}
@@ -168,7 +232,11 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 	if err != nil {
 		return nil, err
 	}
-	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}, files: files}, nil
+	source := &profileSource{ProjectID: projectID}
+	if branch := findBranch(); branch != nil {
+		source.GitBranchName = branch.name
+	}
+	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: source, files: files}, nil
 }
 
 func findProfileConfig(cwd string) string {
@@ -326,12 +394,12 @@ func findRepositoryScript(scriptsDir, name string, unavailable func(string) erro
 	return matches[0], nil
 }
 
-// gitBranch is the branch the Revyl CLI's DetectGitBranch finds for a project folder: the branch checked out there, or on GitHub
+// gitBranch is the branch the Revyl CLI's DetectGitBranch finds for a folder: the branch checked out there, or on GitHub
 // Actions and Buildkite the branch CI built when the checkout is that code. Empty when it finds none.
-func gitBranch(projectRoot string) string {
+func gitBranch(directory string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
 	defer cancel()
-	checkout, ok := readCheckout(ctx, projectRoot)
+	checkout, ok := readCheckout(ctx, directory)
 	var name string
 	if ok {
 		var found bool
@@ -757,6 +825,9 @@ var profileRefusals = map[string]struct {
 	}},
 	"repository_unavailable": {ErrAPI, func(*sessionProfilePlan) string {
 		return "Revyl couldn't read the repository after 3 attempts. Try again in a few minutes."
+	}},
+	"repository_branch_not_found": {ErrConfigInvalid, func(*sessionProfilePlan) string {
+		return "The branch is the target's Branch when it names one, else your checkout's Git branch."
 	}},
 }
 

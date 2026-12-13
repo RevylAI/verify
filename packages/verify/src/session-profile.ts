@@ -21,6 +21,12 @@ export interface SessionProfileFields {
   };
 }
 
+/** The branch a session runs on: one the target names, or the Git branch Verify detected in the checkout (detected: true). */
+export interface SessionBranch {
+  name: string;
+  detected: boolean;
+}
+
 /** What open() sends for a session profile, and the name it waits on. implicit marks the project's default, which the caller didn't ask for. */
 export interface SessionProfilePlan {
   name?: string;
@@ -57,8 +63,9 @@ const NONE_HINT = "profile: 'none'";
 /**
  * Plans the session profile open() sends: an explicit name, or the project's session.default_profile when profile is
  * undefined. Undefined when nothing is sent, which is always the case for profile 'none'. Reads .revyl/config.yaml at or above cwd.
+ * Revyl reads the profile's setup from Git at findBranch's branch.
  */
-export async function planSessionProfile(profile: unknown, platform: Platform, cwd: string): Promise<SessionProfilePlan | undefined> {
+export async function planSessionProfile(profile: unknown, platform: Platform, cwd: string, findBranch: () => Promise<SessionBranch | undefined>): Promise<SessionProfilePlan | undefined> {
   if (profile !== undefined && (typeof profile !== 'string' || (profile !== NONE && !PROFILE_NAME.test(profile)))) {
     throw new VerifyError('INVALID_ARGUMENT', "open(): profile must be a session profile name from session.profiles in .revyl/config.yaml (1-64 lowercase letters, digits or hyphens), or 'none'.");
   }
@@ -101,7 +108,7 @@ export async function planSessionProfile(profile: unknown, platform: Platform, c
   }
   const projectRoot = dirname(dirname(configPath));
   const files = checkoutFiles(name, entry.script, requiresCheckout === true, projectRoot, configPath);
-  const branch = await gitBranch(projectRoot);
+  const branch = (await findBranch())?.name;
   return {
     name,
     configPath,
@@ -112,6 +119,12 @@ export async function planSessionProfile(profile: unknown, platform: Platform, c
       session_profile_files: files,
     },
   };
+}
+
+/** The folder whose Git branch a session runs on: the project root of the nearest .revyl/config.yaml, else cwd. */
+export function checkoutDirectory(cwd: string): string {
+  const configPath = findConfig(cwd);
+  return configPath ? dirname(dirname(configPath)) : resolve(cwd);
 }
 
 function findConfig(cwd: string): string | undefined {
@@ -238,9 +251,9 @@ function findRepositoryScript(scriptsDir: string, name: string, unavailable: (re
  * revyl-cli/internal/buildselection/git_branch.go: GitHub Actions' or Buildkite's branch when the checkout is the code CI
  * built, otherwise the checked-out branch. Every Git call shares one 5-second budget.
  */
-async function gitBranch(projectRoot: string): Promise<string | undefined> {
+export async function detectGitBranch(directory: string): Promise<string | undefined> {
   const deadline = Date.now() + GIT_TIMEOUT_MS;
-  const checkout = await readCheckout((...args) => runGit(projectRoot, deadline, args));
+  const checkout = await readCheckout((...args) => runGit(directory, deadline, args));
   let detected: { name: string } | undefined;
   if (checkout) {
     detected = detectCIBranch(checkout);
@@ -534,6 +547,7 @@ const REFUSALS: Record<string, { code: VerifyError['code']; fix: (plan: SessionP
   repository_connection_missing: { code: 'CONFIG_INVALID', fix: () => "Connect the repository's GitHub or GitLab app to the project in Revyl, then open the session again." },
   project_not_found: { code: 'CONFIG_INVALID', fix: (plan) => `project.id in ${plan.configPath ?? '.revyl/config.yaml'} must name a project that already exists in Revyl, in this API key's organization. 'revyl init' writes a new id that Revyl doesn't know until the project is published: connect the repository to Revyl ('revyl github connect'), then run 'revyl config push' from the checkout. Or put an existing project's id in project.id, or open with ${NONE_HINT} to start without a session profile.` },
   repository_unavailable: { code: 'API_ERROR', fix: () => "Revyl couldn't read the repository after 3 attempts. Try again in a few minutes." },
+  repository_branch_not_found: { code: 'CONFIG_INVALID', fix: () => "The branch is the target's branch when it names one, else your checkout's Git branch." },
 };
 
 /**

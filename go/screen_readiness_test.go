@@ -98,6 +98,9 @@ func readinessServer(t *testing.T, screenshot http.HandlerFunc) (OpenOptions, fu
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("REVYL_API_KEY", "readiness-test-token")
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("BUILDKITE", "")
+	t.Chdir(t.TempDir())
 	var mu sync.Mutex
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

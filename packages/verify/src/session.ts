@@ -28,7 +28,7 @@ import type {
   WorkerHealth,
 } from './api/types.js';
 import { trackSession, untrackSession } from './cleanup.js';
-import { missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionProfilePlan } from './session-profile.js';
+import { missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionBranch, type SessionProfilePlan } from './session-profile.js';
 import type { HostedTargetConfig, ResolvedDeviceTarget } from './config.js';
 import { VerifyError, errorMessage, isVerifyError } from './errors.js';
 import { screenFingerprint } from './screen-readiness.js';
@@ -270,6 +270,8 @@ export interface SessionOptions {
   agent?: LocalAgent;
   /** The session profile to send and wait on. */
   profile?: SessionProfilePlan;
+  /** The branch the target names, or the Git branch detected once for this open(); Revyl picks the build from it. */
+  findBranch?: () => Promise<SessionBranch | undefined>;
 }
 
 export interface HostingParent {
@@ -327,13 +329,14 @@ export class DeviceSession implements Session {
     if (parent) return DeviceSession.startHosted(client, target, options, parent, deadline);
     if (target.platform === 'web') {
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
-      const buildId = await resolveWebBuildId(client, target, appId);
+      const branch = target.app.buildId ? undefined : await options.findBranch?.();
+      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch) : undefined);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
         session_id: sessionId,
         app_id: appId,
-        build_id: buildId,
+        ...(buildId ? { build_id: buildId } : branchFields(branch)),
         idle_timeout_seconds: target.idleTimeoutSeconds,
         web: {
           ...(target.viewport
@@ -351,7 +354,7 @@ export class DeviceSession implements Session {
         },
         ...options.profile?.fields,
       };
-      const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile));
+      const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile, buildId ? undefined : (refused) => buildPickRefusal(refused, target, appId, branch)));
       if (response.session_id !== sessionId) {
         throw new VerifyError(
           'SESSION_START_FAILED',
@@ -360,6 +363,7 @@ export class DeviceSession implements Session {
       }
       const session = new DeviceSession(client, target, sessionId, response.workflow_run_id ?? '', options);
       await session.untilReady(async () => {
+        if (!buildId && branch?.detected) await session.noteBranchFallback(branch.name, response);
         session.startProfile(response);
         await session.waitForWebReady(deadline);
       });
@@ -367,18 +371,21 @@ export class DeviceSession implements Session {
     }
 
     const { app } = target;
+    const appId = app.appId;
+    const branch = appId ? await options.findBranch?.() : undefined;
     const request: StartDeviceRequest = {
       platform: target.platform,
       is_simulation: true,
       idle_timeout_seconds: target.idleTimeoutSeconds,
-      ...(app.appId ? { app_id: app.appId } : {}),
+      ...(appId ? { app_id: appId } : {}),
+      ...branchFields(branch),
       ...(app.buildId ? { build_id: app.buildId } : {}),
       ...(app.artifactUrl ? { app_url: app.artifactUrl } : {}),
       ...(target.device?.model ? { device_model: target.device.model } : {}),
       ...(target.device?.osVersion ? { os_version: target.device.osVersion } : {}),
       ...options.profile?.fields,
     };
-    const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile));
+    const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile, appId ? (refused) => buildPickRefusal(refused, target, appId, branch) : undefined));
     if (!response.workflow_run_id) {
       throw new VerifyError(
         'SESSION_START_FAILED',
@@ -387,6 +394,7 @@ export class DeviceSession implements Session {
     }
     const session = new DeviceSession(client, target, response.session_id ?? '', response.workflow_run_id, options);
     await session.untilReady(async () => {
+      if (branch?.detected) await session.noteBranchFallback(branch.name, response);
       session.startProfile(response);
       await session.waitForDeviceReady(deadline);
       if (options.profile?.name) await session.waitForProfile(deadline);
@@ -1196,6 +1204,26 @@ export class DeviceSession implements Session {
     this.log('ready');
   }
 
+  /**
+   * Logs that Revyl ran the default branch's build because the detected branch has no build yet. The start response's
+   * branch_outcome says so; from a backend before it, branch_source does on iOS and Android, and on Web the session's
+   * build being on another branch.
+   */
+  private async noteBranchFallback(detected: string, start: StartDeviceResponse): Promise<void> {
+    const notice = (used: string | null | undefined, version: string | null | undefined): void =>
+      this.log(`No build on ${detected} yet: using ${used ? `${used}'s` : "the default branch's"} build${version ? ` ${version}` : ''}.`);
+    if (start.branch_outcome) {
+      if (start.branch_outcome === 'fell_back') notice(start.branch_name, start.build_version);
+      return;
+    }
+    if (start.branch_source === 'git_branch' || start.branch_source === 'explicit_branch') return;
+    if (start.branch_source === 'default_branch' && start.git_branch_name !== detected) return;
+    const detail = this.id ? await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined) : undefined;
+    const used = detail?.branch_name || undefined;
+    if (!start.branch_source && (!used || used === detected)) return;
+    notice(used, detail?.build_version);
+  }
+
   /** Logs the profile's missing-branch notice and wait, and fails at once on a profile the start response already reports failed. */
   private startProfile(response: StartDeviceResponse): void {
     const plan = this.options.profile;
@@ -1321,35 +1349,59 @@ function resolveWebAppId(
   return pending;
 }
 
-async function resolveWebBuildId(
-  client: RevylClient,
-  target: Extract<ResolvedDeviceTarget, { platform: 'web' }>,
-  appId: string,
-): Promise<string> {
-  const { app } = target;
-  if (app.buildId) return app.buildId;
-  if (app.url) {
-    const build = await client.registerWebUrlBuild(appId, { url: app.url, ...(app.branch ? { branch_name: app.branch } : {}) });
-    if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
-    return build.id;
+/** The branch a start sends: by name with where it came from, and again in the older field a backend before branch names reads. */
+function branchFields(branch: SessionBranch | undefined): Pick<StartDeviceRequest, 'branch' | 'branch_source' | 'branch_name' | 'git_branch_name'> {
+  if (!branch) return {};
+  return branch.detected
+    ? { branch: branch.name, branch_source: 'git_branch', git_branch_name: branch.name }
+    : { branch: branch.name, branch_source: 'explicit_branch', branch_name: branch.name };
+}
+
+/** The branch a URL registration sends, in the field every backend reads: registration refuses fields it doesn't know. */
+function registrationBranchFields(branch: SessionBranch | undefined): { branch_name?: string; git_branch_name?: string } {
+  if (!branch) return {};
+  return branch.detected ? { git_branch_name: branch.name } : { branch_name: branch.name };
+}
+
+async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined): Promise<string> {
+  const build = await client.registerWebUrlBuild(appId, { url, ...registrationBranchFields(branch) });
+  if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
+  return build.id;
+}
+
+/** The error for a start whose build Revyl was asked to pick and couldn't, or undefined when the refusal is about something else. */
+function buildPickRefusal(response: RawResponse, target: ResolvedDeviceTarget, appId: string, branch: SessionBranch | undefined): VerifyError | undefined {
+  if (![400, 404, 422].includes(response.status)) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(response.body));
+  } catch {
+    return undefined;
   }
-  let branchId: string | undefined;
-  if (!app.branch) {
-    const detail = await client.getApp(appId);
-    if (detail.platform && detail.platform.toLowerCase() !== 'web') {
-      throw new VerifyError('CONFIG_INVALID', `Target ${target.name}: Revyl app ${appId} is a ${detail.platform} app, not a web app.`);
-    }
-    branchId = detail.default_branch_id ?? undefined;
-  }
-  const latest = await client.latestWebBuild(appId, { branchId, branchName: app.branch });
-  if (!latest?.id) {
-    throw new VerifyError(
-      'SESSION_START_FAILED',
-      `Target ${target.name}: Revyl app ${appId} has no web build${app.branch ? ` on branch ${app.branch}` : ''}. ` +
-        "Set app.url to a deployed HTTPS URL, or build one with 'revyl build --platform web'.",
+  const record = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const detail = record.detail !== null && typeof record.detail === 'object' && !Array.isArray(record.detail) ? (record.detail as Record<string, unknown>) : undefined;
+  const said = typeof record.detail === 'string' ? record.detail : typeof detail?.message === 'string' ? detail.message : undefined;
+  const code = typeof detail?.error === 'string' ? detail.error : typeof record.code === 'string' ? record.code : undefined;
+  const web = target.platform === 'web';
+  const namedRefused = code === 'branch_not_found' || code === 'branch_has_no_build' || (code !== 'repository_branch_not_found' && said?.includes(`"${branch?.name}"`));
+  if (branch && !branch.detected && namedRefused) {
+    return new VerifyError(
+      'NOT_FOUND',
+      `Branch "${branch.name}" has no build of Revyl app ${appId}, so no session was started. Upload one to it with 'revyl build upload --app ${appId} --branch "${branch.name}"'${web ? ', or register a URL on it with app: { url, appId, branch }' : ''}, or leave out branch to use your checkout's Git branch, else the app's default branch.`,
+      { httpStatus: response.status },
     );
   }
-  return latest.id;
+  if (web && code === 'web_build_not_found') {
+    return new VerifyError(
+      'SESSION_START_FAILED',
+      `Target ${target.name}: Revyl app ${appId} has no web build${branch ? ` on ${branch.name} or the app's default branch` : ''}. Set app.url to a deployed HTTPS URL, or build one with 'revyl build --platform web'.`,
+      { httpStatus: response.status },
+    );
+  }
+  if (web && code === 'web_app_not_found') {
+    return new VerifyError('CONFIG_INVALID', `Target ${target.name}: Revyl has no web app ${appId} in this API key's organization. Check app.appId: it must be a Web app's id.`, { httpStatus: response.status });
+  }
+  return undefined;
 }
 
 async function waitBeforeDeadline(deadline: number, timeoutMessage: string): Promise<void> {

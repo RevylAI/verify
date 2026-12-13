@@ -35,7 +35,7 @@ type SignIn struct {
 
 type Target struct {
 	Platform Platform
-	// AppID is the Revyl app to open. On web it is optional and pins one Revyl web app; BuildID and Branch need it.
+	// AppID is the Revyl app to open. On web it is optional and pins one Revyl web app; BuildID needs it.
 	AppID    string
 	BundleID string
 	// URL is the public HTTPS URL a web target opens. Without AppID, Verify finds or creates one Revyl web app for the
@@ -43,9 +43,15 @@ type Target struct {
 	URL string
 	// AppName, on a web target without AppID, names the Revyl web app Verify finds or creates for URL, such as
 	// "Checkout previews": 1 to 100 characters. Empty means "Verify web <hash>", from a SHA-256 of the URL's host.
-	AppName            string
-	BuildID            string
-	ArtifactURL        string
+	AppName     string
+	BuildID     string
+	ArtifactURL string
+	// Branch is the branch: your Git branch, or a name you choose for a line of builds without Git. Web with URL: the URL
+	// build lands on it, even when Git has no such branch. Web with AppID and no URL, and iOS and Android with AppID: the
+	// session runs the branch's default build (its latest, or the one you pinned), and Open fails when it has none. Mac:
+	// the branch the session profile's setup reads from Git. Empty, Verify uses your checkout's Git branch, or the app's default
+	// branch outside Git; a Git branch with no build yet falls back to the default branch's default build, and Verify
+	// logs that it did.
 	Branch             string
 	DeviceModel        string
 	OSVersion          string
@@ -127,9 +133,15 @@ func (t *Target) validate(hosted bool) error {
 	if t.StartTimeout < 10*time.Second || t.StartTimeout > 30*time.Minute {
 		return bad("StartTimeout must be between 10 seconds and 30 minutes.")
 	}
+	if t.Branch != "" && (strings.TrimSpace(t.Branch) == "" || textLength(t.Branch) > 255) {
+		return bad("Branch must be non-empty and at most 255 characters.")
+	}
 	if t.Platform.computer() {
-		if t.AppID != "" || t.BundleID != "" || t.URL != "" || t.AppName != "" || t.BuildID != "" || t.ArtifactURL != "" || t.Branch != "" || t.DeviceModel != "" || t.OSVersion != "" || t.IdleTimeoutSeconds != 0 || t.Viewport != nil || t.SignIn != nil {
-			return bad("Computer targets accept only Platform, StartTimeout, Timeout, and Inference.")
+		if t.Platform == Linux && t.Branch != "" {
+			return bad("Branch applies only to Mac computers, whose session profile reads it; leave it out for Linux.")
+		}
+		if t.AppID != "" || t.BundleID != "" || t.URL != "" || t.AppName != "" || t.BuildID != "" || t.ArtifactURL != "" || t.DeviceModel != "" || t.OSVersion != "" || t.IdleTimeoutSeconds != 0 || t.Viewport != nil || t.SignIn != nil {
+			return bad("Computer targets accept only Platform, StartTimeout, Timeout, Inference, and on Mac, Branch.")
 		}
 		if t.Platform == Linux && t.Inference != nil && *t.Inference {
 			return bad("Inference is for Mac computers only; open one with " + macInferenceOpen + ".")
@@ -183,8 +195,11 @@ func (t *Target) validate(hosted bool) error {
 		if t.BundleID != "" || t.ArtifactURL != "" || t.DeviceModel != "" || t.OSVersion != "" {
 			return bad("Web does not accept BundleID, ArtifactURL, DeviceModel or OSVersion; it opens a URL, such as verify.Target{Platform: verify.Web, URL: \"https://example.com\"}.")
 		}
-		if t.AppID == "" && (t.BuildID != "" || t.Branch != "") {
-			return bad("BuildID and Branch need AppID, the Revyl web app they belong to: pass AppID with them, or URL alone to open a URL.")
+		if t.AppID == "" && t.BuildID != "" {
+			return bad("BuildID needs AppID, the Revyl web app it belongs to: pass AppID with it, or URL alone to open a URL.")
+		}
+		if t.AppID == "" && t.URL == "" && t.Branch != "" {
+			return bad("Branch needs URL or AppID: pass URL and Branch to register the URL on the branch, or AppID and Branch to open the branch's default build.")
 		}
 		if t.AppID == "" && t.URL == "" {
 			return bad("Web needs URL, a public HTTPS URL, such as verify.Target{Platform: verify.Web, URL: \"https://example.com\"}; add AppID to pin a Revyl web app.")
@@ -196,9 +211,6 @@ func (t *Target) validate(hosted bool) error {
 		}
 		if t.BuildID != "" && (t.URL != "" || t.Branch != "") {
 			return bad("BuildID cannot be combined with URL or Branch.")
-		}
-		if t.Branch != "" && (strings.TrimSpace(t.Branch) == "" || textLength(t.Branch) > 255) {
-			return bad("Branch must be non-empty and at most 255 characters.")
 		}
 		if t.AppName != "" {
 			if t.AppID != "" {
@@ -221,8 +233,11 @@ func (t *Target) validate(hosted bool) error {
 		}
 		return nil
 	}
-	if t.URL != "" || t.Branch != "" || t.AppName != "" || t.Viewport != nil || t.SignIn != nil {
-		return bad("URL, Branch, AppName, Viewport, and SignIn apply only to web targets.")
+	if t.URL != "" || t.AppName != "" || t.Viewport != nil || t.SignIn != nil {
+		return bad("URL, AppName, Viewport, and SignIn apply only to web targets.")
+	}
+	if t.Branch != "" && (t.AppID == "" || t.BuildID != "" || t.ArtifactURL != "" || t.BundleID != "") {
+		return bad("Branch picks the build of AppID: pass AppID and Branch. With BuildID, ArtifactURL or BundleID there is no build to pick.")
 	}
 	if !hosted {
 		sources := 0

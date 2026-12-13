@@ -124,7 +124,7 @@ Both read the same `.revyl/config.yaml` and send the same script.
 
 ## What Verify sends, and what stays private
 
-Verify sends the profile's definition, its script as it is on disk (uncommitted changes included, up to 64 KiB) and your project id, plus your Git branch when it finds one. The script's output never comes back to Verify, because setup scripts often handle secrets. Don't commit real passwords in a script: keep them in Revyl and read them from the script, as [Session profiles](https://docs.revyl.com/devices/session-profiles) in the Revyl docs describes.
+Verify sends the profile's definition, its script as it is on disk (uncommitted changes included, up to 64 KiB) and your project id, plus the branch: the target's `branch` when it names one, else your Git branch when Verify finds one. On a Mac computer, `{ platform: 'mac', branch: 'release/4.3' }` picks the branch the setup reads. The script's output never comes back to Verify, because setup scripts often handle secrets. Don't commit real passwords in a script: keep them in Revyl and read them from the script, as [Session profiles](https://docs.revyl.com/devices/session-profiles) in the Revyl docs describes.
 
 ## Limits and errors
 
@@ -136,6 +136,7 @@ Verify sends the profile's definition, its script as it is on disk (uncommitted 
 | The script exited with an error, ran past 300 seconds, or wrote a bad file | `SESSION_PROFILE_FAILED`, with `error.outcome` | Run the script yourself; `outcome` and `failureReason` say what broke. Revyl stops the session |
 | The first page didn't load | `SESSION_START_FAILED` | Write a path that answers 200 to `$REVYL_DEEP_LINK_FILE`; on a static host, `/` rather than a single-page app's route |
 | A Linux computer | `NOT_AVAILABLE_ON_PLATFORM` | Profiles run on web, iOS, Android and Mac computers |
+| Git doesn't have the branch, on a Mac computer whose profile sets `requires_repository_checkout` | `CONFIG_INVALID`, reason `repository_branch_not_found` | Push the branch, or open with a branch the repository has |
 
 [api.md](../api.md#session-profile-errors) has the full tables. Sites end sign-ins on their own schedule; a profile signs in fresh on every start.
 

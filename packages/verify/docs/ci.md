@@ -35,8 +35,10 @@ jobs:
 To open each pull request's preview deployment on web, read the URL from the environment in `verify.config.ts`:
 
 ```ts
-web: { platform: 'web', app: { appId: process.env.REVYL_APP_ID!, url: process.env.PREVIEW_URL!, branch: process.env.GITHUB_HEAD_REF } }
+web: { platform: 'web', app: { appId: process.env.REVYL_APP_ID!, url: process.env.PREVIEW_URL! } }
 ```
+
+Verify files the preview under the pull request's Git branch, which it finds the way the Revyl CLI does, so you don't pass `branch`.
 
 ## On a revyl-macos runner
 

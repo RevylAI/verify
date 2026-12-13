@@ -42,6 +42,9 @@ FIXTURES = cast(
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("REVYL_API_KEY", "test-token")
+    monkeypatch.chdir(tmp_path)
+    for ci in ("GITHUB_ACTIONS", "BUILDKITE"):
+        monkeypatch.delenv(ci, raising=False)
 
 
 @pytest.mark.parametrize("name", ["device-contract.json", "computer-contract.json"])
@@ -150,8 +153,6 @@ class FakeRevyl:
             ("GET", PROXY + "screenshot"): Reply(body=png()),
             ("POST", PROXY + "launch"): Reply(body={"success": True}),
             ("POST", APP + "/builds/external"): Reply(body={"id": BUILD_ID}),
-            ("GET", APP): Reply(body={"platform": "web", "default_branch_id": "default-branch"}),
-            ("GET", APP + "/builds"): Reply(body={"items": [{"id": BUILD_ID}]}),
         }
         if (request.method, path) in routes:
             return routes[request.method, path]
@@ -260,10 +261,20 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
             idle_timeout_seconds=120,
         )
     )
+    picked = {
+        "url": {"build_id": BUILD_ID},
+        "build": {"build_id": BUILD_ID},
+        "branch": {
+            "branch": "feature/a b",
+            "branch_source": "explicit_branch",
+            "branch_name": "feature/a b",
+        },
+        "default": {},
+    }[source]
     assert fake.calls("POST", START)[0].body == {
         "platform": "web",
         "app_id": APP_ID,
-        "build_id": BUILD_ID,
+        **picked,
         "session_id": session.id,
         "idle_timeout_seconds": 120,
         "web": {
@@ -277,22 +288,6 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
         if source == "url"
         else []
     )
-    builds = fake.calls("GET", APP + "/builds")
-    if source in ("branch", "default"):
-        assert builds[0].query == {
-            "artifact_kinds": ["web_external", "web_bundle"],
-            "include_jobs": ["false"],
-            "page": ["1"],
-            "page_size": ["1"],
-            **(
-                {"branch_name": ["feature/a b"]}
-                if source == "branch"
-                else {"branch_id": ["default-branch"]}
-            ),
-        }
-    else:
-        assert not builds
-    assert len(fake.calls("GET", APP)) == (source == "default")
     assert not fake.calls("POST", PROXY + "launch")
     assert session.instruction("Open the cart").passed
 
@@ -838,13 +833,13 @@ def test_malformed_start_response_is_redacted(fake: FakeRevyl, payload: bytes) -
     assert len(fake.calls("POST", START)) == 1
 
 
-@pytest.mark.parametrize("items", [[], None, [{"id": ""}]])
-def test_web_missing_build_never_starts(fake: FakeRevyl, items: Json) -> None:
-    fake.handler = lambda r: Reply(body={"items": items}) if r.path == APP + "/builds" else None
+def test_web_missing_build_never_starts(fake: FakeRevyl) -> None:
+    refusal: Json = {"error": "web_build_not_found", "platform": "web", "message": "No build"}
+    fake.handler = lambda r: Reply(404, {"detail": refusal}) if r.path == START else None
     with pytest.raises(VerifyError) as caught:
         fake.open(Target(platform="web", app_id=APP_ID))
     assert caught.value.code == "SESSION_START_FAILED"
-    assert not fake.calls("POST", START)
+    assert len(fake.calls("POST", START)) == 1
 
 
 def test_context_exception_and_interpreter_exit_cleanup(fake: FakeRevyl) -> None:

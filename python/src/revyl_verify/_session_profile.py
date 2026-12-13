@@ -25,6 +25,15 @@ REPOSITORY_RETRY_DELAYS = (1.0, 2.0)
 
 
 @dataclass(frozen=True)
+class SessionBranch:
+    """The branch a session runs on: one the target names, or the Git branch Verify detected in
+    the checkout (detected=True)."""
+
+    name: str
+    detected: bool
+
+
+@dataclass(frozen=True)
 class SessionProfilePlan:
     name: str | None
     config_path: str | None
@@ -74,8 +83,14 @@ _ConfigLoader.add_implicit_resolver(
 
 
 def plan_session_profile(
-    profile: object, platform: Platform, cwd: str
+    profile: object,
+    platform: Platform,
+    cwd: str,
+    find_branch: Callable[[], SessionBranch | None],
 ) -> SessionProfilePlan | None:
+    """The session profile open() sends: an explicit name, or the project's
+    session.default_profile when profile is None. None when nothing is sent. Revyl reads the
+    profile's setup from Git at find_branch's branch."""
     if profile is not None and (
         not isinstance(profile, str) or (profile != _NONE and not _PROFILE_NAME.fullmatch(profile))
     ):
@@ -154,9 +169,9 @@ def plan_session_profile(
     project_root = os.path.dirname(os.path.dirname(config_path))
     files = _checkout_files(name, script, requires_checkout is True, project_root, config_path)
     source: dict[str, Json] = {"project_id": project_id}
-    branch = detect_git_branch(project_root)
-    if branch:
-        source["git_branch_name"] = branch
+    branch = find_branch()
+    if branch is not None:
+        source["git_branch_name"] = branch.name
     return SessionProfilePlan(
         name,
         config_path,
@@ -167,6 +182,30 @@ def plan_session_profile(
         },
         implicit=profile is None,
     )
+
+
+def checkout_directory(cwd: str) -> str:
+    """The folder whose Git branch a session runs on: the project root of the nearest
+    .revyl/config.yaml, else cwd."""
+    config_path = _find_config(cwd)
+    if config_path is None:
+        return os.path.abspath(cwd)
+    return os.path.dirname(os.path.dirname(config_path))
+
+
+def find_session_branch(named: str | None, cwd: str) -> Callable[[], SessionBranch | None]:
+    """The branch the target names, or else the checkout's Git branch, detected at most once."""
+    detected: list[SessionBranch | None] = []
+
+    def find() -> SessionBranch | None:
+        if named is not None:
+            return SessionBranch(named, detected=False)
+        if not detected:
+            name = detect_git_branch(checkout_directory(cwd))
+            detected.append(SessionBranch(name, detected=True) if name else None)
+        return detected[0]
+
+    return find
 
 
 def _find_config(cwd: str) -> str | None:
@@ -427,6 +466,12 @@ _REFUSALS: dict[str, tuple[str, Callable[[SessionProfilePlan], str]]] = {
         "API_ERROR",
         lambda plan: (
             "Revyl couldn't read the repository after 3 attempts. Try again in a few minutes."
+        ),
+    ),
+    "repository_branch_not_found": (
+        "CONFIG_INVALID",
+        lambda plan: (
+            "The branch is the target's branch when it names one, else your checkout's Git branch."
         ),
     ),
 }

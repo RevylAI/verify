@@ -11,11 +11,17 @@ export interface WebAppConfig {
    * appId, Verify finds or creates one Revyl web app for the URL's origin and prints its id.
    */
   url?: string;
-  /** The Revyl web app to use, to pin one. Required with buildId or branch. */
+  /** The Revyl web app to use, to pin one. Required with buildId, and with branch when there is no url. */
   appId?: string;
   /** An exact Revyl build to open instead of a URL. Needs appId. */
   buildId?: string;
-  /** Revyl branch to register the URL on, or to take the newest build from. Needs appId. */
+  /**
+   * The branch: your Git branch, or a name you choose for a line of builds without Git. With url, the URL build lands on
+   * it, even when Git has no such branch. Without url, the session runs its default build (its latest, or the one you
+   * pinned), and open() fails when it has none. Left out, Verify uses your checkout's Git branch, or the app's default
+   * branch outside Git; a Git branch with no build yet falls back to the default branch's default build, and Verify logs
+   * that it did.
+   */
   branch?: string;
   /**
    * The name of the Revyl web app Verify finds or creates for url when there is no appId, such as 'Checkout previews':
@@ -35,8 +41,15 @@ export interface WebTargetConfig {
 }
 
 export interface MobileAppConfig {
-  /** A Revyl app; the session installs its newest build. */
+  /** A Revyl app; the session installs its branch's default build: its latest, or the one you pinned. */
   appId?: string;
+  /**
+   * With appId: the branch whose default build to install, your Git branch or a name you chose for a line of builds.
+   * open() fails when it has no build. Left out, Verify uses your checkout's Git branch, or the app's default branch
+   * outside Git; a Git branch with no build yet falls back to the default branch's default build, and Verify logs that it
+   * did.
+   */
+  branch?: string;
   /** An exact Revyl build to install. */
   buildId?: string;
   /** A downloadable .apk, .app.zip or .ipa to install. */
@@ -64,6 +77,11 @@ export interface ComputerTargetConfig {
    * iOS and Web sessions opened inside it use that model too. Comes with paid Revyl plans; see docs/computers.md.
    */
   inference?: boolean;
+  /**
+   * Mac only: the branch the session profile's setup reads from Git. Left out, Verify uses your checkout's Git branch.
+   * Needs a session profile.
+   */
+  branch?: string;
 }
 
 export type TargetConfig = WebTargetConfig | MobileTargetConfig | ComputerTargetConfig;
@@ -205,14 +223,16 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
   }
   const startTimeout = integer(target.startTimeout, `${path}.startTimeout`, 10_000, 1_800_000, 600_000, fail);
   if (platform === 'mac' || platform === 'linux') {
-    rejectUnknownKeys(target, ['platform', 'startTimeout', 'timeoutMs', 'inference'], path, fail, platform);
+    rejectUnknownKeys(target, platform === 'mac' ? ['platform', 'startTimeout', 'timeoutMs', 'inference', 'branch'] : ['platform', 'startTimeout', 'timeoutMs', 'inference'], path, fail, platform);
     if (target.inference !== undefined && typeof target.inference !== 'boolean') fail(`${path}.inference`, 'must be true or false.');
     if (target.inference === true && platform === 'linux') fail(`${path}.inference`, "is for Mac computers only; use { platform: 'mac', inference: true }.");
+    optionalString(target.branch, `${path}.branch`, 255, fail);
     const inference = target.inference === true ? { inference: true } : {};
-    if (target.timeoutMs === undefined) return { name, startTimeout, platform, ...inference };
+    const branch = target.branch !== undefined ? { branch: target.branch as string } : {};
+    if (target.timeoutMs === undefined) return { name, startTimeout, platform, ...inference, ...branch };
     const timeoutMs = target.timeoutMs;
     if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 60_000 || timeoutMs % 1_000 !== 0) fail(`${path}.timeoutMs`, 'must be whole seconds in milliseconds, at least 60000; Revyl sets the maximum.');
-    return { name, startTimeout, platform, timeoutMs, ...inference };
+    return { name, startTimeout, platform, timeoutMs, ...inference, ...branch };
   }
   const common = {
     name,
@@ -256,8 +276,8 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
   if (platform === 'web') {
     rejectUnknownKeys(app, ['url', 'appId', 'buildId', 'branch', 'name'], `${path}.app`, fail, 'web app');
     if (app.appId === undefined) {
-      const pinned = app.buildId !== undefined ? 'buildId' : app.branch !== undefined ? 'branch' : undefined;
-      if (pinned) fail(`${path}.app.${pinned}`, `needs appId, the Revyl web app the ${pinned === 'buildId' ? 'build' : 'branch'} belongs to: pass app: { appId: '<Revyl web app id>', ${pinned}: ... }, or app: { url } alone to open a URL.`);
+      if (app.buildId !== undefined) fail(`${path}.app.buildId`, "needs appId, the Revyl web app the build belongs to: pass app: { appId: '<Revyl web app id>', buildId: ... }, or app: { url } alone to open a URL.");
+      if (app.url === undefined && app.branch !== undefined) fail(`${path}.app.branch`, "needs url or appId: pass app: { url, branch } to register the URL on the branch, or app: { appId: '<Revyl web app id>', branch } to open the branch's default build.");
       if (app.url === undefined) fail(`${path}.app`, `is missing url: ${WEB_APP_RULE}`);
     }
     uuid(app.appId, `${path}.app.appId`, false, fail);
@@ -320,10 +340,14 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
     };
   }
 
-  rejectUnknownKeys(app, ['appId', 'buildId', 'artifactUrl', 'bundleId'], `${path}.app`, fail, 'mobile app');
+  rejectUnknownKeys(app, ['appId', 'buildId', 'artifactUrl', 'bundleId', 'branch'], `${path}.app`, fail, 'mobile app');
   uuid(app.appId, `${path}.app.appId`, false, fail);
   uuid(app.buildId, `${path}.app.buildId`, false, fail);
   optionalString(app.bundleId, `${path}.app.bundleId`, 255, fail);
+  optionalString(app.branch, `${path}.app.branch`, 255, fail);
+  if (app.branch !== undefined && (app.appId === undefined || app.buildId !== undefined || app.artifactUrl !== undefined || app.bundleId !== undefined)) {
+    fail(`${path}.app.branch`, "picks the build of app.appId: pass app: { appId: '<Revyl app id>', branch }. With buildId, artifactUrl or bundleId there is no build to pick.");
+  }
   if (app.artifactUrl !== undefined && (typeof app.artifactUrl !== 'string' || !/^https:\/\//.test(app.artifactUrl))) {
     fail(`${path}.app.artifactUrl`, 'must be an HTTPS URL.');
   }
@@ -350,6 +374,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
       ...(app.buildId !== undefined ? { buildId: app.buildId as string } : {}),
       ...(app.artifactUrl !== undefined ? { artifactUrl: app.artifactUrl as string } : {}),
       ...(app.bundleId !== undefined ? { bundleId: app.bundleId as string } : {}),
+      ...(app.branch !== undefined ? { branch: app.branch as string } : {}),
     },
     ...(device ? { device } : {}),
     ...inference,
@@ -396,7 +421,6 @@ const OTHER_PLATFORM_OPTIONS: Record<string, Record<string, string>> = {
   'hosted app': Object.fromEntries(['url', 'branch', 'artifactUrl', 'name'].map((key) => [key, `${key} isn't available inside a computer yet; pass app: { appId, buildId } of an existing Revyl build, or for iOS app: { bundleId } of an app already on the simulator`])),
   'mobile app': {
     url: 'url applies only to web apps; on iOS and Android, open a link with session.openUrl(url) after open()',
-    branch: 'branch applies only to web apps; pin an iOS or Android build with buildId',
     name: 'name applies only to web apps, to name the Revyl web app Verify creates for url; on iOS and Android, pass appId of an existing Revyl app',
   },
 };

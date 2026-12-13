@@ -60,6 +60,7 @@ RefusalReason = Literal[
     "repository_connection_missing",
     "project_not_found",
     "repository_unavailable",
+    "repository_branch_not_found",
     "lifetime_unsupported",
     "upgrade_required",
     "no_focused_input",
@@ -657,7 +658,7 @@ class Client:
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json",
-            "User-Agent": "revyl-verify/0.7.4 python",
+            "User-Agent": "revyl-verify/0.8.0 python",
             "X-Revyl-Client": "verify",
         }
         if worker:

@@ -5,7 +5,6 @@ import { VERSION } from '../version.js';
 import { profileRefusalError, type SessionProfilePlan } from '../session-profile.js';
 import type {
   AppResponse,
-  BuildPage,
   BuildResponse,
   DeviceSessionDetail,
   DeviceSessionStopResponse,
@@ -88,11 +87,12 @@ export class RevylClient {
     return parseJson<T>(response, `${method} ${path}`);
   }
 
-  async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan): Promise<StartDeviceResponse> {
+  /** Starts a device session. buildRefusal explains a refusal of the build Revyl was asked to pick, before the generic errors. */
+  async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan, buildRefusal?: (response: RawResponse) => VerifyError | undefined): Promise<StartDeviceResponse> {
     const path = '/api/v1/execution/start_device';
     const response = await this.send('POST', path, { body: request, retry: false, timeoutMs: 120_000, signal });
     if (response.status < 200 || response.status >= 300) {
-      throw (profile && profileRefusalError(response, profile, request.platform)) || (request.platform !== 'web' && mobileStartRefusal(response)) || apiError('POST', path, response);
+      throw (profile && profileRefusalError(response, profile, request.platform)) || buildRefusal?.(response) || (request.platform !== 'web' && mobileStartRefusal(response)) || apiError('POST', path, response);
     }
     return parseJson<StartDeviceResponse>(response, `POST ${path}`);
   }
@@ -148,27 +148,13 @@ export class RevylClient {
     throw apiError('POST', path, response);
   }
 
+  /** Registers the URL as a web build on the named branch, else the detected Git branch, else the app's default branch. */
   registerWebUrlBuild(
     appId: string,
-    request: { url: string; branch_name?: string },
+    request: { url: string; branch_name?: string; git_branch_name?: string },
     signal?: AbortSignal,
   ): Promise<BuildResponse> {
     return this.json('POST', `/api/v1/apps/${encodeURIComponent(appId)}/builds/external`, { body: request, retry: true, signal });
-  }
-
-  async latestWebBuild(appId: string, branch: { branchId?: string; branchName?: string }, signal?: AbortSignal): Promise<BuildResponse | undefined> {
-    const page = await this.json<BuildPage>('GET', `/api/v1/apps/${encodeURIComponent(appId)}/builds`, {
-      query: {
-        artifact_kinds: ['web_external', 'web_bundle'],
-        branch_id: branch.branchId,
-        branch_name: branch.branchName,
-        include_jobs: 'false',
-        page: '1',
-        page_size: '1',
-      },
-      signal,
-    });
-    return page.items[0];
   }
 
   whoAmI(signal?: AbortSignal): Promise<WhoAmI> {
