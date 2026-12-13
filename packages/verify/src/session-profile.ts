@@ -273,15 +273,8 @@ export async function detectGitMetadata(directory: string): Promise<BuildGitMeta
   if (!head.ok || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commit)) return undefined;
   const origin = await runGit(directory, deadline, ['remote', 'get-url', 'origin']);
   let remote = origin.ok ? origin.stdout.toString('utf8').trim() : '';
-  if (/^https?:/i.test(remote)) {
-    try {
-      const url = new URL(remote);
-      url.username = '';
-      url.password = '';
-      remote = url.toString();
-    } catch {
-      remote = '';
-    }
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(remote)) {
+    remote = remote.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/, '$1').split(/[?#]/, 1)[0] ?? '';
   }
   return { commit, ...(remote ? { remote } : {}) };
 }

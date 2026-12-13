@@ -8,7 +8,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
+from urllib.parse import unquote_to_bytes
 
 _TIMEOUT_SECONDS = 5.0
 _OUTPUT_LIMIT = 64 * 1024
@@ -103,12 +103,9 @@ def detect_git_metadata(project_root: str) -> dict[str, str] | None:
     metadata = {"commit": commit}
     origin, ok = _run_git(project_root, deadline, "remote", "get-url", "origin")
     remote = _trim_space(origin) if ok else ""
-    if re.match(r"https?:", remote, re.IGNORECASE):
-        try:
-            parts = urlsplit(remote)
-            remote = urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[-1]))
-        except ValueError:
-            remote = ""
+    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", remote):
+        remote = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@", r"\1", remote)
+        remote = re.split(r"[?#]", remote, maxsplit=1)[0]
     if remote:
         metadata["remote"] = remote
     return metadata
