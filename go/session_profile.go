@@ -412,6 +412,36 @@ func gitBranch(directory string) string {
 	return name
 }
 
+// repositoryDefaultBranch is the repository's default branch as CI or the checkout in directory reports it, for an app with no
+// connected repository to adopt: GitHub Actions' event repository.default_branch, GitLab's CI_DEFAULT_BRANCH or Buildkite's
+// BUILDKITE_PIPELINE_DEFAULT_BRANCH, else the checkout's origin/HEAD. Empty when none names one. The Git call gets the same
+// 5-second budget as gitBranch, and any failure means no answer.
+func repositoryDefaultBranch(directory string) string {
+	var fromCI []string
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		name, _ := readBranchEvent(os.Getenv("GITHUB_EVENT_PATH")).Repository.DefaultBranch.(string)
+		fromCI = append(fromCI, name)
+	}
+	if os.Getenv("GITLAB_CI") == "true" {
+		fromCI = append(fromCI, os.Getenv("CI_DEFAULT_BRANCH"))
+	}
+	if os.Getenv("BUILDKITE") == "true" {
+		fromCI = append(fromCI, os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH"))
+	}
+	for _, name := range fromCI {
+		if name = strings.TrimSpace(name); name != "" {
+			return name
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
+	defer cancel()
+	head, ok := runDetectionGit(ctx, directory, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	if !ok {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(head), "origin/")
+}
+
 type gitCheckout struct {
 	branch, head, repository string
 	parents                  []string
@@ -482,7 +512,8 @@ type githubBranchEvent struct {
 	Ref        string `json:"ref"`
 	After      string `json:"after"`
 	Repository struct {
-		FullName string `json:"full_name"`
+		FullName      string `json:"full_name"`
+		DefaultBranch any    `json:"default_branch"`
 	} `json:"repository"`
 	PullRequest struct {
 		Number int `json:"number"`

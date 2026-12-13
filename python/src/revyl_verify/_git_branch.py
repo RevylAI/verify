@@ -85,6 +85,30 @@ def detect_git_branch(project_root: str) -> str | None:
     return name or None
 
 
+def detect_repository_default_branch(project_root: str) -> str | None:
+    """The repository's default branch as CI or the checkout reports it, for an app with no
+    connected repository to adopt: GitHub Actions' event repository.default_branch, GitLab's
+    CI_DEFAULT_BRANCH or Buildkite's BUILDKITE_PIPELINE_DEFAULT_BRANCH, else the checkout's
+    origin/HEAD. None when none names one. The Git call gets the same 5-second budget as
+    detect_git_branch, and any failure means no answer."""
+    from_ci = (
+        _text(_read_branch_event(_env("GITHUB_EVENT_PATH")), "repository", "default_branch")
+        if _env("GITHUB_ACTIONS") == "true"
+        else "",
+        _env("CI_DEFAULT_BRANCH") if _env("GITLAB_CI") == "true" else "",
+        _env("BUILDKITE_PIPELINE_DEFAULT_BRANCH") if _env("BUILDKITE") == "true" else "",
+    )
+    for name in from_ci:
+        if _trim_space(name):
+            return _trim_space(name)
+    deadline = time.monotonic() + _TIMEOUT_SECONDS
+    head, ok = _run_git(
+        project_root, deadline, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"
+    )
+    name = _trim_space(head).removeprefix("origin/") if ok else ""
+    return name or None
+
+
 def _env(name: str) -> str:
     return os.environ.get(name, "")
 

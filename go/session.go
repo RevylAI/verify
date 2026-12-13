@@ -152,6 +152,7 @@ func Open(ctx context.Context, target Target, options ...OpenOption) (*Session, 
 	}
 	cwd, _ := os.Getwd()
 	findBranch := findSessionBranch(target.Branch, cwd)
+	findRepositoryDefaultBranch := func() string { return repositoryDefaultBranch(checkoutDirectory(cwd)) }
 	profile, err := planSessionProfile(opt.Profile, target.Platform, cwd, findBranch)
 	if err != nil {
 		return nil, err
@@ -166,19 +167,19 @@ func Open(ctx context.Context, target Target, options ...OpenOption) (*Session, 
 	if err != nil {
 		return nil, err
 	}
-	s, err := openStart(ctx, c, viewer, target, opt, agent, profile, findBranch)
+	s, err := openStart(ctx, c, viewer, target, opt, agent, profile, findBranch, findRepositoryDefaultBranch)
 	if err == nil || profile == nil || !profile.implicit || !isLegacyProfileRefusal(err) {
 		return s, err
 	}
 	if opt.Log != nil {
 		opt.Log("Skipping default session profile " + profile.name + ": Revyl doesn't run session profiles for API starts yet. Pass Profile: \"none\" to silence this.")
 	}
-	return openStart(ctx, c, viewer, target, opt, agent, nil, findBranch)
+	return openStart(ctx, c, viewer, target, opt, agent, nil, findBranch, findRepositoryDefaultBranch)
 }
 
 // openStart starts one session within the target's start timeout. Each call generates new session IDs. Without a BuildID,
-// Revyl picks the build of AppID on findBranch's branch.
-func openStart(callerCtx context.Context, c *client, viewer string, target Target, opt OpenOptions, agent *agent, profile *sessionProfilePlan, findBranch func() *sessionBranch) (*Session, error) {
+// Revyl picks the build of AppID on findBranch's branch. A URL registers with findRepositoryDefaultBranch's answer.
+func openStart(callerCtx context.Context, c *client, viewer string, target Target, opt OpenOptions, agent *agent, profile *sessionProfilePlan, findBranch func() *sessionBranch, findRepositoryDefaultBranch func() string) (*Session, error) {
 	ctx, cancel := context.WithTimeout(callerCtx, target.StartTimeout)
 	defer cancel()
 	if target.Platform.computer() {
@@ -197,7 +198,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		if build == "" {
 			branch = findBranch()
 			if target.URL != "" {
-				if build, err = c.registerWebURLBuild(ctx, appID, target.URL, branch); err != nil {
+				if build, err = c.registerWebURLBuild(ctx, appID, target.URL, branch, findRepositoryDefaultBranch()); err != nil {
 					return nil, err
 				}
 			}
@@ -473,10 +474,13 @@ func lowerHost(host string) string {
 }
 
 // registerWebURLBuild registers the URL as a web build of the app on the named branch, else the detected Git branch, else the
-// app's default branch.
-func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, branch *sessionBranch) (string, error) {
+// app's default branch, with the repository's default branch for an app with no connected repository to adopt.
+func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, branch *sessionBranch, repositoryDefault string) (string, error) {
 	body := map[string]any{"url": rawURL}
 	branch.addToRegistration(body)
+	if repositoryDefault != "" {
+		body["repository_default_branch"] = repositoryDefault
+	}
 	var build struct {
 		ID string `json:"id"`
 	}

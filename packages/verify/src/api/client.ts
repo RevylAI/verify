@@ -151,7 +151,7 @@ export class RevylClient {
   /** Registers the URL as a web build on the named branch, else the detected Git branch, else the app's default branch. */
   registerWebUrlBuild(
     appId: string,
-    request: { url: string } & Pick<StartDeviceRequest, 'branch' | 'branch_source'>,
+    request: { url: string; repository_default_branch?: string } & Pick<StartDeviceRequest, 'branch' | 'branch_source'>,
     signal?: AbortSignal,
   ): Promise<BuildResponse> {
     return this.json('POST', `/api/v1/apps/${encodeURIComponent(appId)}/builds/external`, { body: request, retry: true, signal });

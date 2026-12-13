@@ -5,6 +5,7 @@
 Released together with Python 0.8.1 and Go v0.9.1: the three are the same release, with the same features.
 
 - A web `url` registers its build with `branch` and `branch_source`, as starts send the branch, instead of the older `branch_name` or `git_branch_name`.
+- A web `url` registration also sends `repository_default_branch`, your repository's default branch, so a Revyl app with no connected repository can adopt it while the app's default branch has no builds. Verify reads it from the GitHub Actions event, GitLab's `CI_DEFAULT_BRANCH` or Buildkite's `BUILDKITE_PIPELINE_DEFAULT_BRANCH`, else your checkout's `origin/HEAD`, and leaves it out when none names one.
 
 ## 0.10.0 (unreleased)
 

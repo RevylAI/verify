@@ -291,6 +291,7 @@ class Session:
         profile: SessionProfilePlan | None = None,
         computer_inference: bool = False,
         find_branch: Callable[[], SessionBranch | None] | None = None,
+        find_repository_default_branch: Callable[[], str | None] | None = None,
     ) -> Session:
         cancellation = cancellation or Cancellation()
         deadline = Deadline(target.start_timeout, cancellation)
@@ -328,7 +329,14 @@ class Session:
             if target.build_id is None and find_branch is not None:
                 branch = find_branch()
             build_id = target.build_id or (
-                _register_web_url_build(client, app_id, target.url, branch, deadline)
+                _register_web_url_build(
+                    client,
+                    app_id,
+                    target.url,
+                    branch,
+                    find_repository_default_branch() if find_repository_default_branch else None,
+                    deadline,
+                )
                 if target.url
                 else None
             )
@@ -1972,14 +1980,23 @@ def _registration_branch_fields(branch: SessionBranch | None) -> dict[str, Json]
 
 
 def _register_web_url_build(
-    client: Client, app_id: str, url: str, branch: SessionBranch | None, deadline: Deadline
+    client: Client,
+    app_id: str,
+    url: str,
+    branch: SessionBranch | None,
+    repository_default_branch: str | None,
+    deadline: Deadline,
 ) -> str:
     """Registers the URL as a web build on the named branch, else the detected Git branch, else
-    the app's default branch."""
+    the app's default branch, with the repository's default branch for an app with no connected
+    repository to adopt."""
+    body: dict[str, Json] = {"url": url, **_registration_branch_fields(branch)}
+    if repository_default_branch:
+        body["repository_default_branch"] = repository_default_branch
     build = client.json(
         "POST",
         "/api/v1/apps/" + quote(app_id, safe="") + "/builds/external",
-        {"url": url, **_registration_branch_fields(branch)},
+        body,
         deadline=deadline,
         retry=True,
     )

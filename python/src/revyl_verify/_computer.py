@@ -535,9 +535,11 @@ class ComputerSession(Session):
         profile: SessionProfilePlan | None = None,
         computer_inference: bool = False,
         find_branch: Callable[[], SessionBranch | None] | None = None,
+        find_repository_default_branch: Callable[[], str | None] | None = None,
     ) -> ComputerSession:
         """Starts the computer. A Mac's branch reaches Revyl through the profile plan, so
-        find_branch is unused here."""
+        find_branch is unused here, and so is find_repository_default_branch: a computer
+        registers no URL build."""
         if (
             target.platform not in {"mac", "linux"}
             or computer_session_id is not None

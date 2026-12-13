@@ -272,6 +272,8 @@ export interface SessionOptions {
   profile?: SessionProfilePlan;
   /** The branch the target names, or the Git branch detected once for this open(); Revyl picks the build from it. */
   findBranch?: () => Promise<SessionBranch | undefined>;
+  /** The repository's default branch as CI or the checkout reports it, sent with a URL registration. */
+  findRepositoryDefaultBranch?: () => Promise<string | undefined>;
 }
 
 export interface HostingParent {
@@ -330,7 +332,7 @@ export class DeviceSession implements Session {
     if (target.platform === 'web') {
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
       const branch = target.app.buildId ? undefined : await options.findBranch?.();
-      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch) : undefined);
+      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch, await options.findRepositoryDefaultBranch?.()) : undefined);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
@@ -1369,8 +1371,13 @@ function registrationBranchFields(branch: SessionBranch | undefined): Pick<Start
   return { branch: branch.name, branch_source: branch.detected ? 'git_branch' : 'explicit_branch' };
 }
 
-async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined): Promise<string> {
-  const build = await client.registerWebUrlBuild(appId, { url, ...registrationBranchFields(branch) });
+/** Registers the URL's build, with the repository's default branch for an app with no connected repository to adopt. */
+async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined, repositoryDefaultBranch: string | undefined): Promise<string> {
+  const build = await client.registerWebUrlBuild(appId, {
+    url,
+    ...registrationBranchFields(branch),
+    ...(repositoryDefaultBranch ? { repository_default_branch: repositoryDefaultBranch } : {}),
+  });
   if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
   return build.id;
 }

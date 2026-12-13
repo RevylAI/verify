@@ -179,8 +179,10 @@ def open(
     profile: str | None = None,
     _cancellation: Cancellation | None = None,
 ) -> Session:
+    from ._git_branch import detect_repository_default_branch
     from ._session_profile import (
         SessionProfilePlan,
+        checkout_directory,
         find_session_branch,
         is_legacy_profile_refusal,
         plan_session_profile,
@@ -197,8 +199,13 @@ def open(
             "NOT_AVAILABLE_ON_PLATFORM",
             "Your own model runs steps on browsers and devices, not on computers.",
         )
-    find_branch = find_session_branch(target.branch, os.getcwd())
-    plan = plan_session_profile(profile, target.platform, os.getcwd(), find_branch)
+    cwd = os.getcwd()
+    find_branch = find_session_branch(target.branch, cwd)
+
+    def find_repository_default_branch() -> str | None:
+        return detect_repository_default_branch(checkout_directory(cwd))
+
+    plan = plan_session_profile(profile, target.platform, cwd, find_branch)
     if target.platform == "mac" and target.branch is not None and plan is None:
         raise VerifyError(
             "INVALID_ARGUMENT",
@@ -222,6 +229,7 @@ def open(
             _cancellation,
             profile=plan,
             find_branch=find_branch,
+            find_repository_default_branch=find_repository_default_branch,
         )
 
     try:

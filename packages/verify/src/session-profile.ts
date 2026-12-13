@@ -264,6 +264,26 @@ export async function detectGitBranch(directory: string): Promise<string | undef
   return detected?.name || undefined;
 }
 
+/**
+ * The repository's default branch as CI or the checkout reports it, for an app with no connected repository to adopt:
+ * GitHub Actions' event repository.default_branch, GitLab's CI_DEFAULT_BRANCH or Buildkite's
+ * BUILDKITE_PIPELINE_DEFAULT_BRANCH, else the checkout's origin/HEAD. Undefined when none names one. The Git call gets the
+ * same 5-second budget as detectGitBranch, and any failure means no answer.
+ */
+export async function detectRepositoryDefaultBranch(directory: string): Promise<string | undefined> {
+  const fromCI = [
+    env('GITHUB_ACTIONS') === 'true' ? readBranchEvent(env('GITHUB_EVENT_PATH')).repositoryDefaultBranch : '',
+    env('GITLAB_CI') === 'true' ? env('CI_DEFAULT_BRANCH') : '',
+    env('BUILDKITE') === 'true' ? env('BUILDKITE_PIPELINE_DEFAULT_BRANCH') : '',
+  ]
+    .map((name) => name.trim())
+    .find(Boolean);
+  if (fromCI) return fromCI;
+  const head = await runGit(directory, Date.now() + GIT_TIMEOUT_MS, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+  const name = head.ok ? head.stdout.toString('utf8').trim().replace(/^origin\//, '') : '';
+  return name || undefined;
+}
+
 interface Checkout {
   branch: string;
   head: string;
@@ -403,6 +423,7 @@ function branchCandidate(name: string): { name: string } | undefined {
 
 interface BranchEvent {
   pullRequest: { headRef: string; headSha: string; headRepository: string; baseRepository: string };
+  repositoryDefaultBranch: string;
 }
 
 const EVENT_SHAPE = {
@@ -414,9 +435,12 @@ const EVENT_SHAPE = {
 } as const;
 type EventShape = 'int' | 'string' | { readonly [key: string]: EventShape };
 
-/** The GitHub event, or an empty one when it's missing, over 1 MiB, or any field it reads has the wrong JSON type. */
+/**
+ * The GitHub event, or an empty one when it's missing, over 1 MiB, or any field branch detection reads has the wrong JSON
+ * type. A repository.default_branch that isn't a string reads as ''.
+ */
 function readBranchEvent(path: string): BranchEvent {
-  const empty: BranchEvent = { pullRequest: { headRef: '', headSha: '', headRepository: '', baseRepository: '' } };
+  const empty: BranchEvent = { pullRequest: { headRef: '', headSha: '', headRepository: '', baseRepository: '' }, repositoryDefaultBranch: '' };
   let event: unknown;
   try {
     const info = statSync(path);
@@ -446,6 +470,7 @@ function readBranchEvent(path: string): BranchEvent {
       headRepository: text('pull_request', 'head', 'repo', 'full_name'),
       baseRepository: text('pull_request', 'base', 'repo', 'full_name'),
     },
+    repositoryDefaultBranch: text('repository', 'default_branch'),
   };
 }
 
