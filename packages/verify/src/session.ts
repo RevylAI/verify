@@ -332,7 +332,7 @@ export class DeviceSession implements Session {
     if (target.platform === 'web') {
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
       const branch = target.app.buildId ? undefined : await options.findBranch?.();
-      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch, await options.findRepositoryDefaultBranch?.()) : undefined);
+      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch, await options.findRepositoryDefaultBranch?.(), options.log) : undefined);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
@@ -1372,13 +1372,16 @@ function registrationBranchFields(branch: SessionBranch | undefined): Pick<Start
 }
 
 /** Registers the URL's build, with the repository's default branch for an app with no connected repository to adopt. */
-async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined, repositoryDefaultBranch: string | undefined): Promise<string> {
+async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined, repositoryDefaultBranch: string | undefined, log: SessionOptions['log']): Promise<string> {
   const build = await client.registerWebUrlBuild(appId, {
     url,
     ...registrationBranchFields(branch),
     ...(repositoryDefaultBranch ? { repository_default_branch: repositoryDefaultBranch } : {}),
   });
   if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
+  if (build.branch_source === 'open_review' && build.branch_name && Number.isSafeInteger(build.review_number) && (build.review_number ?? 0) > 0) {
+    log?.(`web: Build registered on ${build.branch_name}, the open PR/MR ${build.review_number} for this commit.`);
+  }
   return build.id;
 }
 

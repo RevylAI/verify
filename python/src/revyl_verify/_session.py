@@ -336,6 +336,7 @@ class Session:
                     branch,
                     find_repository_default_branch() if find_repository_default_branch else None,
                     deadline,
+                    log,
                 )
                 if target.url
                 else None
@@ -1986,6 +1987,7 @@ def _register_web_url_build(
     branch: SessionBranch | None,
     repository_default_branch: str | None,
     deadline: Deadline,
+    log: Callable[[str], None] | None,
 ) -> str:
     """Registers the URL as a web build on the named branch, else the detected Git branch, else
     the app's default branch, with the repository's default branch for an app with no connected
@@ -2003,6 +2005,23 @@ def _register_web_url_build(
     build_id = build.get("id")
     if not isinstance(build_id, str) or not build_id:
         raise VerifyError("API_ERROR", "Revyl registered the app URL without a build id.")
+    branch_name, review_number = build.get("branch_name"), build.get("review_number")
+    if (
+        log is not None
+        and build.get("branch_source") == "open_review"
+        and isinstance(branch_name, str)
+        and branch_name
+        and isinstance(review_number, int)
+        and not isinstance(review_number, bool)
+        and review_number > 0
+    ):
+        try:
+            log(
+                f"web: Build registered on {branch_name}, "
+                f"the open PR/MR {review_number} for this commit."
+            )
+        except Exception:
+            pass
     return build_id
 
 
