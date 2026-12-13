@@ -14,7 +14,13 @@ _TIMEOUT_SECONDS = 5.0
 _OUTPUT_LIMIT = 64 * 1024
 _NAME_LIMIT = 4096
 _EVENT_LIMIT = 1024 * 1024
-_NONE, _LOCAL, _GITHUB, _BUILDKITE = "none", "local_git", "github_actions", "buildkite"
+_NONE, _LOCAL, _GITHUB, _GITLAB, _BUILDKITE = (
+    "none",
+    "local_git",
+    "github_actions",
+    "gitlab_ci",
+    "buildkite",
+)
 _DROPPED_ENV = {
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -159,6 +165,8 @@ def _candidate(name: str, origin: str) -> tuple[str, str]:
 def _detect_ci_branch(checkout: _Checkout | None) -> tuple[str, str]:
     if _env("GITHUB_ACTIONS") == "true":
         return _detect_github_branch(checkout)
+    if _env("GITLAB_CI") == "true":
+        return _detect_gitlab_branch(checkout)
     if _env("BUILDKITE") == "true":
         return _detect_buildkite_branch(checkout)
     return "", _NONE
@@ -221,6 +229,28 @@ def _detect_github_branch(checkout: _Checkout | None) -> tuple[str, str]:
     ):
         return absent
     return _candidate(ref[len("refs/heads/") :], _GITHUB)
+
+
+def _detect_gitlab_branch(checkout: _Checkout | None) -> tuple[str, str]:
+    if (
+        checkout is None
+        or checkout.branch
+        or _env("CI_COMMIT_TAG")
+        or not _same_commit(checkout.head, _env("CI_COMMIT_SHA"))
+    ):
+        return "", _NONE
+    if _env("CI_MERGE_REQUEST_IID"):
+        source_project = _env("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH")
+        target_project = _env("CI_MERGE_REQUEST_PROJECT_PATH")
+        fork = bool(source_project and target_project and source_project != target_project)
+        server_url = (_env("CI_SERVER_URL") or "https://gitlab.com").removesuffix("/")
+        return _pull_request_head_branch(
+            _env("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"),
+            f"{server_url}/{source_project}",
+            fork,
+            _GITLAB,
+        )
+    return _candidate(_env("CI_COMMIT_BRANCH"), _GITLAB)
 
 
 def _go_atoi(value: str) -> int:

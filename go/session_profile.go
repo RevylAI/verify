@@ -395,7 +395,7 @@ func findRepositoryScript(scriptsDir, name string, unavailable func(string) erro
 }
 
 // gitBranch is the branch the Revyl CLI's DetectGitBranch finds for a folder: the branch checked out there, or on GitHub
-// Actions and Buildkite the branch CI built when the checkout is that code. Empty when it finds none.
+// Actions, GitLab and Buildkite the branch CI built when the checkout is that code. Empty when it finds none.
 func gitBranch(directory string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
 	defer cancel()
@@ -472,6 +472,9 @@ func detectCIBranch(checkout *gitCheckout) (name string, found bool) {
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
 		return detectGitHubBranch(checkout)
 	}
+	if os.Getenv("GITLAB_CI") == "true" {
+		return detectGitLabBranch(checkout)
+	}
 	if os.Getenv("BUILDKITE") == "true" {
 		return detectBuildkiteBranch(checkout)
 	}
@@ -541,6 +544,25 @@ func detectGitHubBranch(checkout *gitCheckout) (string, bool) {
 		return "", false
 	}
 	name := branchCandidate(strings.TrimPrefix(ref, "refs/heads/"))
+	return name, name != ""
+}
+
+func detectGitLabBranch(checkout *gitCheckout) (string, bool) {
+	if checkout == nil || checkout.branch != "" || os.Getenv("CI_COMMIT_TAG") != "" || !sameCommit(checkout.head, os.Getenv("CI_COMMIT_SHA")) {
+		return "", false
+	}
+	if os.Getenv("CI_MERGE_REQUEST_IID") != "" {
+		sourceProject := os.Getenv("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH")
+		targetProject := os.Getenv("CI_MERGE_REQUEST_PROJECT_PATH")
+		fork := sourceProject != "" && targetProject != "" && sourceProject != targetProject
+		serverURL := os.Getenv("CI_SERVER_URL")
+		if serverURL == "" {
+			serverURL = "https://gitlab.com"
+		}
+		sourceRepository := strings.TrimSuffix(serverURL, "/") + "/" + sourceProject
+		return pullRequestHeadBranch(os.Getenv("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"), sourceRepository, fork)
+	}
+	name := branchCandidate(os.Getenv("CI_COMMIT_BRANCH"))
 	return name, name != ""
 }
 

@@ -248,8 +248,8 @@ function findRepositoryScript(scriptsDir: string, name: string, unavailable: (re
 
 /**
  * The Git branch the Revyl CLI would send from this checkout, ported from DetectGitBranch with a work directory in
- * revyl-cli/internal/buildselection/git_branch.go: GitHub Actions' or Buildkite's branch when the checkout is the code CI
- * built, otherwise the checked-out branch. Every Git call shares one 5-second budget.
+ * revyl-cli/internal/buildselection/git_branch.go: GitHub Actions', GitLab's or Buildkite's branch when the checkout is the
+ * code CI built, otherwise the checked-out branch. Every Git call shares one 5-second budget.
  */
 export async function detectGitBranch(directory: string): Promise<string | undefined> {
   const deadline = Date.now() + GIT_TIMEOUT_MS;
@@ -332,6 +332,7 @@ function syntheticGitHubBranch(branch: string): boolean {
 /** A detected branch: undefined when CI and the checkout name none; name '' when CI owns the answer but has no usable name. */
 function detectCIBranch(checkout: Checkout | undefined): { name: string } | undefined {
   if (env('GITHUB_ACTIONS') === 'true') return detectGitHubBranch(checkout);
+  if (env('GITLAB_CI') === 'true') return detectGitLabBranch(checkout);
   if (env('BUILDKITE') === 'true') return detectBuildkiteBranch(checkout);
   return undefined;
 }
@@ -359,6 +360,18 @@ function detectGitHubBranch(checkout: Checkout | undefined): { name: string } | 
   if (env('GITHUB_HEAD_REF') || env('GITHUB_REF_TYPE') === 'tag' || !ref.startsWith('refs/heads/')) return undefined;
   if (checkout && (checkout.repository !== repository || !sameCommit(checkout.head, env('GITHUB_SHA')))) return undefined;
   return branchCandidate(ref.slice('refs/heads/'.length));
+}
+
+function detectGitLabBranch(checkout: Checkout | undefined): { name: string } | undefined {
+  if (!checkout || checkout.branch || env('CI_COMMIT_TAG') || !sameCommit(checkout.head, env('CI_COMMIT_SHA'))) return undefined;
+  if (env('CI_MERGE_REQUEST_IID')) {
+    const sourceProject = env('CI_MERGE_REQUEST_SOURCE_PROJECT_PATH');
+    const targetProject = env('CI_MERGE_REQUEST_PROJECT_PATH');
+    const fork = sourceProject !== '' && targetProject !== '' && sourceProject !== targetProject;
+    const sourceRepository = `${(env('CI_SERVER_URL') || 'https://gitlab.com').replace(/\/$/, '')}/${sourceProject}`;
+    return pullRequestHeadBranch(env('CI_MERGE_REQUEST_SOURCE_BRANCH_NAME'), sourceRepository, fork);
+  }
+  return branchCandidate(env('CI_COMMIT_BRANCH'));
 }
 
 function detectBuildkiteBranch(checkout: Checkout | undefined): { name: string } | undefined {

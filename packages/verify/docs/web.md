@@ -46,7 +46,7 @@ npx @revyl/verify init --platform web --app-id <app-id> --url https://example.co
 
 `branch` is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
 
-- **Left out,** Verify uses your checkout's Git branch, found the way the Revyl CLI finds it; on GitHub Actions and Buildkite, the branch CI built. The URL's build lands on that branch, and `app: { appId }` opens that branch's default build. When the branch has no build yet, Revyl opens the app's default branch's default build instead, and Verify says so: `[verify] web: No build on feature/cart yet: using main's build 2026.12.12.` Outside Git, Verify uses the app's default branch.
+- **Left out,** Verify uses your checkout's Git branch, found the way the Revyl CLI finds it; on GitHub Actions, GitLab CI and Buildkite, the branch CI built. The URL's build lands on that branch, and `app: { appId }` opens that branch's default build. When the branch has no build yet, Revyl opens the app's default branch's default build instead, and Verify says so: `[verify] web: No build on feature/cart yet: using main's build 2026.12.12.` Outside Git, Verify uses the app's default branch.
 - **Named,** as in `app: { url, branch: 'checkout-redesign' }`, the URL's build lands on that branch, even when Git has no such branch. `app: { appId, branch }` opens that branch's default build, and when it has none, `open()` throws `NOT_FOUND` and starts no session rather than opening another branch's build.
 
 ## Signing in
