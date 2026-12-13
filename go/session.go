@@ -481,6 +481,10 @@ func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, 
 	if repositoryDefault != "" {
 		body["repository_default_branch"] = repositoryDefault
 	}
+	cwd, _ := os.Getwd()
+	if git := gitMetadata(checkoutDirectory(cwd)); git != nil {
+		body["metadata"] = map[string]any{"git": git}
+	}
 	var build struct {
 		ID           string `json:"id"`
 		BranchName   string `json:"branch_name"`

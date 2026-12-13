@@ -28,7 +28,7 @@ import type {
   WorkerHealth,
 } from './api/types.js';
 import { trackSession, untrackSession } from './cleanup.js';
-import { missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionBranch, type SessionProfilePlan } from './session-profile.js';
+import { checkoutDirectory, detectGitMetadata, missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionBranch, type SessionProfilePlan } from './session-profile.js';
 import type { HostedTargetConfig, ResolvedDeviceTarget } from './config.js';
 import { VerifyError, errorMessage, isVerifyError } from './errors.js';
 import { screenFingerprint } from './screen-readiness.js';
@@ -1373,10 +1373,12 @@ function registrationBranchFields(branch: SessionBranch | undefined): Pick<Start
 
 /** Registers the URL's build, with the repository's default branch for an app with no connected repository to adopt. */
 async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined, repositoryDefaultBranch: string | undefined, log: SessionOptions['log']): Promise<string> {
+  const git = await detectGitMetadata(checkoutDirectory(process.cwd()));
   const build = await client.registerWebUrlBuild(appId, {
     url,
     ...registrationBranchFields(branch),
     ...(repositoryDefaultBranch ? { repository_default_branch: repositoryDefaultBranch } : {}),
+    ...(git ? { metadata: { git } } : {}),
   });
   if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
   if (build.branch_source === 'open_review' && build.branch_name && Number.isSafeInteger(build.review_number) && (build.review_number ?? 0) > 0) {

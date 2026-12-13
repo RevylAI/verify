@@ -120,6 +120,11 @@ export interface AppResponse {
   platform?: string | null;
 }
 
+export interface BuildGitMetadata {
+  commit: string;
+  remote?: string;
+}
+
 export interface BuildResponse {
   id?: string | null;
   app_id?: string | null;

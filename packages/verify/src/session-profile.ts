@@ -4,7 +4,7 @@ import { dirname, join, posix, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parse as parseYaml } from 'yaml';
 import type { RawResponse } from './api/client.js';
-import type { Platform } from './api/types.js';
+import type { BuildGitMetadata, Platform } from './api/types.js';
 import { VerifyError, isVerifyError, type RefusalReason } from './errors.js';
 
 /** How a session profile run ended, as Revyl reports it. */
@@ -282,6 +282,28 @@ export async function detectRepositoryDefaultBranch(directory: string): Promise<
   const head = await runGit(directory, Date.now() + GIT_TIMEOUT_MS, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
   const name = head.ok ? head.stdout.toString('utf8').trim().replace(/^origin\//, '') : '';
   return name || undefined;
+}
+
+export async function detectGitMetadata(directory: string): Promise<BuildGitMetadata | undefined> {
+  const deadline = Date.now() + GIT_TIMEOUT_MS;
+  const inside = await runGit(directory, deadline, ['rev-parse', '--is-inside-work-tree']);
+  if (!inside.ok || inside.stdout.toString('utf8').trim() !== 'true') return undefined;
+  const head = await runGit(directory, deadline, ['rev-parse', '--verify', 'HEAD']);
+  const commit = head.stdout.toString('utf8').trim();
+  if (!head.ok || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commit)) return undefined;
+  const origin = await runGit(directory, deadline, ['remote', 'get-url', 'origin']);
+  let remote = origin.ok ? origin.stdout.toString('utf8').trim() : '';
+  if (/^https?:/i.test(remote)) {
+    try {
+      const url = new URL(remote);
+      url.username = '';
+      url.password = '';
+      remote = url.toString();
+    } catch {
+      remote = '';
+    }
+  }
+  return { commit, ...(remote ? { remote } : {}) };
 }
 
 interface Checkout {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import os
 import re
 import threading
 import time
@@ -45,6 +46,7 @@ from ._agent import (
     run_local_step,
 )
 from ._cleanup import track, untrack
+from ._git_branch import detect_git_metadata
 from ._models import (
     UUID_PATTERN,
     CDPEndpoint,
@@ -67,6 +69,7 @@ from ._session_profile import (
     ReportedSessionProfile,
     SessionBranch,
     SessionProfilePlan,
+    checkout_directory,
     missing_branch_notice,
     profile_failed_error,
     profile_not_reported_error,
@@ -1995,6 +1998,9 @@ def _register_web_url_build(
     body: dict[str, Json] = {"url": url, **_registration_branch_fields(branch)}
     if repository_default_branch:
         body["repository_default_branch"] = repository_default_branch
+    git = detect_git_metadata(checkout_directory(os.getcwd()))
+    if git is not None:
+        body["metadata"] = {"git": {key: value for key, value in git.items()}}
     build = client.json(
         "POST",
         "/api/v1/apps/" + quote(app_id, safe="") + "/builds/external",
