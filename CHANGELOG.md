@@ -4,6 +4,7 @@
 
 Released together with Python 0.8.0 and Go v0.9.0: the three are the same release, with the same features.
 
+- URL registration reports the destination branch and review number when Revyl routes the build to an open pull or merge request for its commit.
 - GitLab CI branch and merge-request pipelines detect their Git branch on detached checkouts when `CI_COMMIT_SHA` matches HEAD. Tags and SHA mismatches leave the branch unset; a named local branch or an explicit target branch still wins. Fork merge requests use `namespace:branch`, as GitHub fork pull requests do.
 - `branch` means your Git branch wherever Verify picks a build. Left out, a session runs on your checkout's Git branch, found the way the Revyl CLI finds it (on GitHub Actions, GitLab CI and Buildkite, the branch CI built): `app: { appId }` on iOS, Android and web runs that branch's default build, its latest or the one you pinned, and a web `url` registers its build on that branch. When the branch has no build yet, Revyl runs the app's default branch's default build, and Verify logs `No build on <branch> yet: using <default>'s build <version>.` Outside Git, it uses the app's default branch. Before, every session ran on the default branch.
 - iOS and Android targets take `app: { appId, branch }` to name a branch, as web does. A named branch with no build throws `NOT_FOUND`, says how to upload one, and starts no session; it never falls back to another branch.

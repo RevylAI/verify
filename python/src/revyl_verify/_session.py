@@ -328,7 +328,7 @@ class Session:
             if target.build_id is None and find_branch is not None:
                 branch = find_branch()
             build_id = target.build_id or (
-                _register_web_url_build(client, app_id, target.url, branch, deadline)
+                _register_web_url_build(client, app_id, target.url, branch, deadline, log)
                 if target.url
                 else None
             )
@@ -1971,7 +1971,12 @@ def _registration_branch_fields(branch: SessionBranch | None) -> dict[str, Json]
 
 
 def _register_web_url_build(
-    client: Client, app_id: str, url: str, branch: SessionBranch | None, deadline: Deadline
+    client: Client,
+    app_id: str,
+    url: str,
+    branch: SessionBranch | None,
+    deadline: Deadline,
+    log: Callable[[str], None] | None,
 ) -> str:
     """Registers the URL as a web build on the named branch, else the detected Git branch, else
     the app's default branch."""
@@ -1985,6 +1990,23 @@ def _register_web_url_build(
     build_id = build.get("id")
     if not isinstance(build_id, str) or not build_id:
         raise VerifyError("API_ERROR", "Revyl registered the app URL without a build id.")
+    branch_name, review_number = build.get("branch_name"), build.get("review_number")
+    if (
+        log is not None
+        and build.get("branch_source") == "open_review"
+        and isinstance(branch_name, str)
+        and branch_name
+        and isinstance(review_number, int)
+        and not isinstance(review_number, bool)
+        and review_number > 0
+    ):
+        try:
+            log(
+                f"web: Build registered on {branch_name}, "
+                f"the open PR/MR {review_number} for this commit."
+            )
+        except Exception:
+            pass
     return build_id
 
 

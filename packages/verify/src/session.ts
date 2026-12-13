@@ -330,7 +330,7 @@ export class DeviceSession implements Session {
     if (target.platform === 'web') {
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
       const branch = target.app.buildId ? undefined : await options.findBranch?.();
-      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch) : undefined);
+      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, branch, options.log) : undefined);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
@@ -1368,9 +1368,12 @@ function registrationBranchFields(branch: SessionBranch | undefined): { branch_n
   return branch.detected ? { git_branch_name: branch.name } : { branch_name: branch.name };
 }
 
-async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined): Promise<string> {
+async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, branch: SessionBranch | undefined, log: SessionOptions['log']): Promise<string> {
   const build = await client.registerWebUrlBuild(appId, { url, ...registrationBranchFields(branch) });
   if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
+  if (build.branch_source === 'open_review' && build.branch_name && Number.isSafeInteger(build.review_number) && (build.review_number ?? 0) > 0) {
+    log?.(`web: Build registered on ${build.branch_name}, the open PR/MR ${build.review_number} for this commit.`);
+  }
   return build.id;
 }
 

@@ -197,7 +197,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		if build == "" {
 			branch = findBranch()
 			if target.URL != "" {
-				if build, err = c.registerWebURLBuild(ctx, appID, target.URL, branch); err != nil {
+				if build, err = c.registerWebURLBuild(ctx, appID, target.URL, branch, opt.Log); err != nil {
 					return nil, err
 				}
 			}
@@ -474,17 +474,23 @@ func lowerHost(host string) string {
 
 // registerWebURLBuild registers the URL as a web build of the app on the named branch, else the detected Git branch, else the
 // app's default branch.
-func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, branch *sessionBranch) (string, error) {
+func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, branch *sessionBranch, log func(string)) (string, error) {
 	body := map[string]any{"url": rawURL}
 	branch.addToRegistration(body)
 	var build struct {
-		ID string `json:"id"`
+		ID           string `json:"id"`
+		BranchName   string `json:"branch_name"`
+		BranchSource string `json:"branch_source"`
+		ReviewNumber int    `json:"review_number"`
 	}
 	if err := c.json(ctx, "POST", "/api/v1/apps/"+url.PathEscape(appID)+"/builds/external", body, true, 30*time.Second, &build); err != nil {
 		return "", err
 	}
 	if build.ID == "" {
 		return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
+	}
+	if log != nil && build.BranchSource == "open_review" && build.BranchName != "" && build.ReviewNumber > 0 {
+		log(fmt.Sprintf("web: Build registered on %s, the open PR/MR %d for this commit.", build.BranchName, build.ReviewNumber))
 	}
 	return build.ID, nil
 }
