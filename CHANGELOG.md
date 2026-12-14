@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- TypeScript: session profiles accept `keeps_script_log: true` in `.revyl/config.yaml` (upgrade every Revyl CLI that reads the config before adding the key; older CLI releases reject it). Verify requests capture only when the backend advertises support; a failed capability check leaves starts unchanged. When the backend reports a kept script log, `SESSION_PROFILE_FAILED` includes `scriptLogId` and the command to read it. Not-kept and unavailable logs get an explanation; older backends keep today's error text. Verify never fetches or prints script log text.
+- Python: session profiles accept `keeps_script_log: true` and send it only to backends that advertise support. Profile failures expose safe script-log status and id, with a command to read a kept log or guidance when none is available; Verify never fetches log text. Older backends keep the existing request and failure behavior.
+- Go: session profiles accept `keeps_script_log: true`, sending it only to backends that advertise support. Profile failures expose safe script-log status and ID with a command to read a kept log, never its text; older backends keep the existing behavior and error messages.
+
 ## 0.9.4 (2026-12-10)
 
 Released together with Python 0.7.4 and Go v0.8.4: the three are the same release, with the same features.

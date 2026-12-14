@@ -220,6 +220,7 @@ session:
     signed-in:
       script: scripts/sign-in.sh              # has a "/": a file path from the project folder, the one holding .revyl/
       requires_repository_checkout: true      # optional: Revyl clones the repository before the script runs
+      keeps_script_log: true                  # optional: keep the script's log for 30 days
     seeded-cart:
       script: seed-cart                       # no "/": .revyl/scripts/seed-cart.js, .py, .sh or .ts, else the Library Script named seed-cart
 ```
@@ -233,11 +234,17 @@ On a browser or device, the script runs on Revyl's hosted runner, not on your ma
 
 ### Waiting
 
-`Open` returns when the session is ready and Revyl reports the profile's status as `succeeded`, within the target's `StartTimeout` (10 minutes by default) and the caller's context. While it waits, it logs `<platform>: waiting for session profile <name>` through `OpenOptions.Log`. Verify never shows the script's output: Revyl doesn't send it, because setup scripts often print secrets. On a Mac computer, Revyl refuses commands and screen actions with HTTP 409 `session_profile_running` while the profile runs, without running them. If a call on a computer, such as one you `Attach` to, still gets that refusal, Verify waits and sends the same call again, for up to the start timeout (10 minutes for `Attach` and `CurrentComputer`), then returns `ErrTimeout` naming the profile. It repeats only calls Revyl refused that way.
+`Open` returns when the session is ready and Revyl reports the profile's status as `succeeded`, within the target's `StartTimeout` (10 minutes by default) and the caller's context. While it waits, it logs `<platform>: waiting for session profile <name>` through `OpenOptions.Log`. Verify never reads or shows the script's output. On a Mac computer, Revyl refuses commands and screen actions with HTTP 409 `session_profile_running` while the profile runs, without running them. If a call on a computer, such as one you `Attach` to, still gets that refusal, Verify waits and sends the same call again, for up to the start timeout (10 minutes for `Attach` and `CurrentComputer`), then returns `ErrTimeout` naming the profile. It repeats only calls Revyl refused that way.
 
 ### Session profile errors
 
 Neither errors nor logs contain the script's content or output. Check the code with `errors.Is(err, verify.ErrSessionProfileFailed)` and read the details with `errors.As(err, &sdkError)`. A refusal keeps Revyl's code in `sdkError.Reason`, such as `verify.ReasonProjectNotFound` (`project_not_found`), and Revyl's sentence in the message.
+
+Set `keeps_script_log: true` to keep the last 1 MiB of the script's stdout and stderr for 30 days. False or absent leaves retention off. Other values, including null, return `ErrConfigInvalid`. Verify sends the opt-in only when the backend advertises support; it checks once per client, with a five-second timeout, and leaves the field out if the check fails.
+
+Before adding this setting to `.revyl/config.yaml`, make sure every user and CI job that reads it has a Revyl CLI release with `revyl session-profile script-log show`. Older CLI versions reject the `keeps_script_log` key and cannot read kept logs.
+
+When the backend reports script-log status, `ErrSessionProfileFailed` exposes `ScriptLogStatus` (`kept`, `not_kept` or `unavailable`), `ScriptLogID` when present, and `ScriptLogUnavailableReason` (`not_supported`, `capture_failed`, `expired` or `deleted`). A kept log adds `Read what it printed: revyl session-profile script-log show <id>` to the message. Read it deliberately with that command, using your own login or personal API key as an Owner, Admin, Member or Internal person in the session's organization. Verify never fetches the log. A log that wasn't kept or is unavailable adds a safe explanation; a backend without status keeps the existing failure message unchanged.
 
 | Error | When | What to do |
 | --- | --- | --- |
@@ -250,7 +257,7 @@ Neither errors nor logs contain the script's content or output. Check the code w
 
 | `sdkError.Outcome` | Meaning | Fix |
 | --- | --- | --- |
-| `script_failed` | The script exited with an error | Run the script yourself from the project folder to see its output |
+| `script_failed` | The script exited with an error | Read a kept script log using the command in the error, or run the script yourself from the project folder |
 | `script_timed_out` | The script ran past Revyl's 300-second limit | Make it finish sooner |
 | `script_unavailable` | The script isn't in this checkout or in Git, or the Library Script is missing | Commit the script or add it to `.revyl/scripts`, or create the Library Script |
 | `output_invalid` | A file the script wrote broke a rule; `FailureReason` names the file and the line | Fix what the script writes there |

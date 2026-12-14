@@ -98,7 +98,10 @@ type Error struct {
 	// Outcome is set on ErrSessionProfileFailed: how the profile's run ended, such as "script_failed".
 	Outcome string
 	// FailureReason is set on ErrSessionProfileFailed: Revyl's reason, which never holds a secret or the script's output.
-	FailureReason string
+	FailureReason              string
+	ScriptLogStatus            string
+	ScriptLogID                string
+	ScriptLogUnavailableReason string
 
 	legacyProfileRefusal bool
 }

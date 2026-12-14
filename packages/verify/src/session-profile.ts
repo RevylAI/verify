@@ -17,6 +17,7 @@ export interface SessionProfileFields {
   session_profile_files?: {
     script: string;
     requires_repository_checkout?: true;
+    keeps_script_log?: true;
     script_file?: { project_relative_path: string; content: string };
   };
 }
@@ -26,6 +27,7 @@ export interface SessionProfilePlan {
   name?: string;
   implicit?: true;
   configPath?: string;
+  keepsScriptLog?: true;
   fields: SessionProfileFields;
 }
 
@@ -36,6 +38,9 @@ export interface ReportedSessionProfile {
   outcome?: string;
   failureReason?: string;
   missingGitBranchName?: string;
+  scriptLogStatus?: 'kept' | 'not_kept' | 'unavailable';
+  scriptLogId?: string;
+  scriptLogUnavailableReason?: 'not_supported' | 'capture_failed' | 'expired' | 'deleted';
 }
 
 const NONE = 'none';
@@ -99,12 +104,16 @@ export async function planSessionProfile(profile: unknown, platform: Platform, c
   if (requiresCheckout !== undefined && requiresCheckout !== null && typeof requiresCheckout !== 'boolean') {
     throw new VerifyError('CONFIG_INVALID', `${configPath}: session.profiles.${name}.requires_repository_checkout must be true or false.`);
   }
+  if (entry.keeps_script_log !== undefined && typeof entry.keeps_script_log !== 'boolean') {
+    throw new VerifyError('CONFIG_INVALID', `${configPath}: session.profiles.${name}.keeps_script_log must be true or false.`);
+  }
   const projectRoot = dirname(dirname(configPath));
   const files = checkoutFiles(name, entry.script, requiresCheckout === true, projectRoot, configPath);
   const branch = await gitBranch(projectRoot);
   return {
     name,
     configPath,
+    ...(entry.keeps_script_log === true ? { keepsScriptLog: true as const } : {}),
     ...(profile === undefined ? { implicit: true as const } : {}),
     fields: {
       session_profile: { instruction: 'named', name },
@@ -486,12 +495,17 @@ export function reportedSessionProfile(body: unknown): ReportedSessionProfile | 
   if (!isMapping(body) || !isMapping(body.session_profile)) return undefined;
   const profile = body.session_profile;
   const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined);
+  const scriptLogStatus = (['kept', 'not_kept', 'unavailable'] as const).find((status) => status === profile.script_log_status);
+  const scriptLogUnavailableReason = (['not_supported', 'capture_failed', 'expired', 'deleted'] as const).find((reason) => reason === profile.script_log_unavailable_reason);
   return {
     name: text(profile.name) ?? '',
     status: text(profile.status) ?? '',
     ...(text(profile.outcome) ? { outcome: text(profile.outcome) } : {}),
     ...(text(profile.failure_reason) ? { failureReason: text(profile.failure_reason) } : {}),
     ...(text(profile.missing_git_branch_name) ? { missingGitBranchName: text(profile.missing_git_branch_name) } : {}),
+    ...(scriptLogStatus ? { scriptLogStatus } : {}),
+    ...(typeof profile.script_log_id === 'string' && UUID.test(profile.script_log_id) ? { scriptLogId: profile.script_log_id } : {}),
+    ...(scriptLogUnavailableReason ? { scriptLogUnavailableReason } : {}),
   };
 }
 
@@ -514,10 +528,30 @@ export function profileFailedError(profile: ReportedSessionProfile, plan: Sessio
   const name = profile.name || plan.name || '';
   const outcome = profile.outcome ?? 'unknown';
   const reason = profile.failureReason ? `: ${sentence(profile.failureReason)}` : '.';
-  const fix = OUTCOME_FIXES[outcome] ?? 'Check the session link for what happened.';
-  return new VerifyError('SESSION_PROFILE_FAILED', `Session profile "${name}" failed (${outcome})${reason} ${fix} Revyl stops the session. See ${viewerUrl}`, {
+  let fix = OUTCOME_FIXES[outcome] ?? 'Check the session link for what happened.';
+  let scriptLogReadHint = '';
+  if (profile.scriptLogStatus) {
+    if (outcome === 'script_failed') fix = 'Its script exited with an error.';
+    if (profile.scriptLogStatus === 'kept') {
+      if (profile.scriptLogId) scriptLogReadHint = `\nRead what it printed: revyl session-profile script-log show ${profile.scriptLogId}`;
+      else fix += ' Revyl kept its script log.';
+    } else if (profile.scriptLogStatus === 'not_kept') {
+      fix += " Revyl didn't keep its script log.";
+      if (!plan.keepsScriptLog) fix += ` To keep the next run's, add keeps_script_log: true to session.profiles.${name} in .revyl/config.yaml.`;
+    } else {
+      const reasons = {
+        not_supported: "This runner doesn't support keeping script logs.",
+        capture_failed: "Revyl couldn't capture its script log.",
+        expired: 'Its script log expired after 30 days.',
+        deleted: 'Its script log was deleted.',
+      };
+      fix += ` ${profile.scriptLogUnavailableReason ? reasons[profile.scriptLogUnavailableReason] : 'Its script log is unavailable.'}`;
+    }
+  }
+  return new VerifyError('SESSION_PROFILE_FAILED', `Session profile "${name}" failed (${outcome})${reason} ${fix} Revyl stops the session. See ${viewerUrl}${scriptLogReadHint}`, {
     outcome: profile.outcome as SessionProfileOutcome | undefined,
     failureReason: profile.failureReason,
+    ...(profile.scriptLogStatus === 'kept' && profile.scriptLogId ? { scriptLogId: profile.scriptLogId } : {}),
   });
 }
 

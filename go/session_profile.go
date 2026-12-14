@@ -61,35 +61,42 @@ type profileScriptFile struct {
 type profileFiles struct {
 	Script                     string             `json:"script"`
 	RequiresRepositoryCheckout bool               `json:"requires_repository_checkout,omitempty"`
+	KeepsScriptLog             bool               `json:"keeps_script_log,omitempty"`
 	ScriptFile                 *profileScriptFile `json:"script_file,omitempty"`
 }
 
 // sessionProfilePlan is what Open sends for a session profile, and the name it waits on. implicit marks the project's default,
 // which the caller didn't ask for.
 type sessionProfilePlan struct {
-	name       string
-	implicit   bool
-	configPath string
-	source     *profileSource
-	files      *profileFiles
+	name           string
+	implicit       bool
+	configPath     string
+	source         *profileSource
+	files          *profileFiles
+	keepsScriptLog bool
 }
 
-func (p *sessionProfilePlan) addTo(request map[string]any) {
+func (p *sessionProfilePlan) fetchCapabilitiesAndAddToRequest(ctx context.Context, c *client, request map[string]any) {
 	if p == nil {
 		return
 	}
 	request["session_profile"] = profileInstruction{Instruction: "named", Name: p.name}
 	request["session_profile_source"] = p.source
-	request["session_profile_files"] = p.files
+	files := *p.files
+	files.KeepsScriptLog = p.keepsScriptLog && slices.Contains(c.fetchBackendCapabilities(ctx), "session_profile_script_logs")
+	request["session_profile_files"] = &files
 }
 
 // reportedProfile is the session_profile object a start response or session report carries.
 type reportedProfile struct {
-	name                 string
-	status               string
-	outcome              string
-	failureReason        string
-	missingGitBranchName string
+	name                       string
+	status                     string
+	outcome                    string
+	failureReason              string
+	missingGitBranchName       string
+	scriptLogStatus            string
+	scriptLogID                string
+	scriptLogUnavailableReason string
 }
 
 // planSessionProfile plans the session profile Open sends: an explicit name, or the project's session.default_profile when
@@ -163,12 +170,16 @@ func planSessionProfile(profile string, platform Platform, cwd string) (*session
 	if _, isBool := requiresCheckout.(bool); requiresCheckout != nil && !isBool {
 		return nil, invalid(fmt.Sprintf("session.profiles.%s.requires_repository_checkout must be true or false.", name))
 	}
+	keepsScriptLog, hasKeepsScriptLog := definition["keeps_script_log"]
+	if _, isBool := keepsScriptLog.(bool); hasKeepsScriptLog && !isBool {
+		return nil, invalid(fmt.Sprintf("session.profiles.%s.keeps_script_log must be true or false.", name))
+	}
 	projectRoot := filepath.Dir(filepath.Dir(configPath))
 	files, err := checkoutFiles(name, script, requiresCheckout == true, projectRoot, configPath)
 	if err != nil {
 		return nil, err
 	}
-	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}, files: files}, nil
+	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: &profileSource{ProjectID: projectID, GitBranchName: gitBranch(projectRoot)}, files: files, keepsScriptLog: keepsScriptLog == true}, nil
 }
 
 func findProfileConfig(cwd string) string {
@@ -677,7 +688,21 @@ func reportedSessionProfile(raw json.RawMessage) *reportedProfile {
 		value, _ := profile[key].(string)
 		return value
 	}
-	return &reportedProfile{name: text("name"), status: text("status"), outcome: text("outcome"), failureReason: text("failure_reason"), missingGitBranchName: text("missing_git_branch_name")}
+	reported := &reportedProfile{name: text("name"), status: text("status"), outcome: text("outcome"), failureReason: text("failure_reason"), missingGitBranchName: text("missing_git_branch_name")}
+	switch text("script_log_status") {
+	case "kept", "not_kept", "unavailable":
+		reported.scriptLogStatus = text("script_log_status")
+		if id := text("script_log_id"); uuidPattern.MatchString(id) {
+			reported.scriptLogID = id
+		}
+		if reported.scriptLogStatus == "unavailable" {
+			switch text("script_log_unavailable_reason") {
+			case "not_supported", "capture_failed", "expired", "deleted":
+				reported.scriptLogUnavailableReason = text("script_log_unavailable_reason")
+			}
+		}
+	}
+	return reported
 }
 
 // missingBranchNotice is the progress line for a branch Git doesn't have, from the start or create response.
@@ -718,7 +743,43 @@ func profileFailedError(profile *reportedProfile, plan *sessionProfilePlan, view
 	if !known {
 		fix = "Check the session link for what happened."
 	}
-	return &Error{Code: ErrSessionProfileFailed, Message: fmt.Sprintf("Session profile %q failed (%s)%s %s Revyl stops the session. See %s", name, outcome, reason, fix, viewer), Outcome: profile.outcome, FailureReason: profile.failureReason}
+	if scriptLogMessage := profileScriptLogMessage(profile, plan, name); scriptLogMessage != "" {
+		if outcome == "script_failed" {
+			fix = "Its script exited with an error."
+		}
+		fix += " " + scriptLogMessage
+	}
+	return &Error{Code: ErrSessionProfileFailed, Message: fmt.Sprintf("Session profile %q failed (%s)%s %s Revyl stops the session. See %s", name, outcome, reason, fix, viewer), Outcome: profile.outcome, FailureReason: profile.failureReason, ScriptLogStatus: profile.scriptLogStatus, ScriptLogID: profile.scriptLogID, ScriptLogUnavailableReason: profile.scriptLogUnavailableReason}
+}
+
+func profileScriptLogMessage(profile *reportedProfile, plan *sessionProfilePlan, name string) string {
+	switch profile.scriptLogStatus {
+	case "kept":
+		if profile.scriptLogID != "" {
+			return "Read what it printed: revyl session-profile script-log show " + profile.scriptLogID
+		}
+		return "Revyl kept its script log."
+	case "not_kept":
+		message := "Revyl didn't keep its script log."
+		if !plan.keepsScriptLog {
+			message += " To keep the next run's, add keeps_script_log: true to session.profiles." + name + " in .revyl/config.yaml."
+		}
+		return message
+	case "unavailable":
+		switch profile.scriptLogUnavailableReason {
+		case "not_supported":
+			return "The script log is unavailable because this runtime doesn't support keeping it."
+		case "capture_failed":
+			return "The script log is unavailable because Revyl couldn't capture it."
+		case "expired":
+			return "The script log has expired."
+		case "deleted":
+			return "The script log was deleted."
+		}
+		return "The script log is unavailable."
+	default:
+		return ""
+	}
 }
 
 // profileNotReportedError is NOT_AVAILABLE_ON_PLATFORM for a session that became active without reporting the profile Verify sent.
