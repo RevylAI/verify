@@ -255,7 +255,7 @@ func startComputer(ctx context.Context, c *client, viewer string, target Target,
 		if s.inference {
 			request["inference"] = true
 		}
-		profile.addTo(request)
+		profile.fetchCapabilitiesAndAddToRequest(ctx, c, request)
 		r, err := withRepositoryRetry(ctx, func() (response, error) { return s.computerRequest(ctx, "POST", "", request) })
 		if err != nil {
 			return err
