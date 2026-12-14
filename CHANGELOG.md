@@ -3,7 +3,13 @@
 ## Unreleased
 
 - TypeScript: session profiles accept `keeps_script_log: true` in `.revyl/config.yaml` (upgrade every Revyl CLI that reads the config before adding the key; older CLI releases reject it). Verify requests capture only when the backend advertises support; a failed capability check leaves starts unchanged. When the backend reports a kept script log, `SESSION_PROFILE_FAILED` includes `scriptLogId` and the command to read it. Not-kept and unavailable logs get an explanation; older backends keep today's error text. Verify never fetches or prints script log text.
+- Python: session profiles accept `keeps_script_log: true` and send it only to backends that advertise support. Profile failures expose safe script-log status and id, with a command to read a kept log or guidance when none is available; Verify never fetches log text. Older backends keep the existing request and failure behavior.
 - Go: session profiles accept `keeps_script_log: true`, sending it only to backends that advertise support. Profile failures expose safe script-log status and ID with a command to read a kept log, never its text; older backends keep the existing behavior and error messages.
+
+## 0.9.4 (2026-12-10)
+
+Released together with Python 0.7.4 and Go v0.8.4: the three are the same release, with the same features.
+
 - A Mac or Linux computer is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer, which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
 
 ## 0.9.3 (2026-12-05)
@@ -21,7 +27,7 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - A web target with `timeoutMs` says a web session stops after `idleTimeoutSeconds` without a step or a CDP command. The `cdp()` docs say that each CDP command the script sends counts as activity, and that a script that goes quiet longer than `idleTimeoutSeconds` sends a cheap command such as `Browser.getVersion` or raises `idleTimeoutSeconds`.
 - The CDP docs say the cloud browser accepts every JavaScript dialog itself, so `accept()` and `dismiss()` from a script fail with `No dialog is showing`, and how to stub `window.confirm`; and that a headless page may lack focus until the script turns on `Emulation.setFocusEmulationEnabled`.
 
-## Go 0.8.4 (unreleased)
+## Go 0.8.4 (2026-12-10)
 
 - A Mac or Linux computer is ready sooner, about 1 second on average: while it starts, `Open` and `OpenPersistent` ask Revyl to answer once it is active or has ended, up to 10 seconds, instead of reading its report every 2 seconds. An older Revyl backend that answers at once is still read at most once every 2 seconds.
 
@@ -36,9 +42,8 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
 - `Timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `IdleTimeoutSeconds`.
 
-## Python 0.7.4 (unreleased)
+## Python 0.7.4 (2026-12-10)
 
-- Session profiles accept `keeps_script_log: true` and send it only to backends that advertise support. Profile failures expose safe script-log status and id, with a command to read a kept log or guidance when none is available; Verify never fetches log text. Older backends keep the existing request and failure behavior.
 - A Mac or Linux computer, including one `open_persistent()` starts, is ready sooner. While it starts, Verify waits on Revyl's waiting read of the computer (`GET /api/v1/computer-runs/{id}?wait_seconds=10`), which answers as soon as it is active, instead of reading its report every 2 seconds, which added up to 2 seconds (about 1 on average) to every start. Against a Revyl backend without the waiting read, it still reads every 2 seconds.
 
 ## Python 0.7.3 (2026-12-05)
@@ -51,6 +56,10 @@ Released together with Python 0.7.3 and Go v0.8.3: the three are the same releas
 - Session links point at the same Revyl as the API it talks to: without `app_url`, they follow `backend_url`.
 - Errors about the web app Verify keeps for a URL no longer repeat the URL or its host.
 - `timeout` on a web or mobile target says when the session stops instead; the README says CDP commands count as activity for `idle_timeout_seconds`.
+
+## Verify plugin 1.4.2
+
+- The `revyl-verify` skill's version links name Verify 0.9.4, Python 0.7.4 and Go v0.8.4.
 
 ## Verify plugin 1.4.1
 
