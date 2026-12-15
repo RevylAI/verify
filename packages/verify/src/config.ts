@@ -7,7 +7,9 @@ import { PACKAGE_NAME } from './version.js';
 
 export interface WebAppConfig {
   /**
-   * A public HTTPS URL to open, such as a preview deployment. Registered as a build each time a session opens. Without
+   * A public HTTPS URL to open, such as a preview deployment. Without branch, a session opens the app's existing build of
+   * the URL, or registers it as the first build of the app's default branch when that branch has no web build, and
+   * otherwise on the revyl-sessions branch, so it never replaces the build the app's tests and workflows run. Without
    * appId, Verify finds or creates one Revyl web app for the URL's origin and prints its id.
    */
   url?: string;

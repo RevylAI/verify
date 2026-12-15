@@ -324,7 +324,7 @@ class Session:
             body.update(
                 session_id=proposed_id,
                 app_id=app_id,
-                build_id=_web_build(client, target, app_id, deadline),
+                build_id=_web_build(client, target, app_id, deadline, log),
                 web=web,
             )
         else:
@@ -1882,16 +1882,120 @@ def _web_app_id(
     return app_id
 
 
-def _web_build(client: Client, target: Target, app_id: str, deadline: Deadline) -> str:
+_WEB_SESSION_BRANCH = "revyl-sessions"
+"""The branch a url without a branch is registered on when the app's default branch already has a
+web build, so an ad-hoc run never replaces the build the app's tests and workflows run. The Revyl
+CLI and MCP use the same branch."""
+_WEB_URL_BUILD_LOOKUP_PAGES = 10
+_WEB_URL_BUILD_PAGE_SIZE = 100
+
+
+def _web_url_key(url: str) -> str | None:
+    """The host and path a URL opens, with an international host in its Unicode form, so an
+    address and Revyl's stored form of it compare equal."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    hostname = parts.hostname or ""
+    if not hostname:
+        return None
+    host = (
+        f"[{hostname}]"
+        if ":" in hostname
+        else ".".join(_unicode_label(label) for label in hostname.lower().split("."))
+    )
+    if port not in (None, 443):
+        host = f"{host}:{port}"
+    return host + (parts.path or "/")
+
+
+def _find_web_url_build(client: Client, app_id: str, url: str, deadline: Deadline) -> str | None:
+    """The app's existing build of url on any branch, which a run without a branch opens as
+    it is."""
+    key = _web_url_key(url)
+    if key is None:
+        return None
+    hostname = urlsplit(url).hostname or ""
+    search = hostname if hostname.isascii() else (_idna_hosts(hostname) or ("",))[0]
+    path = "/api/v1/apps/" + quote(app_id, safe="") + "/builds?"
+    for page in range(1, _WEB_URL_BUILD_LOOKUP_PAGES + 1):
+        query = [
+            ("artifact_kinds", "web_external"),
+            ("search", search),
+            ("include_jobs", "false"),
+            ("page", str(page)),
+            ("page_size", str(_WEB_URL_BUILD_PAGE_SIZE)),
+        ]
+        items = client.json("GET", path + urlencode(query), deadline=deadline, retry=True).get(
+            "items"
+        )
+        builds = items if isinstance(items, list) else []
+        for item in builds:
+            build = obj(item)
+            build_id, deploy_url = build.get("id"), build.get("deploy_url")
+            if (
+                isinstance(build_id, str)
+                and build_id
+                and isinstance(deploy_url, str)
+                and _web_url_key(deploy_url) == key
+            ):
+                return build_id
+        if len(builds) < _WEB_URL_BUILD_PAGE_SIZE:
+            return None
+    return None
+
+
+def _default_branch_has_web_build(client: Client, app_id: str, deadline: Deadline) -> bool:
+    path = "/api/v1/apps/" + quote(app_id, safe="")
+    query: list[tuple[str, str]] = [
+        ("artifact_kinds", "web_external"),
+        ("artifact_kinds", "web_bundle"),
+        ("include_jobs", "false"),
+        ("page", "1"),
+        ("page_size", "1"),
+    ]
+    branch_id = client.json("GET", path, deadline=deadline, retry=True).get("default_branch_id")
+    if isinstance(branch_id, str) and branch_id:
+        query.append(("branch_id", branch_id))
+    items = client.json(
+        "GET", path + "/builds?" + urlencode(query), deadline=deadline, retry=True
+    ).get("items")
+    return isinstance(items, list) and bool(items) and bool(obj(items[0]).get("id"))
+
+
+def _web_build(
+    client: Client,
+    target: Target,
+    app_id: str,
+    deadline: Deadline,
+    log: Callable[[str], None] | None = None,
+) -> str:
     if target.build_id:
         return target.build_id
     path = "/api/v1/apps/" + quote(app_id, safe="")
     if target.url:
+        branch = target.branch
+        if not branch:
+            existing = _find_web_url_build(client, app_id, target.url, deadline)
+            if existing:
+                return existing
+            if _default_branch_has_web_build(client, app_id, deadline):
+                branch = _WEB_SESSION_BRANCH
         body: dict[str, Json] = {"url": target.url}
-        if target.branch:
-            body["branch_name"] = target.branch
+        if branch:
+            body["branch_name"] = branch
         build = client.json("POST", path + "/builds/external", body, deadline=deadline, retry=True)
         build_id = build.get("id")
+        if not target.branch and branch == _WEB_SESSION_BRANCH and log and build_id:
+            try:
+                log(
+                    f"web: registered the app URL on Revyl branch {_WEB_SESSION_BRANCH}; the "
+                    "app's latest build is unchanged (set branch to choose a branch)"
+                )
+            except Exception:
+                pass
     else:
         query: list[tuple[str, str]] = [
             ("artifact_kinds", "web_external"),

@@ -171,6 +171,20 @@ export class RevylClient {
     return page.items[0];
   }
 
+  /** One page of the app's URL builds whose address contains search, newest first. */
+  webUrlBuilds(appId: string, search: string | undefined, page: number, pageSize: number, signal?: AbortSignal): Promise<BuildPage> {
+    return this.json<BuildPage>('GET', `/api/v1/apps/${encodeURIComponent(appId)}/builds`, {
+      query: {
+        artifact_kinds: ['web_external'],
+        search,
+        include_jobs: 'false',
+        page: String(page),
+        page_size: String(pageSize),
+      },
+      signal,
+    });
+  }
+
   whoAmI(signal?: AbortSignal): Promise<WhoAmI> {
     return this.json('GET', '/api/v1/entity/users/get_user_uuid', { signal });
   }

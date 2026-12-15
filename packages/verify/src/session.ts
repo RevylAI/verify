@@ -327,7 +327,7 @@ export class DeviceSession implements Session {
     if (parent) return DeviceSession.startHosted(client, target, options, parent, deadline);
     if (target.platform === 'web') {
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
-      const buildId = await resolveWebBuildId(client, target, appId);
+      const buildId = await resolveWebBuildId(client, target, appId, options.log);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
@@ -1321,16 +1321,56 @@ function resolveWebAppId(
   return pending;
 }
 
+/**
+ * The branch a URL without a branch is registered on when the app's default branch already has a web build, so an
+ * ad-hoc run never replaces the build the app's tests and workflows run. The Revyl CLI and MCP use the same branch.
+ */
+const WEB_SESSION_BRANCH = 'revyl-sessions';
+const WEB_URL_BUILD_LOOKUP_PAGES = 10;
+const WEB_URL_BUILD_PAGE_SIZE = 100;
+
+/** The host and path a URL opens, as browsers parse them, so an address and Revyl's stored form of it compare equal. */
+function webUrlKey(url: string): string | undefined {
+  const parsed = URL.parse(url);
+  return parsed ? `${parsed.host}${parsed.pathname}` : undefined;
+}
+
+/** The app's existing build of url on any branch, which a run without a branch opens as it is. */
+async function findWebUrlBuild(client: RevylClient, appId: string, url: string): Promise<string | undefined> {
+  const parsed = URL.parse(url);
+  const key = webUrlKey(url);
+  if (!parsed || !key) return undefined;
+  for (let page = 1; page <= WEB_URL_BUILD_LOOKUP_PAGES; page++) {
+    const { items } = await client.webUrlBuilds(appId, parsed.hostname, page, WEB_URL_BUILD_PAGE_SIZE);
+    const match = items.find((build) => build.id && build.deploy_url && webUrlKey(build.deploy_url) === key);
+    if (match?.id) return match.id;
+    if (items.length < WEB_URL_BUILD_PAGE_SIZE) return undefined;
+  }
+  return undefined;
+}
+
 async function resolveWebBuildId(
   client: RevylClient,
   target: Extract<ResolvedDeviceTarget, { platform: 'web' }>,
   appId: string,
+  log: SessionOptions['log'],
 ): Promise<string> {
   const { app } = target;
   if (app.buildId) return app.buildId;
   if (app.url) {
-    const build = await client.registerWebUrlBuild(appId, { url: app.url, ...(app.branch ? { branch_name: app.branch } : {}) });
+    let branchName = app.branch;
+    if (!branchName) {
+      const existing = await findWebUrlBuild(client, appId, app.url);
+      if (existing) return existing;
+      const detail = await client.getApp(appId);
+      const defaultBranchBuild = await client.latestWebBuild(appId, { branchId: detail.default_branch_id ?? undefined });
+      if (defaultBranchBuild?.id) branchName = WEB_SESSION_BRANCH;
+    }
+    const build = await client.registerWebUrlBuild(appId, { url: app.url, ...(branchName ? { branch_name: branchName } : {}) });
     if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
+    if (!app.branch && branchName === WEB_SESSION_BRANCH) {
+      log?.(`${target.name}: registered the app URL on Revyl branch ${WEB_SESSION_BRANCH}; the app's latest build is unchanged (set app.branch to choose a branch)`);
+    }
     return build.id;
   }
   let branchId: string | undefined;

@@ -246,13 +246,19 @@ def test_mobile_start_and_launch(fake: FakeRevyl, platform: Platform, source: st
     assert session.viewer_url == "https://viewer.test/sessions/" + SESSION_ID
 
 
-@pytest.mark.parametrize("source", ["url", "build", "branch", "default"])
+@pytest.mark.parametrize("source", ["url", "url-new", "url-existing", "build", "branch", "default"])
 def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
+    if source == "url-existing":
+        fake.handler = lambda request: (
+            Reply(body={"items": [{"id": BUILD_ID, "deploy_url": "https://Example.test/store"}]})
+            if request.path == APP + "/builds"
+            else None
+        )
     session = fake.open(
         Target(
             platform="web",
             app_id=APP_ID,
-            url="https://example.test/store" if source == "url" else None,
+            url="https://example.test/store" if source.startswith("url") else None,
             branch="feature/a b" if source in ("url", "branch") else None,
             build_id=BUILD_ID if source == "build" else None,
             viewport=Viewport(1280, 800, 2),
@@ -272,13 +278,21 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
         },
     }
     registered = fake.calls("POST", APP + "/builds/external")
-    assert [r.body for r in registered] == (
-        [{"url": "https://example.test/store", "branch_name": "feature/a b"}]
-        if source == "url"
-        else []
-    )
+    assert [r.body for r in registered] == {
+        "url": [{"url": "https://example.test/store", "branch_name": "feature/a b"}],
+        "url-new": [{"url": "https://example.test/store", "branch_name": "revyl-sessions"}],
+    }.get(source, [])
     builds = fake.calls("GET", APP + "/builds")
-    if source in ("branch", "default"):
+    if source in ("url-new", "url-existing"):
+        assert builds[0].query == {
+            "artifact_kinds": ["web_external"],
+            "search": ["example.test"],
+            "include_jobs": ["false"],
+            "page": ["1"],
+            "page_size": ["100"],
+        }
+        assert len(builds) == (2 if source == "url-new" else 1)
+    elif source in ("branch", "default"):
         assert builds[0].query == {
             "artifact_kinds": ["web_external", "web_bundle"],
             "include_jobs": ["false"],
@@ -292,7 +306,7 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
         }
     else:
         assert not builds
-    assert len(fake.calls("GET", APP)) == (source == "default")
+    assert len(fake.calls("GET", APP)) == (source in ("default", "url-new"))
     assert not fake.calls("POST", PROXY + "launch")
     assert session.instruction("Open the cart").passed
 
@@ -613,7 +627,10 @@ def test_idempotent_external_registration_retries_are_bounded(
     assert caught.value.code == "API_ERROR"
     calls = fake.calls("POST", APP + "/builds/external")
     assert len(calls) == 3
-    assert all(call.body == {"url": "https://example.test"} for call in calls)
+    assert all(
+        call.body == {"url": "https://example.test", "branch_name": "revyl-sessions"}
+        for call in calls
+    )
     assert not fake.calls("POST", START)
 
 

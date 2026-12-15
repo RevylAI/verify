@@ -227,7 +227,7 @@ func TestMobileRequests(t *testing.T) {
 }
 
 func TestWebRequests(t *testing.T) {
-	for _, source := range []string{"url", "build", "branch", "default-branch"} {
+	for _, source := range []string{"url", "url-new", "url-existing", "build", "branch", "default-branch"} {
 		t.Run(source, func(t *testing.T) {
 			f := newFake(t)
 			target := verify.Target{Platform: verify.Web, AppID: appID, IdleTimeoutSeconds: 120}
@@ -235,6 +235,17 @@ func TestWebRequests(t *testing.T) {
 			case "url":
 				target.URL = "https://example.test/store"
 				target.Branch = "preview"
+			case "url-new":
+				target.URL = "https://example.test/store"
+			case "url-existing":
+				target.URL = "https://example.test/store"
+				f.handler = func(w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+					if r.Method != "GET" || r.URL.Path != "/api/v1/apps/"+appID+"/builds" {
+						return false
+					}
+					writeJSON(w, 200, map[string]any{"items": []any{map[string]any{"id": buildID, "deploy_url": "https://Example.test:443/store"}}})
+					return true
+				}
 			case "build":
 				target.BuildID = buildID
 			case "branch":
@@ -254,14 +265,23 @@ func TestWebRequests(t *testing.T) {
 			}
 			registered := f.calls("POST", "/api/v1/apps/"+appID+"/builds/external")
 			builds := f.calls("GET", "/api/v1/apps/"+appID+"/builds")
-			if source == "url" {
-				if len(registered) != 1 || !reflect.DeepEqual(registered[0].Body, map[string]any{"url": target.URL, "branch_name": "preview"}) {
-					t.Fatal("incorrect external-build registration")
+			wantBranch := map[string]string{"url": "preview", "url-new": "revyl-sessions"}[source]
+			if wantBranch != "" {
+				if len(registered) != 1 || !reflect.DeepEqual(registered[0].Body, map[string]any{"url": target.URL, "branch_name": wantBranch}) {
+					t.Fatalf("incorrect external-build registration: %#v", registered)
 				}
 			} else if len(registered) != 0 {
 				t.Fatal("unexpected external-build registration")
 			}
-			if source == "branch" || source == "default-branch" {
+			if source == "url-new" || source == "url-existing" {
+				q := builds[0].Query
+				if !reflect.DeepEqual(q["artifact_kinds"], []string{"web_external"}) || q["search"][0] != "example.test" || q["page_size"][0] != "100" {
+					t.Fatalf("incorrect URL build lookup: %#v", q)
+				}
+				if want := map[string]int{"url-new": 2, "url-existing": 1}[source]; len(builds) != want {
+					t.Fatalf("build lookups = %d, want %d", len(builds), want)
+				}
+			} else if source == "branch" || source == "default-branch" {
 				if len(builds) != 1 {
 					t.Fatal("missing latest-build lookup")
 				}

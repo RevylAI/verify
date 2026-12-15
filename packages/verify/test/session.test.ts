@@ -7,6 +7,7 @@ import { DeviceSession, type Session } from '../src/session.js';
 import {
   APP_ID,
   BUILD_ID,
+  DEFAULT_BRANCH_ID,
   FakeRevyl,
   RUN_ID,
   SESSION_ID,
@@ -63,19 +64,40 @@ describe('starting a session', () => {
     expect(fake.calls('POST', /launch/)[0]?.body).toEqual({ bundle_id: 'com.android.settings' });
   });
 
-  it('registers a web URL as a build, starts the browser, and waits until it can take a screenshot', async () => {
-    const fake = fakeWeb(new FakeRevyl());
+  const EXISTING_BUILD_ID = '5c5c5c5c-1111-4222-8333-944455556666';
+  it.each([
+    { scenario: 'the default branch has no web build', builds: [], defaultBranchBuilds: [], registered: { url: 'https://preview.example.com' }, buildId: BUILD_ID },
+    {
+      scenario: 'the default branch has a web build',
+      builds: [{ id: EXISTING_BUILD_ID, deploy_url: 'https://other.example.com/' }],
+      defaultBranchBuilds: [{ id: EXISTING_BUILD_ID }],
+      registered: { url: 'https://preview.example.com', branch_name: 'revyl-sessions' },
+      buildId: BUILD_ID,
+    },
+    {
+      scenario: 'the app already has a build of the URL',
+      builds: [{ id: EXISTING_BUILD_ID, deploy_url: 'https://Preview.Example.com' }],
+      defaultBranchBuilds: [{ id: BUILD_ID }],
+      registered: undefined,
+      buildId: EXISTING_BUILD_ID,
+    },
+  ])('opens a web URL without moving the app latest build when $scenario, starts the browser, and waits until it can take a screenshot', async ({ builds, defaultBranchBuilds, registered, buildId }) => {
+    const fake = fakeWeb(new FakeRevyl()).on('GET', /^\/api\/v1\/apps\/[^/]+\/builds$/, (request) =>
+      json({ items: request.query.get('branch_id') === DEFAULT_BRANCH_ID ? defaultBranchBuilds : builds }),
+    );
     const session = await start(fake, {
       platform: 'web',
       app: { appId: APP_ID, url: 'https://preview.example.com' },
       viewport: { width: 1280, height: 800 },
       signIn: { path: '/__test/sign-in', secret: 'E2E_TOKEN' },
     });
+    expect(fake.calls('POST', /\/builds\/external$/).map((call) => call.body)).toEqual(registered ? [registered] : []);
+    expect(fake.calls('GET', /\/builds$/)[0]?.query.get('search')).toBe('preview.example.com');
     const body = fake.calls('POST', /start_device/)[0]!.body;
     expect(body).toMatchObject({
       platform: 'web',
       app_id: APP_ID,
-      build_id: BUILD_ID,
+      build_id: buildId,
       web: { viewport: { width: 1280, height: 800 }, sign_in: { path: '/__test/sign-in', secret_name: 'E2E_TOKEN' } },
     });
     expect(session.id).toBe(body.session_id);

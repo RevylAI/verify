@@ -38,8 +38,11 @@ type Target struct {
 	// AppID is the Revyl app to open. On web it is optional and pins one Revyl web app; BuildID and Branch need it.
 	AppID    string
 	BundleID string
-	// URL is the public HTTPS URL a web target opens. Without AppID, Verify finds or creates one Revyl web app for the
-	// URL's origin, named "Verify web <hash>" from a SHA-256 of the host, and logs its ID once per process.
+	// URL is the public HTTPS URL a web target opens. Without Branch, Open uses the app's existing build of the URL, or
+	// registers it as the first build of the app's default branch when that branch has no web build, and otherwise on
+	// the revyl-sessions branch, so it never replaces the build the app's tests and workflows run. Without AppID,
+	// Verify finds or creates one Revyl web app for the URL's origin, named "Verify web <hash>" from a SHA-256 of the
+	// host, and logs its ID once per process.
 	URL string
 	// AppName, on a web target without AppID, names the Revyl web app Verify finds or creates for URL, such as
 	// "Checkout previews": 1 to 100 characters. Empty means "Verify web <hash>", from a SHA-256 of the URL's host.
