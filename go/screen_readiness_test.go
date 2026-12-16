@@ -100,6 +100,7 @@ func readinessServer(t *testing.T, screenshot http.HandlerFunc) (OpenOptions, fu
 	t.Setenv("REVYL_API_KEY", "readiness-test-token")
 	t.Setenv("GITHUB_ACTIONS", "")
 	t.Setenv("BUILDKITE", "")
+	t.Setenv("GITLAB_CI", "")
 	t.Chdir(t.TempDir())
 	var mu sync.Mutex
 	var calls []string

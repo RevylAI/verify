@@ -362,11 +362,7 @@ function startRefusal(response: RawResponse, request: StartDeviceRequest, target
     }
     const branch = request.branch;
     if (branch && request.branch_source === 'explicit_branch') {
-      const missing = legacySelection && (
-        (reason.startsWith(`Branch "${branch}" doesn't exist on "`) && reason.endsWith('"')) ||
-        (reason.startsWith(`Branch "${branch}" on "`) && reason.endsWith('" has no usable build'))
-      );
-      if (code === 'branch_not_found' || code === 'branch_has_no_build' || missing) {
+      if (code === 'branch_not_found' || code === 'branch_has_no_build') {
         const remedy = web
           ? 'Register a deployed HTTPS URL with app: { url, appId, branch }'
           : `Upload a build with revyl build upload --file ${request.platform === 'ios' ? './App.app.zip' : './app.apk'} --app ${request.app_id} --branch='${branch.replaceAll("'", "'\\''")}'`;

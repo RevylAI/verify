@@ -1911,7 +1911,7 @@ def _web_app_id(
 
 
 def _branch_fields(branch: SessionBranch | None, *, registration: bool = False) -> dict[str, Json]:
-    # Why: packages/verify/docs/web.md#what-it-opens: detected branches or metadata.git risk a 409.
+    # Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
     if branch is None or (registration and branch.detected):
         return {}
     fields: dict[str, Json] = {
@@ -1930,6 +1930,7 @@ def _register_web_url_build(
     git: SessionGit,
     deadline: Deadline,
 ) -> str:
+    # Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
     body: dict[str, Json] = {"url": url, **_branch_fields(git.branch, registration=True)}
     if git.repository_default_branch:
         body["repository_default_branch"] = git.repository_default_branch

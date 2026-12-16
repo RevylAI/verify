@@ -53,6 +53,7 @@ func newFake(t *testing.T) *fakeRevyl {
 	t.Setenv("REVYL_API_KEY", "test-token")
 	t.Setenv("GITHUB_ACTIONS", "")
 	t.Setenv("BUILDKITE", "")
+	t.Setenv("GITLAB_CI", "")
 	t.Chdir(t.TempDir())
 	data, err := os.ReadFile(filepath.Join(testdata, "device-contract.json"))
 	if err != nil {

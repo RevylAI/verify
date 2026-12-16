@@ -43,7 +43,7 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("REVYL_API_KEY", "test-token")
     monkeypatch.chdir(tmp_path)
-    for ci in ("GITHUB_ACTIONS", "BUILDKITE"):
+    for ci in ("GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI"):
         monkeypatch.delenv(ci, raising=False)
 
 

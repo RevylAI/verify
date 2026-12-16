@@ -284,9 +284,7 @@ func startRefusal(r response, target Target, branch *sessionBranch) error {
 			return &Error{Code: ErrInvalidArgument, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl app %s has an unavailable pinned build. Pin another build or unpin the branch.", target.AppID)}
 		}
 		if branch != nil && !branch.detected {
-			missing := legacySelection && (strings.HasPrefix(reason, `Branch "`+branch.name+`" doesn't exist on "`) && strings.HasSuffix(reason, `"`) ||
-				strings.HasPrefix(reason, `Branch "`+branch.name+`" on "`) && strings.HasSuffix(reason, `" has no usable build`))
-			if code == "branch_not_found" || code == "branch_has_no_build" || missing {
+			if code == "branch_not_found" || code == "branch_has_no_build" {
 				remedy := "Register a deployed HTTPS URL with verify.Target{Platform: verify.Web, URL: ..., AppID: ..., Branch: ...}"
 				if !web {
 					artifact := "./app.apk"

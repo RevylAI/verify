@@ -1338,7 +1338,7 @@ function resolveWebAppId(
 }
 
 function branchFields(branch: SessionBranch | undefined, destination: 'start' | 'registration' = 'start'): Pick<StartDeviceRequest, 'branch' | 'branch_source' | 'branch_name' | 'git_branch_name'> {
-  // Why: packages/verify/docs/web.md#what-it-opens: detected branches or metadata.git risk a 409.
+  // Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
   if (!branch || (destination === 'registration' && branch.detected)) return {};
   return {
     branch: branch.name,
@@ -1349,6 +1349,7 @@ function branchFields(branch: SessionBranch | undefined, destination: 'start' | 
 
 /** Registers the URL's build, with the repository's default branch for an app with no connected repository to adopt. */
 async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, git: SessionGit | undefined): Promise<string> {
+  // Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
   const build = await client.registerWebUrlBuild(appId, {
     url,
     ...branchFields(git?.branch, 'registration'),

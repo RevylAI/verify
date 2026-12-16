@@ -186,7 +186,7 @@ const (
 )
 
 func (b *sessionBranch) addBranchFields(request map[string]any, destination branchRequestDestination) {
-	// Why: packages/verify/docs/web.md#what-it-opens: detected branches or metadata.git risk a 409.
+	// Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
 	if b == nil || (destination == webURLRegistrationRequest && b.detected) {
 		return
 	}
@@ -486,6 +486,7 @@ func lowerHost(host string) string {
 }
 
 func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit) (string, error) {
+	// Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
 	body := map[string]any{"url": rawURL}
 	git.branch.addBranchFields(body, webURLRegistrationRequest)
 	if git.repositoryDefaultBranch != "" {

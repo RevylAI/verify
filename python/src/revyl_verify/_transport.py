@@ -480,21 +480,7 @@ def start_refusal(response: Response, request: dict[str, Json]) -> VerifyError |
             )
         branch = request.get("branch")
         if isinstance(branch, str) and request.get("branch_source") == "explicit_branch":
-            missing = (
-                legacy_selection
-                and isinstance(reason, str)
-                and (
-                    (
-                        reason.startswith(f'Branch "{branch}" doesn\'t exist on "')
-                        and reason.endswith('"')
-                    )
-                    or (
-                        reason.startswith(f'Branch "{branch}" on "')
-                        and reason.endswith('" has no usable build')
-                    )
-                )
-            )
-            if code in ("branch_not_found", "branch_has_no_build") or missing:
+            if code in ("branch_not_found", "branch_has_no_build"):
                 artifact = "./App.app.zip" if request.get("platform") == "ios" else "./app.apk"
                 remedy = (
                     'Register a deployed HTTPS URL with Target(platform="web", url=..., '
