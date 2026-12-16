@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import TracebackType
 from typing import Literal, NoReturn, cast
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
@@ -45,6 +45,7 @@ from ._agent import (
     run_local_step,
 )
 from ._cleanup import track, untrack
+from ._git_branch import SessionBranch, SessionGit
 from ._models import (
     UUID_PATTERN,
     CDPEndpoint,
@@ -289,12 +290,19 @@ class Session:
         expires_at: datetime | None = None,
         profile: SessionProfilePlan | None = None,
         computer_inference: bool = False,
+        find_session_git: Callable[[], SessionGit] | None = None,
     ) -> Session:
         cancellation = cancellation or Cancellation()
         deadline = Deadline(target.start_timeout, cancellation)
         if expires_at is not None:
             deadline = deadline.cap((expires_at - datetime.now(timezone.utc)).total_seconds())
         hosted = computer_session_id is not None
+        git = (
+            find_session_git()
+            if find_session_git and not target.build_id and (target.app_id or target.url)
+            else SessionGit()
+        )
+        branch = git.branch
         body: dict[str, Json] = {
             "platform": target.platform,
             "idle_timeout_seconds": target.idle_timeout_seconds or 600,
@@ -321,14 +329,20 @@ class Session:
                     sign_in["persona"] = target.sign_in.persona
                 web["sign_in"] = sign_in
             app_id = _web_app_id(client, target, deadline, log)
-            body.update(
-                session_id=proposed_id,
-                app_id=app_id,
-                build_id=_web_build(client, target, app_id, deadline),
-                web=web,
+            build_id = target.build_id or (
+                _register_web_url_build(client, app_id, target.url, git, deadline)
+                if target.url
+                else None
             )
+            body.update(session_id=proposed_id, app_id=app_id)
+            if build_id is not None:
+                body["build_id"] = build_id
+            else:
+                body.update(_branch_fields(branch))
+            body["web"] = web
         else:
             body["is_simulation"] = True
+            body.update(_branch_fields(branch))
             for key, value in (
                 ("app_id", target.app_id),
                 ("build_id", target.build_id),
@@ -374,7 +388,6 @@ class Session:
                 refused = response.status in (400, 401, 403, 404, 405, 422, 429)
                 from ._transport import http_error, start_refusal
 
-                mobile = not hosted and target.platform != "web"
                 profile_refusal = (
                     profile_refusal_error(response, profile, target.platform)
                     if profile is not None
@@ -382,7 +395,7 @@ class Session:
                 )
                 error = (
                     profile_refusal
-                    or (start_refusal(response) if mobile else None)
+                    or (start_refusal(response, body) if not hosted else None)
                     or http_error(response, hosted=hosted)
                 )
                 if hosted and error.reason == "computer_local_inference_unavailable":
@@ -483,6 +496,9 @@ class Session:
                 raise VerifyError(
                     "SESSION_START_FAILED", "Revyl did not acknowledge the new session."
                 )
+            detected_branch = body.get("git_branch_name")
+            if isinstance(detected_branch, str) and start.get("branch_outcome") == "fell_back":
+                session._log_branch_fallback(detected_branch, start)
             session._start_profile(start)
             session._ready(target, deadline)
             if target.platform != "web" and hosted:
@@ -508,6 +524,18 @@ class Session:
 
     def _path(self, action: str) -> str:
         return "/api/v1/execution/device-proxy/" + quote(self._run_id, safe="") + "/" + action
+
+    def _log_branch_fallback(self, detected_branch: str, start: dict[str, Json]) -> None:
+        branch_name = start.get("branch_name")
+        if not isinstance(branch_name, str) or not branch_name:
+            branch_name = "the default branch"
+        build_version = start.get("build_version")
+        build_version_suffix = (
+            f" {build_version}" if isinstance(build_version, str) and build_version else ""
+        )
+        self._log(
+            f"No build on {detected_branch} yet: using {branch_name}'s build{build_version_suffix}."
+        )
 
     def _start_profile(self, start: dict[str, Json]) -> None:
         plan = self._profile
@@ -1882,46 +1910,42 @@ def _web_app_id(
     return app_id
 
 
-def _web_build(client: Client, target: Target, app_id: str, deadline: Deadline) -> str:
-    if target.build_id:
-        return target.build_id
-    path = "/api/v1/apps/" + quote(app_id, safe="")
-    if target.url:
-        body: dict[str, Json] = {"url": target.url}
-        if target.branch:
-            body["branch_name"] = target.branch
-        build = client.json("POST", path + "/builds/external", body, deadline=deadline, retry=True)
-        build_id = build.get("id")
-    else:
-        query: list[tuple[str, str]] = [
-            ("artifact_kinds", "web_external"),
-            ("artifact_kinds", "web_bundle"),
-            ("include_jobs", "false"),
-            ("page", "1"),
-            ("page_size", "1"),
-        ]
-        if target.branch:
-            query.append(("branch_name", target.branch))
-        else:
-            detail = client.json("GET", path, deadline=deadline, retry=True)
-            platform = detail.get("platform")
-            if platform is not None and (
-                not isinstance(platform, str) or platform.lower() != "web"
-            ):
-                raise VerifyError("CONFIG_INVALID", "Revyl app is not a web app.")
-            branch_id = detail.get("default_branch_id")
-            if isinstance(branch_id, str) and branch_id:
-                query.append(("branch_id", branch_id))
-        builds = client.json(
-            "GET", path + "/builds?" + urlencode(query), deadline=deadline, retry=True
-        )
-        items = builds.get("items")
-        build_id = obj(items[0]).get("id") if isinstance(items, list) and items else None
+def _branch_fields(branch: SessionBranch | None, *, registration: bool = False) -> dict[str, Json]:
+    # Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
+    if branch is None or (registration and branch.detected):
+        return {}
+    fields: dict[str, Json] = {
+        "branch": branch.name,
+        "branch_source": "git_branch" if branch.detected else "explicit_branch",
+    }
+    if not registration:
+        fields["git_branch_name" if branch.detected else "branch_name"] = branch.name
+    return fields
+
+
+def _register_web_url_build(
+    client: Client,
+    app_id: str,
+    url: str,
+    git: SessionGit,
+    deadline: Deadline,
+) -> str:
+    # Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
+    body: dict[str, Json] = {"url": url, **_branch_fields(git.branch, registration=True)}
+    if git.repository_default_branch:
+        body["repository_default_branch"] = git.repository_default_branch
+    if git.commit_sha:
+        body["commit_sha"] = git.commit_sha
+    build = client.json(
+        "POST",
+        "/api/v1/apps/" + quote(app_id, safe="") + "/builds/external",
+        body,
+        deadline=deadline,
+        retry=True,
+    )
+    build_id = build.get("id")
     if not isinstance(build_id, str) or not build_id:
-        raise VerifyError(
-            "SESSION_START_FAILED",
-            "Revyl app has no web build. Set url or create a web build first.",
-        )
+        raise VerifyError("API_ERROR", "Revyl registered the app URL without a build id.")
     return build_id
 
 

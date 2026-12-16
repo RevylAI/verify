@@ -32,24 +32,25 @@ Mac computers are available to organizations on a current paid Revyl plan. See [
 | Option | Meaning |
 | --- | --- |
 | `platform: 'web'` | |
-| `app.url` | A public HTTPS URL to open, registered as a build each time a session opens; Revyl reuses the build that already holds the same URL. Without `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a SHA-256 of the host, and prints its id. |
-| `app.appId` | Optional. Pins the Revyl web app, such as the id Verify printed. Required with `buildId` or `branch`. |
+| `app.url` | A public HTTPS URL. Verify registers it and opens that exact build. Revyl keeps one build per app, URL and SHA-1 commit (when available). Without `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a SHA-256 of the host, and prints its id. |
+| `app.appId` | Optional. Pins the Revyl web app, such as the id Verify printed. Required with `buildId`, and with `branch` when there is no `url`. |
 | `app.name` | Optional, with `url` and no `appId`. Names the Revyl web app Verify finds or creates, such as `'Checkout previews'`, 1 to 100 characters, instead of `Verify web <hash>`. |
 | `app.buildId` | An exact Revyl web build to open instead of a URL. Needs `appId`. |
-| `app.branch` | Branch to register the URL on, or to take the newest build from. Needs `appId`. |
-
-Give `url`, or `appId` (alone, with `buildId`, or with `branch`). See [web.md](web.md).
+| `app.branch` | With `url`, register the build on this branch. Otherwise, open this branch's default build. If you omit `branch`, URL registration uses the app's default branch and `appId` alone uses Git branch detection. See [Branches](web.md#branches). |
 | `viewport` | `{ width, height, deviceScaleFactor? }` in CSS pixels. Screenshots, and so exact-action coordinates, are `deviceScaleFactor` times the CSS size |
 | `signIn` | `{ path, secret, persona? }`: a test-only sign-in route. See [web.md](web.md). |
 | `startTimeout` | Milliseconds to wait for the browser. Default 600000. |
 | `idleTimeoutSeconds` | Revyl stops the session after this many seconds without a step or a [CDP](api.md#cdp-playwright-puppeteer) command, from 60 to 3600. Default 600. |
+
+Give `url` (with `appId` or `branch` if you like), or `appId` (alone, with `buildId`, or with `branch`). See [web.md](web.md).
 
 ## iOS and Android targets
 
 | Option | Meaning |
 | --- | --- |
 | `platform: 'ios'` or `'android'` | |
-| `app.appId` | A Revyl app; each session installs its newest build. |
+| `app.appId` | A Revyl app; each session installs the default build of its branch: the latest, or the one you pinned. |
+| `app.branch` | With `appId`: the branch whose default build to install. Omit it for Git detection, or the app's default branch if detection is off. See [Branches](mobile.md#branches). |
 | `app.buildId` | An exact Revyl build to install. |
 | `app.artifactUrl` | An HTTPS URL of an `.apk`, `.app.zip`, or `.ipa` to install. |
 | `app.bundleId` | An app already on the device to launch instead, such as a system app. |
@@ -57,7 +58,7 @@ Give `url`, or `appId` (alone, with `buildId`, or with `branch`). See [web.md](w
 | `startTimeout` | Milliseconds to wait for the device. Default 600000. |
 | `idleTimeoutSeconds` | Default 600. |
 
-Give exactly one of `appId`, `buildId`, `artifactUrl`, or `bundleId`.
+Give exactly one of `appId`, `buildId`, `artifactUrl`, or `bundleId`; `branch` goes only with `appId`.
 
 ## Computer targets
 
@@ -66,6 +67,7 @@ Give exactly one of `appId`, `buildId`, `artifactUrl`, or `bundleId`.
 | `platform: 'mac'` | A cloud macOS computer, without `app` or `device` configuration |
 | `startTimeout` | Milliseconds to wait for the computer to become active; default 600000, range 10000..1800000 |
 | `timeoutMs` | Milliseconds the computer runs from create, in whole seconds, at least 60000; Revyl sets the maximum (24 hours today). Omit it for the server's 2 hours |
+| `branch` | Mac only: the branch the [session profile](guides/session-profiles.md)'s setup reads from Git. Left out, Verify uses your checkout's Git branch. Needs a session profile |
 
 Computers do not accept `idleTimeoutSeconds`, image, provider, or cwd. The server bounds a run to its lifetime from create (2 hours by default, longer with `timeoutMs`, and `extend()` lengthens a running computer, up to Revyl's maximum from create, 24 hours today); per-operation timeout defaults to 30000 ms and accepts 1..300000 ms. See [computers.md](computers.md).
 

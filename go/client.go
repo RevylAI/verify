@@ -20,7 +20,7 @@ import (
 const (
 	backendURL = "https://backend.revyl.ai"
 	appURL     = "https://app.revyl.ai"
-	Version    = "0.8.4"
+	Version    = "0.9.0"
 )
 
 type client struct {
@@ -251,15 +251,63 @@ func httpError(r response) error {
 	return responseFailure(r, code, fmt.Sprintf("Revyl request failed (HTTP %d).", r.status))
 }
 
-func startRefusal(r response) error {
+func startRefusal(r response, target Target, branch *sessionBranch) error {
 	if r.status != 400 && r.status != 404 && r.status != 422 {
 		return nil
 	}
 	var body struct {
 		Detail json.RawMessage `json:"detail"`
+		Code   string          `json:"code"`
+	}
+	if json.Unmarshal(r.body, &body) != nil {
+		return nil
 	}
 	var detail string
-	if json.Unmarshal(r.body, &body) != nil || json.Unmarshal(body.Detail, &detail) != nil {
+	plain := json.Unmarshal(body.Detail, &detail) == nil
+	web := target.Platform == Web
+	if target.AppID != "" && target.BuildID == "" && target.URL == "" {
+		code, reason := body.Code, detail
+		if !plain {
+			var nested struct {
+				Error   string `json:"error"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(body.Detail, &nested) == nil {
+				reason = nested.Message
+				if nested.Error != "" {
+					code = nested.Error
+				}
+			}
+		}
+		legacySelection := code == "" || code == "invalid_request" || code == "not_found" || code == "web_build_selection_invalid"
+		if legacySelection && strings.HasPrefix(reason, `Branch "`) && strings.HasSuffix(reason, `" is pinned to an unavailable build; pin another build or unpin the branch`) {
+			return &Error{Code: ErrInvalidArgument, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl app %s has an unavailable pinned build. Pin another build or unpin the branch.", target.AppID)}
+		}
+		if branch != nil && !branch.detected {
+			if code == "branch_not_found" || code == "branch_has_no_build" {
+				remedy := "Register a deployed HTTPS URL with verify.Target{Platform: verify.Web, URL: ..., AppID: ..., Branch: ...}"
+				if !web {
+					artifact := "./app.apk"
+					if target.Platform == IOS {
+						artifact = "./App.app.zip"
+					}
+					remedy = fmt.Sprintf("Upload a build with revyl build upload --file %s --app %s --branch='%s'", artifact, target.AppID, strings.ReplaceAll(branch.name, "'", `'\''`))
+				}
+				return &Error{Code: ErrNotFound, HTTPStatus: r.status, Message: fmt.Sprintf("Branch \"%s\" has no build of Revyl app %s, so no session was started. %s, or leave out Branch.", branch.name, target.AppID, remedy)}
+			}
+		}
+		if web && (code == "branch_has_no_build" || code == "web_build_not_found") {
+			on := ""
+			if branch != nil {
+				on = " on " + branch.name + " or the app's default branch"
+			}
+			return &Error{Code: ErrSessionStartFailed, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl app %s has no web build%s. Set URL to a deployed HTTPS URL.", target.AppID, on)}
+		}
+		if web && code == "web_app_not_found" {
+			return &Error{Code: ErrConfigInvalid, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl has no web app %s in this API key's organization. Check AppID: it must be a Web app's ID.", target.AppID)}
+		}
+	}
+	if web || !plain {
 		return nil
 	}
 	detail = strings.TrimSpace(detail)
@@ -274,6 +322,10 @@ func startRefusal(r response) error {
 		fix = "Check AppID and BuildID: copy them from the app's page in Revyl, use an API key from the same organization, and upload a build if the app has none. No session was started."
 	}
 	return &Error{Code: ErrInvalidArgument, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl refused to start the session (HTTP %d): %s %s", r.status, sentence(detail), fix)}
+}
+
+func (c *client) fetchDeviceSession(ctx context.Context, sessionID string, into any) error {
+	return c.json(ctx, http.MethodGet, "/api/v1/execution/device-sessions/"+url.PathEscape(sessionID), nil, true, 30*time.Second, into)
 }
 
 func (c *client) json(ctx context.Context, method, path string, body any, retry bool, timeout time.Duration, into any) error {

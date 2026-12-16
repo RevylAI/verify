@@ -23,6 +23,15 @@ def text_length(text: str) -> int:
     return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
 
+def is_build_branch_name(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and 1 <= len(name) <= 255
+        and name == name.strip()
+        and not re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", name)
+    )
+
+
 _WEB_URL = re.compile(r"https://[^/?#@\s]+(/[^?#\s]*)?")
 _PRIVATE_HOST = re.compile(
     r"localhost|.+\.localhost|.+\.local|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]"
@@ -90,6 +99,12 @@ class Target:
     build_id: str | None = None
     artifact_url: str | None = None
     branch: str | None = None
+    """The branch: your Git branch, or a name you choose for a line of builds without Git. Web
+    with url: the URL build lands on it, even when Git has no such branch. Web with app_id and no
+    url, and iOS and Android with app_id: the session runs the branch's default build (its latest,
+    or the one you pinned), and open() fails when it has none. Mac: the branch the session profile's
+    setup reads from Git. If you omit branch, Verify detects your Git branch for build selection
+    and profiles, not URL registration. Revyl registers the URL on the app's default branch."""
     device_model: str | None = None
     os_version: str | None = None
     start_timeout: float = 600
@@ -162,20 +177,32 @@ class Target:
             "url",
             "build_id",
             "artifact_url",
-            "branch",
             "device_model",
             "os_version",
         ):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 bad("Target identifiers must be non-empty strings.")
+        if self.branch is not None and not is_build_branch_name(self.branch):
+            bad(
+                "branch must be a string of 1-255 characters without surrounding whitespace "
+                "or control characters."
+            )
         if self.platform in ("mac", "linux"):
+            if self.platform == "linux" and self.branch is not None:
+                bad(
+                    "branch applies only to Mac computers, whose session profile reads it; "
+                    "leave it out for Linux."
+                )
             if any(
                 getattr(self, field.name) is not None
                 for field in fields(self)
-                if field.name not in ("platform", "start_timeout", "timeout", "inference")
+                if field.name not in ("platform", "start_timeout", "timeout", "inference", "branch")
             ):
-                bad("Computer targets accept only platform, start_timeout, timeout, and inference.")
+                bad(
+                    "Computer targets accept only platform, start_timeout, timeout, inference, "
+                    "and on Mac, branch."
+                )
             if self.inference is True and self.platform == "linux":
                 bad(
                     'inference is for Mac computers only; use Target(platform="mac", '
@@ -221,10 +248,15 @@ class Target:
                     "Web does not accept bundle_id, artifact_url, device_model or os_version; "
                     'it opens a url, such as Target(platform="web", url="https://example.com").'
                 )
-            if not self.app_id and (self.build_id or self.branch):
+            if not self.app_id and self.build_id:
                 bad(
-                    "build_id and branch need app_id, the Revyl web app they belong to: pass "
-                    "app_id with them, or url alone to open a URL."
+                    "build_id needs app_id, the Revyl web app it belongs to: pass app_id with "
+                    "it, or url alone to open a URL."
+                )
+            if not self.app_id and not self.url and self.branch:
+                bad(
+                    "branch needs url or app_id: pass url and branch to register the URL on the "
+                    "branch, or app_id and branch to open the branch's default build."
                 )
             if not self.app_id and not self.url:
                 bad(
@@ -237,8 +269,6 @@ class Target:
                     bad("url " + problem)
             if self.build_id and (self.url or self.branch):
                 bad("build_id cannot be combined with url or branch.")
-            if self.branch and text_length(self.branch) > 255:
-                bad("branch must be non-empty and at most 255 characters.")
             if self.app_name is not None:
                 if self.app_id is not None:
                     bad(
@@ -291,10 +321,19 @@ class Target:
                 )
             return
         if any(
-            value is not None
-            for value in (self.url, self.branch, self.app_name, self.viewport, self.sign_in)
+            value is not None for value in (self.url, self.app_name, self.viewport, self.sign_in)
         ):
-            bad("url, branch, app_name, viewport, and sign_in apply only to web targets.")
+            bad("url, app_name, viewport, and sign_in apply only to web targets.")
+        if self.branch is not None and (
+            self.app_id is None
+            or any(
+                value is not None for value in (self.build_id, self.artifact_url, self.bundle_id)
+            )
+        ):
+            bad(
+                "branch picks the build of app_id: pass app_id and branch. With build_id, "
+                "artifact_url or bundle_id there is no build to pick."
+            )
         if not hosted and (
             sum(
                 value is not None

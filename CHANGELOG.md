@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.10.0 (unreleased)
+
+Released together with Python 0.8.0 and Go v0.9.0: the three are the same release, with the same features.
+
+- **Breaking change:** On web, iOS and Android, `app: { appId }` now selects your checkout's Git branch instead of always using the app's default branch. It runs the selected branch's pinned build, or its latest if unpinned. If the detected branch has no build, Revyl uses the default branch's build and Verify logs the fallback. Apps with Git branch detection off still use their default branch. To keep targeting a particular branch, pass its name in `branch`.
+- With a web `url`, Verify opens the exact build it registers. Registration sends `branch` and `branch_source` only when the target names a branch. Otherwise Revyl registers the URL on the app's default branch.
+- URL registration sends `repository_default_branch` so a Revyl app with no connected repository can adopt it while its default branch has no builds. Verify uses the matching GitHub Actions event, GitLab's `CI_DEFAULT_BRANCH` or Buildkite's `BUILDKITE_PIPELINE_DEFAULT_BRANCH`, then your checkout's `origin/HEAD`, and leaves it out when none names one.
+- Revyl keeps one build per app, URL and SHA-1 commit (when available). Registering it on another branch can return HTTP 409. URL registrations send the checkout's SHA-1 as `commit_sha` so opening the same URL on another commit creates a separate build.
+- GitLab CI branch and merge-request pipelines detect their Git branch on detached checkouts when `CI_COMMIT_SHA` matches HEAD. Tags and SHA mismatches leave the branch unset; a named local branch or an explicit target branch still wins. Fork merge requests use `namespace:branch`, as GitHub fork pull requests do.
+- iOS and Android targets take `app: { appId, branch }` to name a branch, as web does. A named branch with no build throws `NOT_FOUND`, says how to upload one, and starts no session; it never falls back to another branch.
+- A web target takes `app: { url, branch }` without `appId`: the URL's build lands on that branch of the web app Verify finds or creates. `app: { appId, branch }` runs that branch's pinned build when it has one, instead of its latest.
+- A Mac computer takes `branch`, such as `{ platform: 'mac', branch: 'release/4.3' }`: the branch its session profile's setup reads from Git. It needs a session profile, and Linux computers don't take it. When its profile sets `requires_repository_checkout` and Git doesn't have the branch, `open()` throws `CONFIG_INVALID` with reason `repository_branch_not_found`.
+- A session profile's setup reads the target's `branch` when it names one, else your Git branch as before.
+- Revyl picks the build when the session starts: a web start no longer reads the app and lists its builds first. A web app with no build there still throws `SESSION_START_FAILED`.
+- Starts send `branch` and `branch_source` along with the older `branch_name` or `git_branch_name`.
+
+## Go 0.9.0 (unreleased)
+
+To be published as the `go/v0.9.0` tag. Same release as TypeScript 0.10.0.
+
+- **Breaking change:** `AppID` alone now selects the checkout's Git branch, as in TypeScript 0.10.0. Apps with detection off keep using their default branch. Set `Branch` to keep targeting a particular branch.
+- iOS and Android take `Branch` with `AppID`. A named branch with no build returns `ErrNotFound` and starts no session.
+- A web target takes `URL` and `Branch` without `AppID`. URL registration sends a branch only when you set `Branch`. `AppID` with `Branch` runs that branch's pinned build when it has one.
+- `Target{Platform: verify.Mac, Branch: "release/4.3"}` picks the branch the session profile's setup reads from Git; it needs a profile, and Linux doesn't take it. `ErrConfigInvalid` with reason `repository_branch_not_found` (`verify.ReasonRepositoryBranchNotFound`) means Git doesn't have the branch a profile with `requires_repository_checkout` reads.
+- A web start no longer reads the app and lists its builds first: Revyl picks the build.
+- `verify.Version` and the `User-Agent` report 0.9.0.
+
+## Python 0.8.0 (unreleased)
+
+Same release as TypeScript 0.10.0.
+
+- **Breaking change:** `app_id` alone now selects the checkout's Git branch, as in TypeScript 0.10.0. Apps with detection off keep using their default branch. Set `branch` to keep targeting a particular branch.
+- iOS and Android take `branch` with `app_id`. A named branch with no build raises `NOT_FOUND` and starts no session.
+- A web target takes `url` and `branch` without `app_id`. URL registration sends a branch only when you set `branch`. `app_id` with `branch` runs that branch's pinned build when it has one.
+- `Target(platform="mac", branch="release/4.3")` picks the branch the session profile's setup reads from Git; it needs a profile, and Linux doesn't take it. `CONFIG_INVALID` with reason `repository_branch_not_found` means Git doesn't have the branch a profile with `requires_repository_checkout` reads.
+- A web start no longer reads the app and lists its builds first: Revyl picks the build.
+- `revyl_verify.__version__` and the `User-Agent` report 0.8.0.
+
+## Verify plugin 1.4.3
+
+- The `revyl-verify` skill distinguishes Git branch detection for `appId` from URL registration, and its version links name Verify 0.10.0, Python 0.8.0 and Go v0.9.0.
+
 ## 0.9.4 (2026-12-10)
 
 Released together with Python 0.7.4 and Go v0.8.4: the three are the same release, with the same features.

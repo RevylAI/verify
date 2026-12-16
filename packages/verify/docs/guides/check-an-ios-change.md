@@ -60,7 +60,7 @@ The script exits 0 when the validation passes. When it doesn't, `validation()` t
 Replace the target's `app` with your app in Revyl, and the steps with the change you made:
 
 ```ts
-const session = await open({ platform: 'ios', app: { appId: '<your app id>' } });   // installs the app's newest build
+const session = await open({ platform: 'ios', app: { appId: '<your app id>' } });   // installs the selected branch's default build
 // or pin one binary: app: { buildId: '<build id>' }
 
 await session.instruction('Add the first product to the cart.');
@@ -109,7 +109,7 @@ _, err = s.Screenshot(ctx, "about.png")
 return err
 ```
 
-Install with `go get github.com/RevylAI/verify/go@v0.8.4`; the [Go README](https://github.com/RevylAI/verify/blob/go/v0.8.4/go/README.md#quick-start-ios-settings) has the whole program. Your app: `AppID: "<your app id>"` or `BuildID: "<build id>"`.
+Install with `go get github.com/RevylAI/verify/go@v0.9.0`; the [Go README](https://github.com/RevylAI/verify/blob/go/v0.9.0/go/README.md#quick-start-ios-settings) has the whole program. Your app: `AppID: "<your app id>"` or `BuildID: "<build id>"`.
 
 ## Limits and errors
 

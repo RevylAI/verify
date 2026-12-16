@@ -33,9 +33,13 @@ try {
 }
 ```
 
-Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a hash of the host, or the name in `app: { url, name: 'Checkout previews' }` (not with `appId`), and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` and `branch` need it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`. Or open the configured target and go to the page:
+Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a hash of the host, or the name in `app: { url, name: 'Checkout previews' }` (not with `appId`), and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` needs it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`.
+
+With `url`, Verify opens the exact build it registers. Set `branch` to choose where it lands. Otherwise Revyl registers the URL on the app's default branch. Revyl keeps one build per app, URL and SHA-1 commit (when available); registering it on another branch can return HTTP 409. With `appId` alone, Revyl uses the detected Git branch's default build, falling back to the app's default branch if detection is off, no branch is detected or the branch has no build.
 
 The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open the app URL: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
+
+Or open the configured target and go to the page:
 
 ```ts
 const session = await open('web'); // the web target in verify.config.ts
@@ -56,7 +60,7 @@ try {
 }
 ```
 
-Without a config, pass a target. `open({ platform: 'android', app: { appId: '<Revyl app id>' } })` installs the newest build of that Revyl app. `app: { bundleId: 'com.apple.Preferences' }` on iOS, or `'com.android.settings'` on Android, opens the built-in Settings app, which needs no upload. A new build of the user's app has to be uploaded to Revyl first, for example with `revyl build upload`; pass `buildId` to pin one build. `device: { model: 'iPhone 16', osVersion: 'iOS 18.5' }` picks the simulator.
+Without a config, pass a target. `open({ platform: 'android', app: { appId: '<Revyl app id>' } })` installs the selected branch's pinned build, or its latest if unpinned. Without `branch`, Revyl uses the detected Git branch, falling back to the app's default branch if detection is off, no branch is detected or the branch has no build. `app: { bundleId: 'com.apple.Preferences' }` on iOS, or `'com.android.settings'` on Android, opens the built-in Settings app, which needs no upload. A new build of the user's app has to be uploaded to Revyl first, for example with `revyl build upload`; pass `buildId` to pin one build. `device: { model: 'iPhone 16', osVersion: 'iOS 18.5' }` picks the simulator.
 
 ## Use a Mac computer
 
@@ -157,7 +161,7 @@ To read a finished session's result after the script exited, run `npx @revyl/ver
 
 ## Python and Go
 
-Use the SDK in the project's language; the steps and rules above are the same, and a web app is pinned with `app_id=` in Python and `AppID:` in Go. TypeScript 0.9.4, Python 0.7.4 and Go v0.8.4 are the same release with the same features.
+Use the SDK in the project's language; the steps and rules above are the same, and a web app is pinned with `app_id=` in Python and `AppID:` in Go. TypeScript 0.10.0, Python 0.8.0 and Go v0.9.0 are the same release with the same features.
 
 ```python
 # pip install revyl-verify  (Python 3.10 or later)
@@ -168,7 +172,7 @@ with open(Target(platform="web", url="https://example.com/pricing")) as session:
 ```
 
 ```go
-// go get github.com/RevylAI/verify/go@v0.8.4
+// go get github.com/RevylAI/verify/go@v0.9.0
 session, err := verify.Open(ctx, verify.Target{Platform: verify.Web, URL: "https://example.com/pricing"})
 if err != nil {
 	return err
@@ -183,4 +187,4 @@ if _, err := session.Validation(ctx, "The page shows a pricing table with at lea
 
 - The docs for the installed version are in `node_modules/@revyl/verify/docs/`: `agents.md` for agents, `api.md` for every call, `errors.md` for every error.
 - Online: https://docs.revyl.com/verify, with guides to [check an iOS change](https://docs.revyl.com/verify/guides/check-an-ios-change), [run one script on iOS, Android and the web](https://docs.revyl.com/verify/guides/every-platform), [start signed in](https://docs.revyl.com/verify/guides/session-profiles), [use Playwright over CDP](https://docs.revyl.com/verify/guides/playwright-cdp), [drive a cloud Mac](https://docs.revyl.com/verify/guides/mac-computer), [check a Mac's screen with its own model](https://docs.revyl.com/verify/guides/mac-model-checks), [check apps inside an inference Mac](https://docs.revyl.com/verify/guides/apps-inside-an-inference-mac) and [keep a Mac between runs](https://docs.revyl.com/verify/guides/persistent-computers).
-- Python: https://github.com/RevylAI/verify/blob/py/v0.7.4/python/README.md. Go: https://github.com/RevylAI/verify/blob/go/v0.8.4/go/README.md. TypeScript docs for this version: https://github.com/RevylAI/verify/tree/v0.9.4/packages/verify/docs.
+- Python: https://github.com/RevylAI/verify/blob/py/v0.8.0/python/README.md. Go: https://github.com/RevylAI/verify/blob/go/v0.9.0/go/README.md. TypeScript docs for this version: https://github.com/RevylAI/verify/tree/v0.10.0/packages/verify/docs.

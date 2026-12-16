@@ -93,7 +93,7 @@ ${appId ? `        // A public HTTPS URL, such as a preview deployment, opened a
       ? `    ${platform}: {
       platform: '${platform}',
       app: {
-        // The Revyl app to install: each session installs its newest build. Use buildId to pin one build.
+        // Installs the selected branch's pinned build, or its latest if unpinned. Use buildId for an exact build.
         appId: '${appId}',
       },
     },`
