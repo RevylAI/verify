@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parse as parseYaml } from 'yaml';
 import type { RawResponse } from './api/client.js';
 import type { BuildGitMetadata, Platform } from './api/types.js';
+import { isBuildBranchName } from './config.js';
 import { VerifyError, isVerifyError, type RefusalReason } from './errors.js';
 
 /** How a session profile run ended, as Revyl reports it. */
@@ -25,6 +26,12 @@ export interface SessionProfileFields {
 export interface SessionBranch {
   name: string;
   detected: boolean;
+}
+
+export interface SessionGit {
+  branch?: SessionBranch;
+  repositoryDefaultBranch?: string;
+  metadata?: BuildGitMetadata;
 }
 
 /** What open() sends for a session profile, and the name it waits on. implicit marks the project's default, which the caller didn't ask for. */
@@ -246,63 +253,40 @@ function findRepositoryScript(scriptsDir: string, name: string, unavailable: (re
   return matches[0];
 }
 
-/**
- * The Git branch the Revyl CLI would send from this checkout, ported from DetectGitBranch with a work directory in
- * revyl-cli/internal/buildselection/git_branch.go: GitHub Actions', GitLab's or Buildkite's branch when the checkout is the
- * code CI built, otherwise the checked-out branch. Every Git call shares one 5-second budget.
- */
-export async function detectGitBranch(directory: string): Promise<string | undefined> {
-  const deadline = Date.now() + GIT_TIMEOUT_MS;
-  const checkout = await readCheckout((...args) => runGit(directory, deadline, args));
-  let detected: { name: string } | undefined;
-  if (checkout) {
-    detected = detectCIBranch(checkout);
-    if (!detected && checkout.branch && !syntheticGitHubBranch(checkout.branch)) detected = branchCandidate(checkout.branch);
-  } else if (Date.now() < deadline) {
-    detected = detectCIBranch(undefined);
+export async function readSessionGit(directory: string, namedBranch: string | undefined, needIdentity: boolean): Promise<SessionGit> {
+  const session: SessionGit = {};
+  if (namedBranch) {
+    session.branch = { name: namedBranch, detected: false };
+    if (!needIdentity) return session;
   }
-  return detected?.name || undefined;
-}
-
-/**
- * The repository's default branch as CI or the checkout reports it, for an app with no connected repository to adopt:
- * GitHub Actions' event repository.default_branch, GitLab's CI_DEFAULT_BRANCH or Buildkite's
- * BUILDKITE_PIPELINE_DEFAULT_BRANCH, else the checkout's origin/HEAD. Undefined when none names one. The Git call gets the
- * same 5-second budget as detectGitBranch, and any failure means no answer.
- */
-export async function detectRepositoryDefaultBranch(directory: string): Promise<string | undefined> {
-  const fromCI = [
-    env('GITHUB_ACTIONS') === 'true' ? readBranchEvent(env('GITHUB_EVENT_PATH')).repositoryDefaultBranch : '',
-    env('GITLAB_CI') === 'true' ? env('CI_DEFAULT_BRANCH') : '',
-    env('BUILDKITE') === 'true' ? env('BUILDKITE_PIPELINE_DEFAULT_BRANCH') : '',
-  ]
-    .map((name) => name.trim())
-    .find(Boolean);
-  if (fromCI) return fromCI;
-  const head = await runGit(directory, Date.now() + GIT_TIMEOUT_MS, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-  const name = head.ok ? head.stdout.toString('utf8').trim().replace(/^origin\//, '') : '';
-  return name || undefined;
-}
-
-export async function detectGitMetadata(directory: string): Promise<BuildGitMetadata | undefined> {
   const deadline = Date.now() + GIT_TIMEOUT_MS;
-  const inside = await runGit(directory, deadline, ['rev-parse', '--is-inside-work-tree']);
-  if (!inside.ok || inside.stdout.toString('utf8').trim() !== 'true') return undefined;
-  const head = await runGit(directory, deadline, ['rev-parse', '--verify', 'HEAD']);
-  const commit = head.stdout.toString('utf8').trim();
-  if (!head.ok || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commit)) return undefined;
-  const origin = await runGit(directory, deadline, ['remote', 'get-url', 'origin']);
-  let remote = origin.ok ? origin.stdout.toString('utf8').trim() : '';
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(remote)) {
-    remote = remote.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/, '$1').split(/[?#]/, 1)[0] ?? '';
+  const git = (...args: string[]) => runGit(directory, deadline, args);
+  const checkout = await readCheckout(git, needIdentity);
+  if (!checkout && Date.now() >= deadline) return session;
+  const ci = detectCIBranch(checkout);
+  if (!session.branch) {
+    let detected = ci.branch;
+    if (!detected && checkout?.branch && !syntheticGitHubBranch(checkout.branch)) detected = branchCandidate(checkout.branch);
+    if (detected?.name) session.branch = { name: detected.name, detected: true };
   }
-  return { commit, ...(remote ? { remote } : {}) };
+  if (!needIdentity) return session;
+  if (checkout?.head) session.metadata = { commit: checkout.head, remote: checkout.remote || undefined };
+  if (isBuildBranchName(ci.repositoryDefaultBranch)) {
+    session.repositoryDefaultBranch = ci.repositoryDefaultBranch;
+  } else if (checkout) {
+    const head = await git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD');
+    const ref = head.stdout.toString('utf8').replace(/[\r\n]+$/, '');
+    const name = ref.startsWith('refs/remotes/origin/') ? ref.slice('refs/remotes/origin/'.length) : '';
+    if (head.ok && isBuildBranchName(name)) session.repositoryDefaultBranch = name;
+  }
+  return session;
 }
 
 interface Checkout {
   branch: string;
   head: string;
   repository: string;
+  remote: string;
   parents: string[];
 }
 
@@ -332,10 +316,10 @@ function runGit(dir: string, deadline: number, args: string[]): Promise<{ ok: bo
   });
 }
 
-async function readCheckout(git: (...args: string[]) => Promise<{ ok: boolean; stdout: Buffer }>): Promise<Checkout | undefined> {
+async function readCheckout(git: (...args: string[]) => Promise<{ ok: boolean; stdout: Buffer }>, needIdentity: boolean): Promise<Checkout | undefined> {
   const inside = await git('rev-parse', '--is-inside-work-tree');
   if (!inside.ok || inside.stdout.toString('utf8').trim() !== 'true') return undefined;
-  const checkout: Checkout = { branch: '', head: '', repository: '', parents: [] };
+  const checkout: Checkout = { branch: '', head: '', repository: '', remote: '', parents: [] };
   const ref = await git('symbolic-ref', '--quiet', 'HEAD');
   const heads = Buffer.from('refs/heads/');
   if (ref.ok && ref.stdout.subarray(0, heads.length).equals(heads)) {
@@ -347,11 +331,21 @@ async function readCheckout(git: (...args: string[]) => Promise<{ ok: boolean; s
       checkout.branch = INVALID_UTF8_BRANCH;
     }
   }
-  if (checkout.branch && env('GITHUB_ACTIONS') !== 'true' && env('BUILDKITE') !== 'true') return checkout;
-  checkout.head = (await git('rev-parse', '--verify', 'HEAD')).stdout.toString('utf8').trim();
-  checkout.repository = normalizeRepository((await git('remote', 'get-url', 'origin')).stdout.toString('utf8'));
-  if (env('GITHUB_ACTIONS') === 'true' && env('GITHUB_REF').startsWith('refs/pull/')) {
-    for (const line of (await git('cat-file', '-p', 'HEAD')).stdout.toString('utf8').split('\n')) {
+  if (!needIdentity && checkout.branch && env('GITHUB_ACTIONS') !== 'true' && env('BUILDKITE') !== 'true') return checkout;
+  const head = await git('rev-parse', '--verify', 'HEAD');
+  const commit = head.stdout.toString('utf8').trim();
+  if (head.ok && isFullCommitSha(commit)) checkout.head = commit.toLowerCase();
+  const origin = await git('remote', 'get-url', 'origin');
+  if (origin.ok) {
+    let remote = origin.stdout.toString('utf8').trim();
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(remote)) {
+      remote = remote.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/, '$1').split(/[?#]/, 1)[0] ?? '';
+    }
+    checkout.remote = remote;
+    checkout.repository = normalizeRepository(remote);
+  }
+  if (checkout.head && env('GITHUB_ACTIONS') === 'true' && env('GITHUB_REF').startsWith('refs/pull/')) {
+    for (const line of (await git('cat-file', '-p', checkout.head)).stdout.toString('utf8').split('\n')) {
       if (line === '') break;
       if (line.startsWith('parent ')) checkout.parents.push(line.slice('parent '.length));
     }
@@ -364,75 +358,90 @@ function syntheticGitHubBranch(branch: string): boolean {
   return branch === env('GITHUB_REF_NAME') || branch === env('GITHUB_REF');
 }
 
-/** A detected branch: undefined when CI and the checkout name none; name '' when CI owns the answer but has no usable name. */
-function detectCIBranch(checkout: Checkout | undefined): { name: string } | undefined {
+interface CIBranches {
+  branch?: { name: string };
+  repositoryDefaultBranch?: string;
+}
+
+function detectCIBranch(checkout: Checkout | undefined): CIBranches {
   if (env('GITHUB_ACTIONS') === 'true') return detectGitHubBranch(checkout);
   if (env('GITLAB_CI') === 'true') return detectGitLabBranch(checkout);
   if (env('BUILDKITE') === 'true') return detectBuildkiteBranch(checkout);
-  return undefined;
+  return {};
 }
 
-function detectGitHubBranch(checkout: Checkout | undefined): { name: string } | undefined {
+function detectGitHubBranch(checkout: Checkout | undefined): CIBranches {
   const event = readBranchEvent(env('GITHUB_EVENT_PATH'));
+  const { repositoryDefaultBranch } = event;
   const repository = normalizeRepository(env('GITHUB_REPOSITORY'));
-  if (!repository) return undefined;
+  if (!repository) return checkout ? {} : { repositoryDefaultBranch };
   const pr = event.pullRequest;
   if (pr.headRef && pr.headSha) {
     const baseRepository = normalizeRepository(pr.baseRepository);
     const headRepository = normalizeRepository(pr.headRepository);
-    if (baseRepository !== repository || !headRepository) return undefined;
+    if (baseRepository !== repository || !headRepository) return checkout ? {} : { repositoryDefaultBranch };
     if (checkout) {
-      if (checkout.branch && checkout.branch !== pr.headRef && !syntheticGitHubBranch(checkout.branch)) return undefined;
-      if (checkout.repository !== baseRepository && checkout.repository !== headRepository) return undefined;
+      if (checkout.repository !== baseRepository && checkout.repository !== headRepository) return {};
       const ref = env('GITHUB_REF');
       const mergeCheckout = ref.startsWith('refs/pull/') && ref.endsWith('/merge') && sameCommit(checkout.head, env('GITHUB_SHA')) && checkout.parents.some((parent) => sameCommit(parent, pr.headSha));
-      if (!sameCommit(checkout.head, pr.headSha) && !mergeCheckout) return undefined;
+      if (!sameCommit(checkout.head, pr.headSha) && !mergeCheckout) return {};
+      if (checkout.branch && checkout.branch !== pr.headRef && !syntheticGitHubBranch(checkout.branch)) return { repositoryDefaultBranch };
     }
-    return pullRequestHeadBranch(pr.headRef, pr.headRepository, headRepository !== baseRepository);
+    return { branch: pullRequestHeadBranch(pr.headRef, pr.headRepository, headRepository !== baseRepository), repositoryDefaultBranch };
   }
-  if (checkout?.branch) return undefined;
+  if (checkout && (checkout.repository !== repository || !sameCommit(checkout.head, env('GITHUB_SHA')))) return {};
   const ref = env('GITHUB_REF');
-  if (env('GITHUB_HEAD_REF') || env('GITHUB_REF_TYPE') === 'tag' || !ref.startsWith('refs/heads/')) return undefined;
-  if (checkout && (checkout.repository !== repository || !sameCommit(checkout.head, env('GITHUB_SHA')))) return undefined;
-  return branchCandidate(ref.slice('refs/heads/'.length));
+  if (checkout && ref.startsWith('refs/pull/')) return {};
+  if (checkout?.branch || env('GITHUB_HEAD_REF') || env('GITHUB_REF_TYPE') === 'tag' || !ref.startsWith('refs/heads/')) return { repositoryDefaultBranch };
+  return { branch: branchCandidate(ref.slice('refs/heads/'.length)), repositoryDefaultBranch };
 }
 
-function detectGitLabBranch(checkout: Checkout | undefined): { name: string } | undefined {
-  if (!checkout || checkout.branch || env('CI_COMMIT_TAG') || !sameCommit(checkout.head, env('CI_COMMIT_SHA'))) return undefined;
-  if (env('CI_MERGE_REQUEST_IID')) {
-    const sourceProject = env('CI_MERGE_REQUEST_SOURCE_PROJECT_PATH');
-    const targetProject = env('CI_MERGE_REQUEST_PROJECT_PATH');
+function detectGitLabBranch(checkout: Checkout | undefined): CIBranches {
+  if (checkout && !sameCommit(checkout.head, env('CI_COMMIT_SHA'))) return {};
+  const repositoryDefaultBranch = env('CI_DEFAULT_BRANCH');
+  if (!checkout) return { repositoryDefaultBranch };
+  const mergeRequest = env('CI_MERGE_REQUEST_IID');
+  const server = (env('CI_SERVER_URL') || 'https://gitlab.com').replace(/\/$/, '');
+  const sourceProject = mergeRequest ? env('CI_MERGE_REQUEST_SOURCE_PROJECT_PATH') : '';
+  const targetProject = mergeRequest ? env('CI_MERGE_REQUEST_PROJECT_PATH') : '';
+  const sourceRepository = sourceProject ? `${server}/${sourceProject}` : '';
+  const targetRepository = targetProject ? `${server}/${targetProject}` : '';
+  const project = env('CI_PROJECT_URL') || (env('CI_PROJECT_PATH') ? `${server}/${env('CI_PROJECT_PATH')}` : '');
+  const repositories = [project, sourceRepository, targetRepository].filter(Boolean);
+  if (repositories.length && (!checkout.repository || !repositories.some((remote) => normalizeRepository(remote) === checkout.repository))) return {};
+  if (checkout.branch || env('CI_COMMIT_TAG')) return { repositoryDefaultBranch };
+  if (mergeRequest) {
     const fork = sourceProject !== '' && targetProject !== '' && sourceProject !== targetProject;
-    const sourceRepository = `${(env('CI_SERVER_URL') || 'https://gitlab.com').replace(/\/$/, '')}/${sourceProject}`;
-    return pullRequestHeadBranch(env('CI_MERGE_REQUEST_SOURCE_BRANCH_NAME'), sourceRepository, fork);
+    return { branch: pullRequestHeadBranch(env('CI_MERGE_REQUEST_SOURCE_BRANCH_NAME'), sourceRepository, fork), repositoryDefaultBranch };
   }
-  return branchCandidate(env('CI_COMMIT_BRANCH'));
+  return { branch: branchCandidate(env('CI_COMMIT_BRANCH')), repositoryDefaultBranch };
 }
 
-function detectBuildkiteBranch(checkout: Checkout | undefined): { name: string } | undefined {
-  if (env('BUILDKITE_TAG')) return undefined;
+function detectBuildkiteBranch(checkout: Checkout | undefined): CIBranches {
+  const repositoryDefaultBranch = env('BUILDKITE_PIPELINE_DEFAULT_BRANCH');
   let repositoryUrl = env('BUILDKITE_REPO');
   const pipelineRepository = normalizeRepository(repositoryUrl);
-  if (!pipelineRepository) return undefined;
+  if (!pipelineRepository) return checkout ? {} : { repositoryDefaultBranch };
   let repository = pipelineRepository;
   const review = env('BUILDKITE_PULL_REQUEST');
   const reviewed = /^[+-]?[0-9]+$/.test(review) && BigInt(review) > 0n && BigInt(review) <= 9223372036854775807n;
   if (reviewed && env('BUILDKITE_PULL_REQUEST_REPO')) {
     repositoryUrl = env('BUILDKITE_PULL_REQUEST_REPO');
     repository = normalizeRepository(repositoryUrl);
-    if (!repository) return undefined;
+    if (!repository) return checkout ? {} : { repositoryDefaultBranch };
   }
   const fork = repository !== pipelineRepository;
   const commit = env('BUILDKITE_PULL_REQUEST_HEAD_COMMIT') || env('BUILDKITE_COMMIT');
   let branch = env('BUILDKITE_BRANCH');
   if (fork && branch.includes(':')) branch = branch.slice(branch.indexOf(':') + 1);
   if (checkout) {
-    if (checkout.repository !== repository || !sameCommit(checkout.head, commit)) return undefined;
-    if (checkout.branch && checkout.branch !== branch) return undefined;
+    if (checkout.repository !== repository || !sameCommit(checkout.head, commit)) return {};
+    if (checkout.branch && checkout.branch !== branch) return { repositoryDefaultBranch };
   }
-  if (reviewed) return pullRequestHeadBranch(branch, repositoryUrl, fork);
-  if (checkout?.branch) return undefined;
-  return branchCandidate(branch);
+  if (env('BUILDKITE_TAG')) return { repositoryDefaultBranch };
+  if (reviewed) return { branch: pullRequestHeadBranch(branch, repositoryUrl, fork), repositoryDefaultBranch };
+  if (checkout?.branch) return { repositoryDefaultBranch };
+  return { branch: branchCandidate(branch), repositoryDefaultBranch };
 }
 
 /** A pull request's own branch, as owner:branch for a fork. A verified pull request without a usable name still answers. */
@@ -543,8 +552,12 @@ function repositoryNamespace(value: string): string {
   return segments.slice(0, -1).join('/');
 }
 
+function isFullCommitSha(commit: string): boolean {
+  return (commit.length === 40 || commit.length === 64) && /^[0-9a-f]+$/i.test(commit);
+}
+
 function sameCommit(a: string, b: string): boolean {
-  return (a.length === 40 || a.length === 64) && a.length === b.length && /^[0-9a-f]+$/i.test(a) && a.toLowerCase() === b.toLowerCase();
+  return isFullCommitSha(a) && a.toLowerCase() === b.toLowerCase();
 }
 
 /** The session_profile a start response or session report carries, read in this one place. */

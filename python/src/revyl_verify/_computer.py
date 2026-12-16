@@ -25,6 +25,7 @@ from ._agent import (
     check_key,
 )
 from ._cleanup import track, untrack
+from ._git_branch import SessionGit
 from ._models import (
     ComputerInferenceReadiness,
     ComputerProcess,
@@ -41,7 +42,6 @@ from ._models import (
 from ._session import Session, _check_settle, _location, png_size, save_screenshot
 from ._session_profile import (
     REPOSITORY_RETRY_DELAYS,
-    SessionBranch,
     SessionProfilePlan,
     missing_branch_notice,
     profile_failed_error,
@@ -534,12 +534,10 @@ class ComputerSession(Session):
         expires_at: datetime | None = None,
         profile: SessionProfilePlan | None = None,
         computer_inference: bool = False,
-        find_branch: Callable[[], SessionBranch | None] | None = None,
-        find_repository_default_branch: Callable[[], str | None] | None = None,
+        find_session_git: Callable[[], SessionGit] | None = None,
     ) -> ComputerSession:
         """Starts the computer. A Mac's branch reaches Revyl through the profile plan, so
-        find_branch is unused here, and so is find_repository_default_branch: a computer
-        registers no URL build."""
+        find_session_git is unused here."""
         if (
             target.platform not in {"mac", "linux"}
             or computer_session_id is not None

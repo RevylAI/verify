@@ -23,6 +23,15 @@ def text_length(text: str) -> int:
     return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
 
+def is_build_branch_name(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and 1 <= len(name) <= 255
+        and name == name.strip()
+        and not re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", name)
+    )
+
+
 _WEB_URL = re.compile(r"https://[^/?#@\s]+(/[^?#\s]*)?")
 _PRIVATE_HOST = re.compile(
     r"localhost|.+\.localhost|.+\.local|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]"
@@ -94,9 +103,9 @@ class Target:
     with url: the URL build lands on it, even when Git has no such branch. Web with app_id and no
     url, and iOS and Android with app_id: the session runs the branch's default build (its latest,
     or the one you pinned), and open() fails when it has none. Mac: the branch the session profile's
-    setup reads from Git. Left out, Verify uses your checkout's Git branch, or the app's default
-    branch outside Git; a Git branch with no build yet falls back to the default branch's default
-    build, and Verify logs that it did."""
+    setup reads from Git. Left out, Verify detects your Git branch. A URL without a detected
+    branch can match an open review by commit. With detection off, builds use the app's default
+    branch."""
     device_model: str | None = None
     os_version: str | None = None
     start_timeout: float = 600
@@ -169,15 +178,17 @@ class Target:
             "url",
             "build_id",
             "artifact_url",
-            "branch",
             "device_model",
             "os_version",
         ):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 bad("Target identifiers must be non-empty strings.")
-        if self.branch is not None and text_length(self.branch) > 255:
-            bad("branch must be non-empty and at most 255 characters.")
+        if self.branch is not None and not is_build_branch_name(self.branch):
+            bad(
+                "branch must be a string of 1-255 characters without surrounding whitespace "
+                "or control characters."
+            )
         if self.platform in ("mac", "linux"):
             if self.platform == "linux" and self.branch is not None:
                 bad(

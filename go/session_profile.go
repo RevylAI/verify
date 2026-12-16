@@ -72,13 +72,19 @@ type sessionBranch struct {
 	detected bool
 }
 
+type sessionGit struct {
+	branch                  *sessionBranch
+	repositoryDefaultBranch string
+	metadata                map[string]string
+}
+
 // addTo adds the branch a start sends: by name with where it came from, and again in the older field a backend before branch
 // names reads. A named branch must have a build; a detected Git branch falls back to the default branch's.
 func (b *sessionBranch) addTo(request map[string]any) {
 	if b == nil {
 		return
 	}
-	b.addToRegistration(request)
+	b.addBranchFields(request)
 	if b.detected {
 		request["git_branch_name"] = b.name
 	} else {
@@ -86,34 +92,11 @@ func (b *sessionBranch) addTo(request map[string]any) {
 	}
 }
 
-// addToRegistration adds the branch a URL registration sends: by name with where it came from.
-func (b *sessionBranch) addToRegistration(request map[string]any) {
-	if b == nil {
-		return
-	}
+func (b *sessionBranch) addBranchFields(request map[string]any) {
 	request["branch"] = b.name
 	request["branch_source"] = "explicit_branch"
 	if b.detected {
 		request["branch_source"] = "git_branch"
-	}
-}
-
-// findSessionBranch returns the branch the target names, or else the checkout's Git branch, detected at most once. Nil when
-// neither names one.
-func findSessionBranch(named, cwd string) func() *sessionBranch {
-	var detected *sessionBranch
-	var done bool
-	return func() *sessionBranch {
-		if named != "" {
-			return &sessionBranch{name: named}
-		}
-		if !done {
-			done = true
-			if name := gitBranch(checkoutDirectory(cwd)); name != "" {
-				detected = &sessionBranch{name: name, detected: true}
-			}
-		}
-		return detected
 	}
 }
 
@@ -158,8 +141,8 @@ type reportedProfile struct {
 
 // planSessionProfile plans the session profile Open sends: an explicit name, or the project's session.default_profile when
 // profile is empty. Nil when nothing is sent, which is always the case for profile "none". Reads .revyl/config.yaml at or above cwd.
-// Revyl reads the profile's setup from Git at findBranch's branch.
-func planSessionProfile(profile string, platform Platform, cwd string, findBranch func() *sessionBranch) (*sessionProfilePlan, error) {
+// Revyl reads the profile's setup from Git on the same branch as the session.
+func planSessionProfile(profile string, platform Platform, cwd string, findSessionGit func() sessionGit) (*sessionProfilePlan, error) {
 	if profile != "" && profile != profileNone && !profileNamePattern.MatchString(profile) {
 		return nil, failure(ErrInvalidArgument, "open(): profile must be a session profile name from session.profiles in .revyl/config.yaml (1-64 lowercase letters, digits or hyphens), or 'none'.")
 	}
@@ -234,7 +217,7 @@ func planSessionProfile(profile string, platform Platform, cwd string, findBranc
 		return nil, err
 	}
 	source := &profileSource{ProjectID: projectID}
-	if branch := findBranch(); branch != nil {
+	if branch := findSessionGit().branch; branch != nil {
 		source.GitBranchName = branch.name
 	}
 	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: source, files: files}, nil
@@ -395,88 +378,54 @@ func findRepositoryScript(scriptsDir, name string, unavailable func(string) erro
 	return matches[0], nil
 }
 
-// gitBranch is the branch the Revyl CLI's DetectGitBranch finds for a folder: the branch checked out there, or on GitHub
-// Actions, GitLab and Buildkite the branch CI built when the checkout is that code. Empty when it finds none.
-func gitBranch(directory string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
+func readSessionGit(ctx context.Context, directory, namedBranch string, needIdentity bool) sessionGit {
+	var git sessionGit
+	if namedBranch != "" {
+		git.branch = &sessionBranch{name: namedBranch}
+		if !needIdentity {
+			return git
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, profileGitTimeout)
 	defer cancel()
-	checkout, ok := readCheckout(ctx, directory)
-	var name string
-	if ok {
-		var found bool
-		name, found = detectCIBranch(&checkout)
-		if !found && checkout.branch != "" && !syntheticGitHubBranch(checkout.branch) {
+	checkout := readCheckout(ctx, directory, needIdentity)
+	if checkout == nil && ctx.Err() != nil {
+		return git
+	}
+	ci := detectCIBranch(checkout)
+	if git.branch == nil {
+		name := ci.name
+		if !ci.found && checkout != nil && checkout.branch != "" && !syntheticGitHubBranch(checkout.branch) {
 			name = branchCandidate(checkout.branch)
 		}
-	} else if ctx.Err() == nil {
-		name, _ = detectCIBranch(nil)
-	}
-	return name
-}
-
-// repositoryDefaultBranch is the repository's default branch as CI or the checkout in directory reports it, for an app with no
-// connected repository to adopt: GitHub Actions' event repository.default_branch, GitLab's CI_DEFAULT_BRANCH or Buildkite's
-// BUILDKITE_PIPELINE_DEFAULT_BRANCH, else the checkout's origin/HEAD. Empty when none names one. The Git call gets the same
-// 5-second budget as gitBranch, and any failure means no answer.
-func repositoryDefaultBranch(directory string) string {
-	var fromCI []string
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		name, _ := readBranchEvent(os.Getenv("GITHUB_EVENT_PATH")).Repository.DefaultBranch.(string)
-		fromCI = append(fromCI, name)
-	}
-	if os.Getenv("GITLAB_CI") == "true" {
-		fromCI = append(fromCI, os.Getenv("CI_DEFAULT_BRANCH"))
-	}
-	if os.Getenv("BUILDKITE") == "true" {
-		fromCI = append(fromCI, os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH"))
-	}
-	for _, name := range fromCI {
-		if name = strings.TrimSpace(name); name != "" {
-			return name
+		if name != "" {
+			git.branch = &sessionBranch{name: name, detected: true}
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
-	defer cancel()
-	head, ok := runDetectionGit(ctx, directory, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
-	if !ok {
-		return ""
+	if !needIdentity {
+		return git
 	}
-	return strings.TrimPrefix(strings.TrimSpace(head), "origin/")
-}
-
-func gitMetadata(directory string) map[string]string {
-	ctx, cancel := context.WithTimeout(context.Background(), profileGitTimeout)
-	defer cancel()
-	inside, ok := runDetectionGit(ctx, directory, "rev-parse", "--is-inside-work-tree")
-	if !ok || strings.TrimSpace(inside) != "true" {
-		return nil
-	}
-	head, ok := runDetectionGit(ctx, directory, "rev-parse", "--verify", "HEAD")
-	commit := strings.TrimSpace(head)
-	if !ok || !sameCommit(commit, commit) {
-		return nil
-	}
-	metadata := map[string]string{"commit": commit}
-	origin, ok := runDetectionGit(ctx, directory, "remote", "get-url", "origin")
-	remote := ""
-	if ok {
-		remote = strings.TrimSpace(origin)
-	}
-	if gitRemoteSchemePattern.MatchString(remote) {
-		remote = gitRemoteCredentialsPattern.ReplaceAllString(remote, "$1")
-		if end := strings.IndexAny(remote, "?#"); end >= 0 {
-			remote = remote[:end]
+	if checkout != nil && checkout.head != "" {
+		git.metadata = map[string]string{"commit": checkout.head}
+		if checkout.remote != "" {
+			git.metadata["remote"] = checkout.remote
 		}
 	}
-	if remote != "" {
-		metadata["remote"] = remote
+	if isBuildBranchName(ci.repositoryDefaultBranch) {
+		git.repositoryDefaultBranch = ci.repositoryDefaultBranch
+	} else if checkout != nil {
+		head, ok := runDetectionGit(ctx, directory, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+		name, origin := strings.CutPrefix(strings.TrimRight(head, "\r\n"), "refs/remotes/origin/")
+		if ok && origin && isBuildBranchName(name) {
+			git.repositoryDefaultBranch = name
+		}
 	}
-	return metadata
+	return git
 }
 
 type gitCheckout struct {
-	branch, head, repository string
-	parents                  []string
+	branch, head, repository, remote string
+	parents                          []string
 }
 
 // branchCandidate bounds a detected name as the CLI does; Revyl validates it.
@@ -490,24 +439,36 @@ func branchCandidate(name string) string {
 	return string([]rune(name)[:4096])
 }
 
-func readCheckout(ctx context.Context, dir string) (gitCheckout, bool) {
+func readCheckout(ctx context.Context, dir string, needIdentity bool) *gitCheckout {
 	inside, ok := runDetectionGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if !ok || strings.TrimSpace(inside) != "true" {
-		return gitCheckout{}, false
+		return nil
 	}
-	checkout := gitCheckout{}
+	checkout := &gitCheckout{}
 	if branchRef, ok := runDetectionGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD"); ok && strings.HasPrefix(branchRef, "refs/heads/") {
 		checkout.branch = strings.TrimRight(strings.TrimPrefix(branchRef, "refs/heads/"), "\r\n")
 	}
-	if checkout.branch != "" && os.Getenv("GITHUB_ACTIONS") != "true" && os.Getenv("BUILDKITE") != "true" {
-		return checkout, true
+	if !needIdentity && checkout.branch != "" && os.Getenv("GITHUB_ACTIONS") != "true" && os.Getenv("BUILDKITE") != "true" {
+		return checkout
 	}
-	head, _ := runDetectionGit(ctx, dir, "rev-parse", "--verify", "HEAD")
-	checkout.head = strings.TrimSpace(head)
-	remote, _ := runDetectionGit(ctx, dir, "remote", "get-url", "origin")
-	checkout.repository = normalizeRepository(remote)
-	if os.Getenv("GITHUB_ACTIONS") == "true" && strings.HasPrefix(os.Getenv("GITHUB_REF"), "refs/pull/") {
-		commit, _ := runDetectionGit(ctx, dir, "cat-file", "-p", "HEAD")
+	head, ok := runDetectionGit(ctx, dir, "rev-parse", "--verify", "HEAD")
+	commit := strings.TrimSpace(head)
+	if ok && isFullCommitSHA(commit) {
+		checkout.head = strings.ToLower(commit)
+	}
+	if origin, ok := runDetectionGit(ctx, dir, "remote", "get-url", "origin"); ok {
+		remote := strings.TrimSpace(origin)
+		if gitRemoteSchemePattern.MatchString(remote) {
+			remote = gitRemoteCredentialsPattern.ReplaceAllString(remote, "$1")
+			if end := strings.IndexAny(remote, "?#"); end >= 0 {
+				remote = remote[:end]
+			}
+		}
+		checkout.remote = remote
+		checkout.repository = normalizeRepository(remote)
+	}
+	if checkout.head != "" && os.Getenv("GITHUB_ACTIONS") == "true" && strings.HasPrefix(os.Getenv("GITHUB_REF"), "refs/pull/") {
+		commit, _ := runDetectionGit(ctx, dir, "cat-file", "-p", checkout.head)
 		for _, line := range strings.Split(commit, "\n") {
 			if line == "" {
 				break
@@ -517,7 +478,7 @@ func readCheckout(ctx context.Context, dir string) (gitCheckout, bool) {
 			}
 		}
 	}
-	return checkout, true
+	return checkout
 }
 
 func syntheticGitHubBranch(branch string) bool {
@@ -527,9 +488,13 @@ func syntheticGitHubBranch(branch string) bool {
 	return branch == os.Getenv("GITHUB_REF_NAME") || branch == os.Getenv("GITHUB_REF")
 }
 
-// detectCIBranch accepts the CI's branch only when the checkout, if any, is the code CI built. found is true when a CI context
-// decided the branch, even when it has no usable name, which keeps the local branch from standing in for it.
-func detectCIBranch(checkout *gitCheckout) (name string, found bool) {
+type ciBranches struct {
+	name                    string
+	found                   bool
+	repositoryDefaultBranch string
+}
+
+func detectCIBranch(checkout *gitCheckout) ciBranches {
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
 		return detectGitHubBranch(checkout)
 	}
@@ -539,7 +504,7 @@ func detectCIBranch(checkout *gitCheckout) (name string, found bool) {
 	if os.Getenv("BUILDKITE") == "true" {
 		return detectBuildkiteBranch(checkout)
 	}
-	return "", false
+	return ciBranches{}
 }
 
 type githubBranchEvent struct {
@@ -567,65 +532,104 @@ type githubBranchEvent struct {
 	} `json:"pull_request"`
 }
 
-func detectGitHubBranch(checkout *gitCheckout) (string, bool) {
+func detectGitHubBranch(checkout *gitCheckout) ciBranches {
 	event := readBranchEvent(os.Getenv("GITHUB_EVENT_PATH"))
+	defaultBranch, _ := event.Repository.DefaultBranch.(string)
+	ci := ciBranches{repositoryDefaultBranch: defaultBranch}
 	repository := normalizeRepository(os.Getenv("GITHUB_REPOSITORY"))
 	if repository == "" {
-		return "", false
+		if checkout == nil {
+			return ci
+		}
+		return ciBranches{}
 	}
 	pr := event.PullRequest
 	if pr.Head.Ref != "" && pr.Head.SHA != "" {
 		baseRepository := normalizeRepository(pr.Base.Repo.FullName)
 		headRepository := normalizeRepository(pr.Head.Repo.FullName)
 		if baseRepository != repository || headRepository == "" {
-			return "", false
+			if checkout == nil {
+				return ci
+			}
+			return ciBranches{}
 		}
 		if checkout != nil {
-			if checkout.branch != "" && checkout.branch != pr.Head.Ref && !syntheticGitHubBranch(checkout.branch) {
-				return "", false
-			}
 			if checkout.repository != baseRepository && checkout.repository != headRepository {
-				return "", false
+				return ciBranches{}
 			}
 			mergeCheckout := strings.HasPrefix(os.Getenv("GITHUB_REF"), "refs/pull/") && strings.HasSuffix(os.Getenv("GITHUB_REF"), "/merge") &&
 				sameCommit(checkout.head, os.Getenv("GITHUB_SHA")) && slices.ContainsFunc(checkout.parents, func(parent string) bool { return sameCommit(parent, pr.Head.SHA) })
 			if !sameCommit(checkout.head, pr.Head.SHA) && !mergeCheckout {
-				return "", false
+				return ciBranches{}
+			}
+			if checkout.branch != "" && checkout.branch != pr.Head.Ref && !syntheticGitHubBranch(checkout.branch) {
+				return ci
 			}
 		}
-		return pullRequestHeadBranch(pr.Head.Ref, pr.Head.Repo.FullName, headRepository != baseRepository)
-	}
-	if checkout != nil && checkout.branch != "" {
-		return "", false
-	}
-	ref := os.Getenv("GITHUB_REF")
-	if os.Getenv("GITHUB_HEAD_REF") != "" || os.Getenv("GITHUB_REF_TYPE") == "tag" || !strings.HasPrefix(ref, "refs/heads/") {
-		return "", false
+		ci.name, ci.found = pullRequestHeadBranch(pr.Head.Ref, pr.Head.Repo.FullName, headRepository != baseRepository)
+		return ci
 	}
 	if checkout != nil && (checkout.repository != repository || !sameCommit(checkout.head, os.Getenv("GITHUB_SHA"))) {
-		return "", false
+		return ciBranches{}
 	}
-	name := branchCandidate(strings.TrimPrefix(ref, "refs/heads/"))
-	return name, name != ""
+	ref := os.Getenv("GITHUB_REF")
+	if checkout != nil && strings.HasPrefix(ref, "refs/pull/") {
+		return ciBranches{}
+	}
+	if checkout != nil && checkout.branch != "" || os.Getenv("GITHUB_HEAD_REF") != "" || os.Getenv("GITHUB_REF_TYPE") == "tag" || !strings.HasPrefix(ref, "refs/heads/") {
+		return ci
+	}
+	ci.name = branchCandidate(strings.TrimPrefix(ref, "refs/heads/"))
+	ci.found = ci.name != ""
+	return ci
 }
 
-func detectGitLabBranch(checkout *gitCheckout) (string, bool) {
-	if checkout == nil || checkout.branch != "" || os.Getenv("CI_COMMIT_TAG") != "" || !sameCommit(checkout.head, os.Getenv("CI_COMMIT_SHA")) {
-		return "", false
+func detectGitLabBranch(checkout *gitCheckout) ciBranches {
+	if checkout != nil && !sameCommit(checkout.head, os.Getenv("CI_COMMIT_SHA")) {
+		return ciBranches{}
 	}
-	if os.Getenv("CI_MERGE_REQUEST_IID") != "" {
-		sourceProject := os.Getenv("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH")
-		targetProject := os.Getenv("CI_MERGE_REQUEST_PROJECT_PATH")
-		fork := sourceProject != "" && targetProject != "" && sourceProject != targetProject
+	ci := ciBranches{repositoryDefaultBranch: os.Getenv("CI_DEFAULT_BRANCH")}
+	if checkout == nil {
+		return ci
+	}
+	projectURL := func(projectPath string) string {
+		if projectPath == "" {
+			return ""
+		}
 		serverURL := os.Getenv("CI_SERVER_URL")
 		if serverURL == "" {
 			serverURL = "https://gitlab.com"
 		}
-		sourceRepository := strings.TrimSuffix(serverURL, "/") + "/" + sourceProject
-		return pullRequestHeadBranch(os.Getenv("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"), sourceRepository, fork)
+		return strings.TrimSuffix(serverURL, "/") + "/" + projectPath
 	}
-	name := branchCandidate(os.Getenv("CI_COMMIT_BRANCH"))
-	return name, name != ""
+	mergeRequest := os.Getenv("CI_MERGE_REQUEST_IID") != ""
+	var sourceRepository, targetRepository string
+	if mergeRequest {
+		sourceRepository = projectURL(os.Getenv("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH"))
+		targetRepository = projectURL(os.Getenv("CI_MERGE_REQUEST_PROJECT_PATH"))
+	}
+	project := os.Getenv("CI_PROJECT_URL")
+	if project == "" {
+		project = projectURL(os.Getenv("CI_PROJECT_PATH"))
+	}
+	if project != "" || sourceRepository != "" || targetRepository != "" {
+		if checkout.repository == "" || !slices.ContainsFunc([]string{project, sourceRepository, targetRepository}, func(remote string) bool {
+			return normalizeRepository(remote) == checkout.repository
+		}) {
+			return ciBranches{}
+		}
+	}
+	if checkout.branch != "" || os.Getenv("CI_COMMIT_TAG") != "" {
+		return ci
+	}
+	if mergeRequest {
+		fork := sourceRepository != "" && targetRepository != "" && sourceRepository != targetRepository
+		ci.name, ci.found = pullRequestHeadBranch(os.Getenv("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"), sourceRepository, fork)
+		return ci
+	}
+	ci.name = branchCandidate(os.Getenv("CI_COMMIT_BRANCH"))
+	ci.found = ci.name != ""
+	return ci
 }
 
 type buildkiteSource struct {
@@ -637,9 +641,6 @@ type buildkiteSource struct {
 }
 
 func readBuildkiteSource() (buildkiteSource, bool) {
-	if os.Getenv("BUILDKITE_TAG") != "" {
-		return buildkiteSource{}, false
-	}
 	source := buildkiteSource{repositoryURL: os.Getenv("BUILDKITE_REPO")}
 	pipelineRepository := normalizeRepository(source.repositoryURL)
 	if pipelineRepository == "" {
@@ -669,27 +670,36 @@ func readBuildkiteSource() (buildkiteSource, bool) {
 	return source, true
 }
 
-func detectBuildkiteBranch(checkout *gitCheckout) (string, bool) {
+func detectBuildkiteBranch(checkout *gitCheckout) ciBranches {
+	ci := ciBranches{repositoryDefaultBranch: os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH")}
 	source, ok := readBuildkiteSource()
 	if !ok {
-		return "", false
+		if checkout == nil {
+			return ci
+		}
+		return ciBranches{}
 	}
 	if checkout != nil {
 		if checkout.repository != source.repository || !sameCommit(checkout.head, source.commit) {
-			return "", false
+			return ciBranches{}
 		}
 		if checkout.branch != "" && checkout.branch != source.branch {
-			return "", false
+			return ci
 		}
 	}
+	if os.Getenv("BUILDKITE_TAG") != "" {
+		return ci
+	}
 	if source.reviewNumber > 0 {
-		return pullRequestHeadBranch(source.branch, source.repositoryURL, source.fork)
+		ci.name, ci.found = pullRequestHeadBranch(source.branch, source.repositoryURL, source.fork)
+		return ci
 	}
 	if checkout != nil && checkout.branch != "" {
-		return "", false
+		return ci
 	}
-	name := branchCandidate(source.branch)
-	return name, name != ""
+	ci.name = branchCandidate(source.branch)
+	ci.found = ci.name != ""
+	return ci
 }
 
 // pullRequestHeadBranch names the pull request's own branch, owner:branch for a fork. A verified pull request without a usable
@@ -773,14 +783,16 @@ func repositoryNamespace(value string) string {
 	return strings.Join(segments[:len(segments)-1], "/")
 }
 
+func isFullCommitSHA(commit string) bool {
+	if len(commit) != 40 && len(commit) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(commit)
+	return err == nil
+}
+
 func sameCommit(a, b string) bool {
-	if (len(a) != 40 && len(a) != 64) || len(a) != len(b) {
-		return false
-	}
-	if _, err := hex.DecodeString(a); err != nil {
-		return false
-	}
-	return strings.EqualFold(a, b)
+	return isFullCommitSHA(a) && strings.EqualFold(a, b)
 }
 
 type boundedGitOutput struct {

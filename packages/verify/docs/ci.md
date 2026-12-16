@@ -38,7 +38,7 @@ To open each pull request's preview deployment on web, read the URL from the env
 web: { platform: 'web', app: { appId: process.env.REVYL_APP_ID!, url: process.env.PREVIEW_URL! } }
 ```
 
-Verify files the preview under the pull request's Git branch, which it finds the way the Revyl CLI does, so you don't pass `branch`.
+Verify detects the pull request's Git branch from the checkout. If the app has Git branch detection off, pass `branch` to register the preview there instead of on the app's default branch.
 
 ## On a revyl-macos runner
 

@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import yaml
 
-from ._git_branch import detect_git_branch
+from ._git_branch import SessionGit
 from ._models import UUID_PATTERN, Platform
 from ._transport import Json, RefusalReason, Response, SessionProfileOutcome, VerifyError
 
@@ -22,15 +22,6 @@ _SCRIPT_MAX_BYTES = 64 * 1024
 _PROFILE_PLATFORMS = ("web", "ios", "android", "mac")
 _NONE_HINT = 'profile="none"'
 REPOSITORY_RETRY_DELAYS = (1.0, 2.0)
-
-
-@dataclass(frozen=True)
-class SessionBranch:
-    """The branch a session runs on: one the target names, or the Git branch Verify detected in
-    the checkout (detected=True)."""
-
-    name: str
-    detected: bool
 
 
 @dataclass(frozen=True)
@@ -86,11 +77,11 @@ def plan_session_profile(
     profile: object,
     platform: Platform,
     cwd: str,
-    find_branch: Callable[[], SessionBranch | None],
+    find_session_git: Callable[[], SessionGit],
 ) -> SessionProfilePlan | None:
     """The session profile open() sends: an explicit name, or the project's
     session.default_profile when profile is None. None when nothing is sent. Revyl reads the
-    profile's setup from Git at find_branch's branch."""
+    profile's setup from Git on the same branch as the session."""
     if profile is not None and (
         not isinstance(profile, str) or (profile != _NONE and not _PROFILE_NAME.fullmatch(profile))
     ):
@@ -169,7 +160,7 @@ def plan_session_profile(
     project_root = os.path.dirname(os.path.dirname(config_path))
     files = _checkout_files(name, script, requires_checkout is True, project_root, config_path)
     source: dict[str, Json] = {"project_id": project_id}
-    branch = find_branch()
+    branch = find_session_git().branch
     if branch is not None:
         source["git_branch_name"] = branch.name
     return SessionProfilePlan(
@@ -191,21 +182,6 @@ def checkout_directory(cwd: str) -> str:
     if config_path is None:
         return os.path.abspath(cwd)
     return os.path.dirname(os.path.dirname(config_path))
-
-
-def find_session_branch(named: str | None, cwd: str) -> Callable[[], SessionBranch | None]:
-    """The branch the target names, or else the checkout's Git branch, detected at most once."""
-    detected: list[SessionBranch | None] = []
-
-    def find() -> SessionBranch | None:
-        if named is not None:
-            return SessionBranch(named, detected=False)
-        if not detected:
-            name = detect_git_branch(checkout_directory(cwd))
-            detected.append(SessionBranch(name, detected=True) if name else None)
-        return detected[0]
-
-    return find
 
 
 def _find_config(cwd: str) -> str | None:

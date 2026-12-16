@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type Platform string
@@ -49,9 +50,8 @@ type Target struct {
 	// Branch is the branch: your Git branch, or a name you choose for a line of builds without Git. Web with URL: the URL
 	// build lands on it, even when Git has no such branch. Web with AppID and no URL, and iOS and Android with AppID: the
 	// session runs the branch's default build (its latest, or the one you pinned), and Open fails when it has none. Mac:
-	// the branch the session profile's setup reads from Git. Empty, Verify uses your checkout's Git branch, or the app's default
-	// branch outside Git; a Git branch with no build yet falls back to the default branch's default build, and Verify
-	// logs that it did.
+	// the branch the session profile's setup reads from Git. Empty, Verify detects your Git branch. A URL without a detected
+	// branch can match an open review by commit. With detection off, builds use the app's default branch.
 	Branch             string
 	DeviceModel        string
 	OSVersion          string
@@ -117,6 +117,11 @@ var personaPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 func textLength(s string) int { return len(utf16.Encode([]rune(s))) }
 
+func isBuildBranchName(name string) bool {
+	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= 255 &&
+		name == strings.TrimSpace(name) && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
 // trimAppName removes the leading and trailing whitespace and U+FEFF that JavaScript's trim() removes.
 func trimAppName(name string) string {
 	return strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
@@ -133,8 +138,8 @@ func (t *Target) validate(hosted bool) error {
 	if t.StartTimeout < 10*time.Second || t.StartTimeout > 30*time.Minute {
 		return bad("StartTimeout must be between 10 seconds and 30 minutes.")
 	}
-	if t.Branch != "" && (strings.TrimSpace(t.Branch) == "" || textLength(t.Branch) > 255) {
-		return bad("Branch must be non-empty and at most 255 characters.")
+	if t.Branch != "" && !isBuildBranchName(t.Branch) {
+		return bad("Branch must have 1-255 characters without surrounding whitespace or control characters.")
 	}
 	if t.Platform.computer() {
 		if t.Platform == Linux && t.Branch != "" {

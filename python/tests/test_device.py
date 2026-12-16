@@ -839,15 +839,6 @@ def test_malformed_start_response_is_redacted(fake: FakeRevyl, payload: bytes) -
     assert len(fake.calls("POST", START)) == 1
 
 
-def test_web_missing_build_never_starts(fake: FakeRevyl) -> None:
-    refusal: Json = {"error": "web_build_not_found", "platform": "web", "message": "No build"}
-    fake.handler = lambda r: Reply(404, {"detail": refusal}) if r.path == START else None
-    with pytest.raises(VerifyError) as caught:
-        fake.open(Target(platform="web", app_id=APP_ID))
-    assert caught.value.code == "SESSION_START_FAILED"
-    assert len(fake.calls("POST", START)) == 1
-
-
 def test_context_exception_and_interpreter_exit_cleanup(fake: FakeRevyl) -> None:
     with pytest.raises(RuntimeError, match="body failure"), fake.open():
         raise RuntimeError("body failure")

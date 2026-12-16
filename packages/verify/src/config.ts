@@ -18,9 +18,8 @@ export interface WebAppConfig {
   /**
    * The branch: your Git branch, or a name you choose for a line of builds without Git. With url, the URL build lands on
    * it, even when Git has no such branch. Without url, the session runs its default build (its latest, or the one you
-   * pinned), and open() fails when it has none. Left out, Verify uses your checkout's Git branch, or the app's default
-   * branch outside Git; a Git branch with no build yet falls back to the default branch's default build, and Verify logs
-   * that it did.
+   * pinned), and open() fails when it has none. Left out, Verify detects your Git branch. A URL without a detected
+   * branch can match an open review by commit. With detection off, Revyl uses the app's default branch.
    */
   branch?: string;
   /**
@@ -45,9 +44,8 @@ export interface MobileAppConfig {
   appId?: string;
   /**
    * With appId: the branch whose default build to install, your Git branch or a name you chose for a line of builds.
-   * open() fails when it has no build. Left out, Verify uses your checkout's Git branch, or the app's default branch
-   * outside Git; a Git branch with no build yet falls back to the default branch's default build, and Verify logs that it
-   * did.
+   * open() fails when it has no build. Left out, Revyl uses the detected Git branch, or the app's default branch
+   * when detection is off, no branch is detected or the detected branch has no build.
    */
   branch?: string;
   /** An exact Revyl build to install. */
@@ -226,7 +224,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
     rejectUnknownKeys(target, platform === 'mac' ? ['platform', 'startTimeout', 'timeoutMs', 'inference', 'branch'] : ['platform', 'startTimeout', 'timeoutMs', 'inference'], path, fail, platform);
     if (target.inference !== undefined && typeof target.inference !== 'boolean') fail(`${path}.inference`, 'must be true or false.');
     if (target.inference === true && platform === 'linux') fail(`${path}.inference`, "is for Mac computers only; use { platform: 'mac', inference: true }.");
-    optionalString(target.branch, `${path}.branch`, 255, fail);
+    optionalBranch(target.branch, `${path}.branch`, fail);
     const inference = target.inference === true ? { inference: true } : {};
     const branch = target.branch !== undefined ? { branch: target.branch as string } : {};
     if (target.timeoutMs === undefined) return { name, startTimeout, platform, ...inference, ...branch };
@@ -287,7 +285,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
       if (problem) fail(`${path}.app.url`, problem);
     }
     if (app.url !== undefined && app.buildId !== undefined) fail(`${path}.app`, 'takes url or buildId, not both.');
-    optionalString(app.branch, `${path}.app.branch`, 255, fail);
+    optionalBranch(app.branch, `${path}.app.branch`, fail);
     if (app.branch !== undefined && app.buildId !== undefined) fail(`${path}.app`, 'takes branch or buildId, not both.');
     if (app.name !== undefined) {
       if (app.appId !== undefined) fail(`${path}.app.name`, 'names the web app Verify creates for app.url; with appId the app already exists, so pass appId or name, not both.');
@@ -344,7 +342,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
   uuid(app.appId, `${path}.app.appId`, false, fail);
   uuid(app.buildId, `${path}.app.buildId`, false, fail);
   optionalString(app.bundleId, `${path}.app.bundleId`, 255, fail);
-  optionalString(app.branch, `${path}.app.branch`, 255, fail);
+  optionalBranch(app.branch, `${path}.app.branch`, fail);
   if (app.branch !== undefined && (app.appId === undefined || app.buildId !== undefined || app.artifactUrl !== undefined || app.bundleId !== undefined)) {
     fail(`${path}.app.branch`, "picks the build of app.appId: pass app: { appId: '<Revyl app id>', branch }. With buildId, artifactUrl or bundleId there is no build to pick.");
   }
@@ -446,6 +444,14 @@ function uuid(raw: unknown, path: string, required: boolean, fail: Fail): void {
   if (typeof raw !== 'string' || !UUID.test(raw)) {
     fail(path, `${required ? 'is required and ' : ''}must be a Revyl id (a UUID); copy it from the app's page in Revyl.`);
   }
+}
+
+export function isBuildBranchName(name: unknown): name is string {
+  return typeof name === 'string' && name !== '' && [...name].length <= 255 && !/^\p{White_Space}|\p{White_Space}$|[\p{Cc}\p{Cs}]/u.test(name);
+}
+
+function optionalBranch(raw: unknown, path: string, fail: Fail): void {
+  if (raw !== undefined && !isBuildBranchName(raw)) fail(path, 'must be a string of 1-255 characters without surrounding whitespace or control characters.');
 }
 
 function optionalString(raw: unknown, path: string, maxLength: number, fail: Fail): void {

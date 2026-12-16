@@ -20,8 +20,15 @@ An `ios` or `android` target opens your app on a Revyl cloud simulator or emulat
 
 `app.branch`, with `appId`, is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
 
-- **Left out,** Verify uses your checkout's Git branch, found the way the Revyl CLI finds it; on GitHub Actions, GitLab CI and Buildkite, the branch CI built. When that branch has no build yet, Revyl installs the app's default branch's default build instead, and Verify says so: `[verify] ios: No build on feature/cart yet: using main's build 4.2.0.` Outside Git, Verify uses the app's default branch.
-- **Named,** as in `app: { appId, branch: 'release/4.3' }`, the session installs that branch's default build. When it has none, `open()` throws `NOT_FOUND` and starts no session rather than installing another branch's build. `revyl build upload --app <appId> --branch release/4.3` puts a build on it.
+- **Left out,** Verify detects your checkout's Git branch, including the branch a matching GitHub Actions, GitLab CI or Buildkite job built. When that branch has no build yet, Revyl installs the app's default branch's default build instead, and Verify says so: `[verify] ios: No build on feature/cart yet: using main's build 4.2.0.` If detection is off for the app or no branch is detected, Revyl uses the app's default branch.
+- **Named,** as in `app: { appId, branch: 'release/4.3' }`, the session installs that branch's default build. When it has none, `open()` throws `NOT_FOUND` and starts no session rather than installing another branch's build.
+
+```bash
+# Upload an Android build to the named branch. For iOS, use a simulator build such as ./App.app.zip.
+revyl build upload --file ./app.apk \
+                   --app "$APP_ID" \
+                   --branch release/4.3
+```
 
 ## Devices
 

@@ -10,17 +10,12 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote_to_bytes
 
+from ._models import is_build_branch_name
+
 _TIMEOUT_SECONDS = 5.0
 _OUTPUT_LIMIT = 64 * 1024
 _NAME_LIMIT = 4096
 _EVENT_LIMIT = 1024 * 1024
-_NONE, _LOCAL, _GITHUB, _GITLAB, _BUILDKITE = (
-    "none",
-    "local_git",
-    "github_actions",
-    "gitlab_ci",
-    "buildkite",
-)
 _DROPPED_ENV = {
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -63,7 +58,27 @@ class _Checkout:
     branch: str = ""
     head: str = ""
     repository: str = ""
+    remote: str = ""
     parents: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SessionBranch:
+    name: str
+    detected: bool
+
+
+@dataclass(frozen=True)
+class SessionGit:
+    branch: SessionBranch | None = None
+    repository_default_branch: str | None = None
+    metadata: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class _CIBranches:
+    branch: str | None = None
+    repository_default_branch: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,63 +91,38 @@ class _Buildkite:
     branch: str
 
 
-def detect_git_branch(project_root: str) -> str | None:
-    """The branch the Revyl CLI's DetectGitBranch finds for a checkout, or None."""
+def read_session_git(
+    project_root: str, named_branch: str | None, *, need_identity: bool
+) -> SessionGit:
+    branch = SessionBranch(named_branch, detected=False) if named_branch else None
+    if branch and not need_identity:
+        return SessionGit(branch)
     deadline = time.monotonic() + _TIMEOUT_SECONDS
-    checkout = _read_checkout(project_root, deadline)
-    if checkout is not None:
-        name, origin = _detect_ci_branch(checkout)
-        if origin == _NONE and checkout.branch and not _synthetic_github_branch(checkout.branch):
-            name, origin = _candidate(checkout.branch, _LOCAL)
-    elif time.monotonic() < deadline:
-        name, origin = _detect_ci_branch(None)
-    else:
-        name = ""
-    return name or None
-
-
-def detect_repository_default_branch(project_root: str) -> str | None:
-    """The repository's default branch as CI or the checkout reports it, for an app with no
-    connected repository to adopt: GitHub Actions' event repository.default_branch, GitLab's
-    CI_DEFAULT_BRANCH or Buildkite's BUILDKITE_PIPELINE_DEFAULT_BRANCH, else the checkout's
-    origin/HEAD. None when none names one. The Git call gets the same 5-second budget as
-    detect_git_branch, and any failure means no answer."""
-    from_ci = (
-        _text(_read_branch_event(_env("GITHUB_EVENT_PATH")), "repository", "default_branch")
-        if _env("GITHUB_ACTIONS") == "true"
-        else "",
-        _env("CI_DEFAULT_BRANCH") if _env("GITLAB_CI") == "true" else "",
-        _env("BUILDKITE_PIPELINE_DEFAULT_BRANCH") if _env("BUILDKITE") == "true" else "",
-    )
-    for name in from_ci:
-        if _trim_space(name):
-            return _trim_space(name)
-    deadline = time.monotonic() + _TIMEOUT_SECONDS
-    head, ok = _run_git(
-        project_root, deadline, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"
-    )
-    name = _trim_space(head).removeprefix("origin/") if ok else ""
-    return name or None
-
-
-def detect_git_metadata(project_root: str) -> dict[str, str] | None:
-    deadline = time.monotonic() + _TIMEOUT_SECONDS
-    inside, ok = _run_git(project_root, deadline, "rev-parse", "--is-inside-work-tree")
-    if not ok or _trim_space(inside) != "true":
-        return None
-    head, ok = _run_git(project_root, deadline, "rev-parse", "--verify", "HEAD")
-    commit = _trim_space(head)
-    if not ok or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", commit):
-        return None
-    metadata = {"commit": commit}
-    origin, ok = _run_git(project_root, deadline, "remote", "get-url", "origin")
-    remote = _trim_space(origin) if ok else ""
-    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", remote):
-        remote = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@", r"\1", remote)
-        remote = re.split(r"[?#]", remote, maxsplit=1)[0]
-    if remote:
-        metadata["remote"] = remote
-    return metadata
+    checkout = _read_checkout(project_root, deadline, need_identity)
+    if checkout is None and time.monotonic() >= deadline:
+        return SessionGit(branch)
+    ci = _detect_ci_branch(checkout)
+    if branch is None:
+        name = ci.branch
+        if name is None and checkout and not _synthetic_github_branch(checkout.branch):
+            name = _candidate(checkout.branch)
+        if name:
+            branch = SessionBranch(name, detected=True)
+    if not need_identity:
+        return SessionGit(branch)
+    metadata = None
+    if checkout and checkout.head:
+        metadata = {"commit": checkout.head}
+        if checkout.remote:
+            metadata["remote"] = checkout.remote
+    default = ci.repository_default_branch
+    if not is_build_branch_name(default) and checkout:
+        head, ok = _run_git(
+            project_root, deadline, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"
+        )
+        prefix = "refs/remotes/origin/"
+        default = head[len(prefix) :].rstrip("\r\n") if ok and head.startswith(prefix) else ""
+    return SessionGit(branch, default if is_build_branch_name(default) else None, metadata)
 
 
 def _env(name: str) -> str:
@@ -167,7 +157,7 @@ def _run_git(project_root: str, deadline: float, *args: str) -> tuple[str, bool]
     return output[:_OUTPUT_LIMIT].decode("utf-8", errors="surrogateescape"), ok
 
 
-def _read_checkout(project_root: str, deadline: float) -> _Checkout | None:
+def _read_checkout(project_root: str, deadline: float, need_identity: bool) -> _Checkout | None:
     inside, ok = _run_git(project_root, deadline, "rev-parse", "--is-inside-work-tree")
     if not ok or _trim_space(inside) != "true":
         return None
@@ -175,15 +165,31 @@ def _read_checkout(project_root: str, deadline: float) -> _Checkout | None:
     reference, ok = _run_git(project_root, deadline, "symbolic-ref", "--quiet", "HEAD")
     if ok and reference.startswith("refs/heads/"):
         checkout.branch = reference[len("refs/heads/") :].rstrip("\r\n")
-    if checkout.branch and _env("GITHUB_ACTIONS") != "true" and _env("BUILDKITE") != "true":
+    if (
+        not need_identity
+        and checkout.branch
+        and _env("GITHUB_ACTIONS") != "true"
+        and _env("BUILDKITE") != "true"
+    ):
         return checkout
-    checkout.head = _trim_space(
-        _run_git(project_root, deadline, "rev-parse", "--verify", "HEAD")[0]
-    )
-    remote = _run_git(project_root, deadline, "remote", "get-url", "origin")[0]
-    checkout.repository = _normalize_repository(remote)
-    if _env("GITHUB_ACTIONS") == "true" and _env("GITHUB_REF").startswith("refs/pull/"):
-        commit = _run_git(project_root, deadline, "cat-file", "-p", "HEAD")[0]
+    head, ok = _run_git(project_root, deadline, "rev-parse", "--verify", "HEAD")
+    commit = _trim_space(head)
+    if ok and _is_full_commit_sha(commit):
+        checkout.head = commit.lower()
+    origin, ok = _run_git(project_root, deadline, "remote", "get-url", "origin")
+    if ok:
+        remote = _trim_space(origin)
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", remote):
+            remote = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@", r"\1", remote)
+            remote = re.split(r"[?#]", remote, maxsplit=1)[0]
+        checkout.remote = remote
+        checkout.repository = _normalize_repository(remote)
+    if (
+        checkout.head
+        and _env("GITHUB_ACTIONS") == "true"
+        and _env("GITHUB_REF").startswith("refs/pull/")
+    ):
+        commit = _run_git(project_root, deadline, "cat-file", "-p", checkout.head)[0]
         for line in commit.split("\n"):
             if line == "":
                 break
@@ -198,22 +204,20 @@ def _synthetic_github_branch(branch: str) -> bool:
     return branch in (_env("GITHUB_REF_NAME"), _env("GITHUB_REF"))
 
 
-def _candidate(name: str, origin: str) -> tuple[str, str]:
-    if name == "":
-        return "", _NONE
+def _candidate(name: str) -> str:
     if any("\udc80" <= character <= "\udcff" for character in name):
-        return "invalid-utf8" * 24, origin
-    return name[:_NAME_LIMIT], origin
+        return "invalid-utf8" * 24
+    return name[:_NAME_LIMIT]
 
 
-def _detect_ci_branch(checkout: _Checkout | None) -> tuple[str, str]:
+def _detect_ci_branch(checkout: _Checkout | None) -> _CIBranches:
     if _env("GITHUB_ACTIONS") == "true":
         return _detect_github_branch(checkout)
     if _env("GITLAB_CI") == "true":
         return _detect_gitlab_branch(checkout)
     if _env("BUILDKITE") == "true":
         return _detect_buildkite_branch(checkout)
-    return "", _NONE
+    return _CIBranches()
 
 
 def _text(value: Any, *keys: str) -> str:
@@ -222,12 +226,13 @@ def _text(value: Any, *keys: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _detect_github_branch(checkout: _Checkout | None) -> tuple[str, str]:
-    absent = ("", _NONE)
+def _detect_github_branch(checkout: _Checkout | None) -> _CIBranches:
     event = _read_branch_event(_env("GITHUB_EVENT_PATH"))
+    default = _text(event, "repository", "default_branch")
+    default_only = _CIBranches(repository_default_branch=default)
     repository = _normalize_repository(_env("GITHUB_REPOSITORY"))
     if repository == "":
-        return absent
+        return _CIBranches() if checkout else default_only
     head_ref = _text(event, "pull_request", "head", "ref")
     head_sha = _text(event, "pull_request", "head", "sha")
     if head_ref and head_sha:
@@ -237,16 +242,10 @@ def _detect_github_branch(checkout: _Checkout | None) -> tuple[str, str]:
         )
         head_repository = _normalize_repository(head_full_name)
         if base_repository != repository or head_repository == "":
-            return absent
+            return _CIBranches() if checkout else default_only
         if checkout is not None:
-            if (
-                checkout.branch
-                and checkout.branch != head_ref
-                and not _synthetic_github_branch(checkout.branch)
-            ):
-                return absent
             if checkout.repository not in (base_repository, head_repository):
-                return absent
+                return _CIBranches()
             ref = _env("GITHUB_REF")
             merge_checkout = (
                 ref.startswith("refs/pull/")
@@ -255,46 +254,65 @@ def _detect_github_branch(checkout: _Checkout | None) -> tuple[str, str]:
                 and any(_same_commit(parent, head_sha) for parent in checkout.parents)
             )
             if not _same_commit(checkout.head, head_sha) and not merge_checkout:
-                return absent
-        return _pull_request_head_branch(
-            head_ref, head_full_name, head_repository != base_repository, _GITHUB
+                return _CIBranches()
+            if (
+                checkout.branch
+                and checkout.branch != head_ref
+                and not _synthetic_github_branch(checkout.branch)
+            ):
+                return default_only
+        return _CIBranches(
+            _pull_request_head_branch(head_ref, head_full_name, head_repository != base_repository),
+            default,
         )
-    if checkout is not None and checkout.branch:
-        return absent
-    ref = _env("GITHUB_REF")
-    if (
-        _env("GITHUB_HEAD_REF")
-        or _env("GITHUB_REF_TYPE") == "tag"
-        or not ref.startswith("refs/heads/")
-    ):
-        return absent
     if checkout is not None and (
         checkout.repository != repository or not _same_commit(checkout.head, _env("GITHUB_SHA"))
     ):
-        return absent
-    return _candidate(ref[len("refs/heads/") :], _GITHUB)
-
-
-def _detect_gitlab_branch(checkout: _Checkout | None) -> tuple[str, str]:
+        return _CIBranches()
+    ref = _env("GITHUB_REF")
+    if checkout and ref.startswith("refs/pull/"):
+        return _CIBranches()
     if (
-        checkout is None
-        or checkout.branch
-        or _env("CI_COMMIT_TAG")
-        or not _same_commit(checkout.head, _env("CI_COMMIT_SHA"))
+        (checkout and checkout.branch)
+        or _env("GITHUB_HEAD_REF")
+        or _env("GITHUB_REF_TYPE") == "tag"
+        or not ref.startswith("refs/heads/")
     ):
-        return "", _NONE
-    if _env("CI_MERGE_REQUEST_IID"):
-        source_project = _env("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH")
-        target_project = _env("CI_MERGE_REQUEST_PROJECT_PATH")
+        return default_only
+    return _CIBranches(_candidate(ref[len("refs/heads/") :]), default)
+
+
+def _detect_gitlab_branch(checkout: _Checkout | None) -> _CIBranches:
+    if checkout and not _same_commit(checkout.head, _env("CI_COMMIT_SHA")):
+        return _CIBranches()
+    default = _env("CI_DEFAULT_BRANCH")
+    if not checkout:
+        return _CIBranches(repository_default_branch=default)
+    merge_request = _env("CI_MERGE_REQUEST_IID")
+    server_url = (_env("CI_SERVER_URL") or "https://gitlab.com").removesuffix("/")
+    source_project = _env("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH") if merge_request else ""
+    target_project = _env("CI_MERGE_REQUEST_PROJECT_PATH") if merge_request else ""
+    source_url = f"{server_url}/{source_project}" if source_project else ""
+    target_url = f"{server_url}/{target_project}" if target_project else ""
+    project_path = _env("CI_PROJECT_PATH")
+    project_url = _env("CI_PROJECT_URL") or (f"{server_url}/{project_path}" if project_path else "")
+    repositories = [url for url in (project_url, source_url, target_url) if url]
+    if repositories and (
+        not checkout.repository
+        or not any(_normalize_repository(url) == checkout.repository for url in repositories)
+    ):
+        return _CIBranches()
+    if checkout.branch or _env("CI_COMMIT_TAG"):
+        return _CIBranches(repository_default_branch=default)
+    if merge_request:
         fork = bool(source_project and target_project and source_project != target_project)
-        server_url = (_env("CI_SERVER_URL") or "https://gitlab.com").removesuffix("/")
-        return _pull_request_head_branch(
+        branch = _pull_request_head_branch(
             _env("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"),
-            f"{server_url}/{source_project}",
+            source_url,
             fork,
-            _GITLAB,
         )
-    return _candidate(_env("CI_COMMIT_BRANCH"), _GITLAB)
+        return _CIBranches(branch, default)
+    return _CIBranches(_candidate(_env("CI_COMMIT_BRANCH")), default)
 
 
 def _go_atoi(value: str) -> int:
@@ -305,8 +323,6 @@ def _go_atoi(value: str) -> int:
 
 
 def _read_buildkite_source() -> _Buildkite | None:
-    if _env("BUILDKITE_TAG"):
-        return None
     repository_url = _env("BUILDKITE_REPO")
     pipeline_repository = _normalize_repository(repository_url)
     if pipeline_repository == "":
@@ -330,38 +346,39 @@ def _read_buildkite_source() -> _Buildkite | None:
     return _Buildkite(review_number, repository_url, repository, fork, commit, branch)
 
 
-def _detect_buildkite_branch(checkout: _Checkout | None) -> tuple[str, str]:
-    absent = ("", _NONE)
+def _detect_buildkite_branch(checkout: _Checkout | None) -> _CIBranches:
+    default = _env("BUILDKITE_PIPELINE_DEFAULT_BRANCH")
+    default_only = _CIBranches(repository_default_branch=default)
     source = _read_buildkite_source()
     if source is None:
-        return absent
+        return _CIBranches() if checkout else default_only
     if checkout is not None:
         if checkout.repository != source.repository or not _same_commit(
             checkout.head, source.commit
         ):
-            return absent
+            return _CIBranches()
         if checkout.branch and checkout.branch != source.branch:
-            return absent
+            return default_only
+    if _env("BUILDKITE_TAG"):
+        return default_only
     if source.review_number > 0:
-        return _pull_request_head_branch(
-            source.branch, source.repository_url, source.fork, _BUILDKITE
+        return _CIBranches(
+            _pull_request_head_branch(source.branch, source.repository_url, source.fork), default
         )
     if checkout is not None and checkout.branch:
-        return absent
-    return _candidate(source.branch, _BUILDKITE)
+        return default_only
+    return _CIBranches(_candidate(source.branch), default)
 
 
-def _pull_request_head_branch(
-    branch: str, head_repository: str, fork: bool, origin: str
-) -> tuple[str, str]:
+def _pull_request_head_branch(branch: str, head_repository: str, fork: bool) -> str:
     if branch == "":
-        return "", origin
+        return ""
     if not fork:
-        return _candidate(branch, origin)
+        return _candidate(branch)
     owner = _repository_namespace(head_repository)
     if owner == "":
-        return "", origin
-    return _candidate(owner + ":" + branch, origin)
+        return ""
+    return _candidate(owner + ":" + branch)
 
 
 def _event_fits(value: dict[str, Any], fields: dict[str, Any]) -> bool:
@@ -456,9 +473,9 @@ def _repository_namespace(value: str) -> str:
     return "/".join(segments[:-1])
 
 
+def _is_full_commit_sha(commit: str) -> bool:
+    return len(commit) in (40, 64) and re.fullmatch(r"[0-9A-Fa-f]+", commit) is not None
+
+
 def _same_commit(a: str, b: str) -> bool:
-    if len(a) not in (40, 64) or len(a) != len(b):
-        return False
-    if not re.fullmatch(r"[0-9A-Fa-f]+", a):
-        return False
-    return a.lower() == b.lower()
+    return _is_full_commit_sha(a) and a.lower() == b.lower()

@@ -695,7 +695,9 @@ Construct a frozen `Target(platform=...)`:
 
 `branch` is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
 
-- **Left out,** Verify uses your checkout's Git branch, found the way the Revyl CLI finds it; on GitHub Actions, GitLab CI and Buildkite, the branch CI built. A `url`'s build lands on that branch, and `app_id` opens or installs that branch's default build. When the branch has no build yet, Revyl runs the app's default branch's default build instead, and Verify logs `No build on <branch> yet: using <default>'s build <version>.` Outside Git, Verify uses the app's default branch.
+- **Left out,** Verify detects your checkout's Git branch, including the branch a matching GitHub Actions, GitLab CI or Buildkite job built. `app_id` opens or installs that branch's default build. When the branch has no build, Revyl runs the app's default branch's default build and Verify logs the fallback. With no branch detected, Revyl uses the app's default branch.
+- A web `url` registers a build on the detected branch. Without a valid destination, Revyl uses the head branch of the one open pull or merge request matching the checkout's commit, if any, then the app's default branch. Revyl reuses a build for the same app, branch, URL and SHA-1 commit (when available).
+- **Detection off:** unless you name a branch, both URL registrations and sessions use the app's default branch.
 - **Named,** as in `Target(platform="ios", app_id=..., branch="release/4.3")`, the session runs that branch's default build, and a `url`'s build lands on it even when Git has no such branch. When the branch has no build, `open()` raises `NOT_FOUND` and starts no session rather than running another branch's build.
 
 `start_timeout` defaults to 600 seconds (allowed range 10–1800). Web/mobile also accept `idle_timeout_seconds` (60–3600). `open`, `async_open`, `attach` and `async_attach` accept default `step_timeout` in seconds.

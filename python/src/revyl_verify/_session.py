@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import io
 import math
-import os
 import re
 import threading
 import time
@@ -46,7 +45,7 @@ from ._agent import (
     run_local_step,
 )
 from ._cleanup import track, untrack
-from ._git_branch import detect_git_metadata
+from ._git_branch import SessionBranch, SessionGit
 from ._models import (
     UUID_PATTERN,
     CDPEndpoint,
@@ -61,15 +60,14 @@ from ._models import (
     ScreenSize,
     StepResult,
     Target,
+    is_build_branch_name,
     text_length,
     trim_app_name,
 )
 from ._session_profile import (
     REPOSITORY_RETRY_DELAYS,
     ReportedSessionProfile,
-    SessionBranch,
     SessionProfilePlan,
-    checkout_directory,
     missing_branch_notice,
     profile_failed_error,
     profile_not_reported_error,
@@ -293,16 +291,19 @@ class Session:
         expires_at: datetime | None = None,
         profile: SessionProfilePlan | None = None,
         computer_inference: bool = False,
-        find_branch: Callable[[], SessionBranch | None] | None = None,
-        find_repository_default_branch: Callable[[], str | None] | None = None,
+        find_session_git: Callable[[], SessionGit] | None = None,
     ) -> Session:
         cancellation = cancellation or Cancellation()
         deadline = Deadline(target.start_timeout, cancellation)
         if expires_at is not None:
             deadline = deadline.cap((expires_at - datetime.now(timezone.utc)).total_seconds())
         hosted = computer_session_id is not None
-        branch: SessionBranch | None = None
-        picked_by_branch = False
+        git = (
+            find_session_git()
+            if find_session_git and not target.build_id and (target.app_id or target.url)
+            else SessionGit()
+        )
+        branch = git.branch
         body: dict[str, Json] = {
             "platform": target.platform,
             "idle_timeout_seconds": target.idle_timeout_seconds or 600,
@@ -329,22 +330,11 @@ class Session:
                     sign_in["persona"] = target.sign_in.persona
                 web["sign_in"] = sign_in
             app_id = _web_app_id(client, target, deadline, log)
-            if target.build_id is None and find_branch is not None:
-                branch = find_branch()
             build_id = target.build_id or (
-                _register_web_url_build(
-                    client,
-                    app_id,
-                    target.url,
-                    branch,
-                    find_repository_default_branch() if find_repository_default_branch else None,
-                    deadline,
-                    log,
-                )
+                _register_web_url_build(client, app_id, target.url, git, deadline, log)
                 if target.url
                 else None
             )
-            picked_by_branch = build_id is None
             body.update(session_id=proposed_id, app_id=app_id)
             if build_id is not None:
                 body["build_id"] = build_id
@@ -353,9 +343,6 @@ class Session:
             body["web"] = web
         else:
             body["is_simulation"] = True
-            if target.app_id is not None and find_branch is not None:
-                branch = find_branch()
-            picked_by_branch = target.app_id is not None
             body.update(_branch_fields(branch))
             for key, value in (
                 ("app_id", target.app_id),
@@ -402,7 +389,6 @@ class Session:
                 refused = response.status in (400, 401, 403, 404, 405, 422, 429)
                 from ._transport import http_error, start_refusal
 
-                mobile = not hosted and target.platform != "web"
                 profile_refusal = (
                     profile_refusal_error(response, profile, target.platform)
                     if profile is not None
@@ -410,12 +396,7 @@ class Session:
                 )
                 error = (
                     profile_refusal
-                    or (
-                        _build_pick_refusal(response, target, str(body["app_id"]), branch)
-                        if picked_by_branch and not hosted
-                        else None
-                    )
-                    or (start_refusal(response) if mobile else None)
+                    or (start_refusal(response, body) if not hosted else None)
                     or http_error(response, hosted=hosted)
                 )
                 if hosted and error.reason == "computer_local_inference_unavailable":
@@ -516,10 +497,9 @@ class Session:
                 raise VerifyError(
                     "SESSION_START_FAILED", "Revyl did not acknowledge the new session."
                 )
-            if picked_by_branch and not hosted and branch is not None and branch.detected:
-                session._note_branch_fallback(branch.name, start, deadline)
+            detected = body.get("git_branch_name")
             session._start_profile(start)
-            session._ready(target, deadline)
+            session._ready(target, deadline, start, detected if isinstance(detected, str) else None)
             if target.platform != "web" and hosted:
                 session._wait_app_ready(deadline.cap(30))
             elif target.platform != "web":
@@ -545,7 +525,11 @@ class Session:
         return "/api/v1/execution/device-proxy/" + quote(self._run_id, safe="") + "/" + action
 
     def _note_branch_fallback(
-        self, detected: str, start: dict[str, Json], deadline: Deadline
+        self,
+        detected: str,
+        start: dict[str, Json],
+        deadline: Deadline,
+        detail: dict[str, Json] | None = None,
     ) -> None:
         """Logs that Revyl ran the default branch's build because the detected branch has no
         build yet, when the start response says so: branch_outcome fell_back, or from a backend
@@ -553,6 +537,9 @@ class Session:
         neither (an older backend's Web start) doesn't say why the session ran another branch's
         build (Git branch detection off, a pin, no build yet, and so on), so then it logs only
         which branch's build ran."""
+
+        if self._log_callback is None:
+            return
 
         def version(build: Json) -> str:
             return f" {build}" if isinstance(build, str) and build else ""
@@ -574,12 +561,12 @@ class Session:
             return
         if source == "default_branch" and start.get("git_branch_name") != detected:
             return
-        detail: dict[str, Json] = {}
-        if self.id:
+        if detail is None and self.id:
             try:
                 detail = self._device_session(deadline)
             except VerifyError:
                 detail = {}
+        detail = detail or {}
         used = detail.get("branch_name")
         used = used if isinstance(used, str) and used else None
         if source:
@@ -658,11 +645,18 @@ class Session:
                 )
             deadline.pause(2)
 
-    def _ready(self, target: Target, deadline: Deadline) -> None:
+    def _ready(
+        self, target: Target, deadline: Deadline, start: dict[str, Json], detected: str | None
+    ) -> None:
         named = self._profile is not None and self._profile.name is not None
+        if detected and self.platform != "web":
+            self._note_branch_fallback(detected, start, deadline)
         if self.platform == "web":
             while True:
                 detail = self._device_session(deadline)
+                if detected:
+                    self._note_branch_fallback(detected, start, deadline, detail)
+                    detected = None
                 profile = reported_session_profile(detail)
                 if named and profile is not None and profile.status == "failed":
                     self._profile_done(profile, False)
@@ -1961,46 +1955,35 @@ def _web_app_id(
     return app_id
 
 
-def _branch_fields(branch: SessionBranch | None) -> dict[str, Json]:
-    """The branch a start sends: by name with where it came from, and again in the older field a
-    backend before branch names reads. A named branch must have a build; a detected Git branch
-    falls back to the default branch's."""
-    if branch is None:
+def _branch_fields(branch: SessionBranch | None, *, registration: bool = False) -> dict[str, Json]:
+    if branch is None or (
+        registration and branch.detected and not is_build_branch_name(branch.name)
+    ):
         return {}
-    return {
-        **_registration_branch_fields(branch),
-        "git_branch_name" if branch.detected else "branch_name": branch.name,
-    }
-
-
-def _registration_branch_fields(branch: SessionBranch | None) -> dict[str, Json]:
-    """The branch a URL registration sends: by name with where it came from."""
-    if branch is None:
-        return {}
-    return {
+    fields: dict[str, Json] = {
         "branch": branch.name,
         "branch_source": "git_branch" if branch.detected else "explicit_branch",
     }
+    if not registration:
+        fields["git_branch_name" if branch.detected else "branch_name"] = branch.name
+    return fields
 
 
 def _register_web_url_build(
     client: Client,
     app_id: str,
     url: str,
-    branch: SessionBranch | None,
-    repository_default_branch: str | None,
+    git: SessionGit,
     deadline: Deadline,
     log: Callable[[str], None] | None,
 ) -> str:
-    """Registers the URL as a web build on the named branch, else the detected Git branch, else
-    the app's default branch, with the repository's default branch for an app with no connected
-    repository to adopt."""
-    body: dict[str, Json] = {"url": url, **_registration_branch_fields(branch)}
-    if repository_default_branch:
-        body["repository_default_branch"] = repository_default_branch
-    git = detect_git_metadata(checkout_directory(os.getcwd()))
-    if git is not None:
-        body["metadata"] = {"git": {key: value for key, value in git.items()}}
+    body: dict[str, Json] = {"url": url, **_branch_fields(git.branch, registration=True)}
+    if git.repository_default_branch:
+        body["repository_default_branch"] = git.repository_default_branch
+    if git.metadata is not None:
+        body["metadata"] = {"git": {key: value for key, value in git.metadata.items()}}
+        if len(git.metadata["commit"]) == 40:
+            body["commit_sha"] = git.metadata["commit"]
     build = client.json(
         "POST",
         "/api/v1/apps/" + quote(app_id, safe="") + "/builds/external",
@@ -2029,73 +2012,6 @@ def _register_web_url_build(
         except Exception:
             pass
     return build_id
-
-
-def _build_pick_refusal(
-    response: Response, target: Target, app_id: str, branch: SessionBranch | None
-) -> VerifyError | None:
-    """The error for a start whose build Revyl was asked to pick and couldn't, or None when the
-    refusal is about something else."""
-    if response.status not in (400, 404, 422):
-        return None
-    try:
-        body = response.json()
-    except VerifyError:
-        return None
-    detail = body.get("detail") if isinstance(body, dict) else None
-    said = (
-        detail
-        if isinstance(detail, str)
-        else detail.get("message")
-        if isinstance(detail, dict)
-        else None
-    )
-    code = (detail.get("error") if isinstance(detail, dict) else None) or (
-        body.get("code") if isinstance(body, dict) else None
-    )
-    web = target.platform == "web"
-    if (
-        branch is not None
-        and not branch.detected
-        and (
-            code in ("branch_not_found", "branch_has_no_build")
-            or (
-                code != "repository_branch_not_found"
-                and isinstance(said, str)
-                and f'"{branch.name}"' in said
-            )
-        )
-    ):
-        return VerifyError(
-            "NOT_FOUND",
-            f'Branch "{branch.name}" has no build of Revyl app {app_id}, so no session was '
-            f"started. Upload one to it with 'revyl build upload --app {app_id} --branch "
-            f'"{branch.name}"\''
-            + (
-                ", or register a URL on it with Target(url=..., app_id=..., branch=...)"
-                if web
-                else ""
-            )
-            + ", or leave out branch to use your checkout's Git branch, else the app's default "
-            "branch.",
-            http_status=response.status,
-        )
-    if web and code == "web_build_not_found":
-        return VerifyError(
-            "SESSION_START_FAILED",
-            f"Revyl app {app_id} has no web build"
-            + (f" on {branch.name} or the app's default branch" if branch is not None else "")
-            + ". Set url to a deployed HTTPS URL, or build one with 'revyl build --platform web'.",
-            http_status=response.status,
-        )
-    if web and code == "web_app_not_found":
-        return VerifyError(
-            "CONFIG_INVALID",
-            f"Revyl has no web app {app_id} in this API key's organization. Check app_id: it "
-            "must be a Web app's id.",
-            http_status=response.status,
-        )
-    return None
 
 
 def _check_settle(settle: object) -> None:
