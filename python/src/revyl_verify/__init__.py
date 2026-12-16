@@ -181,10 +181,9 @@ def open(
 ) -> Session:
     from functools import cache
 
-    from ._git_branch import SessionGit, read_session_git
+    from ._git_branch import SessionGit, checkout_directory, read_session_git
     from ._session_profile import (
         SessionProfilePlan,
-        checkout_directory,
         is_legacy_profile_refusal,
         plan_session_profile,
     )

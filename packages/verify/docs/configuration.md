@@ -36,7 +36,7 @@ Mac computers are available to organizations on a current paid Revyl plan. See [
 | `app.appId` | Optional. Pins the Revyl web app, such as the id Verify printed. Required with `buildId`, and with `branch` when there is no `url`. |
 | `app.name` | Optional, with `url` and no `appId`. Names the Revyl web app Verify finds or creates, such as `'Checkout previews'`, 1 to 100 characters, instead of `Verify web <hash>`. |
 | `app.buildId` | An exact Revyl web build to open instead of a URL. Needs `appId`. |
-| `app.branch` | With `url`, register the build on this branch. Otherwise, open this branch's default build. Omit `branch` to let Revyl match a URL build to an open review or use the app's default branch. `appId` alone uses Git branch detection. See [Branches](web.md#branches). |
+| `app.branch` | With `url`, register the build on this branch. Otherwise, open this branch's default build. If you omit `branch`, URL registration uses the app's default branch and `appId` alone uses Git branch detection. See [Branches](web.md#branches). |
 | `viewport` | `{ width, height, deviceScaleFactor? }` in CSS pixels. Screenshots, and so exact-action coordinates, are `deviceScaleFactor` times the CSS size |
 | `signIn` | `{ path, secret, persona? }`: a test-only sign-in route. See [web.md](web.md). |
 | `startTimeout` | Milliseconds to wait for the browser. Default 600000. |

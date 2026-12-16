@@ -330,7 +330,7 @@ class Session:
                 web["sign_in"] = sign_in
             app_id = _web_app_id(client, target, deadline, log)
             build_id = target.build_id or (
-                _register_web_url_build(client, app_id, target.url, git, deadline, log)
+                _register_web_url_build(client, app_id, target.url, git, deadline)
                 if target.url
                 else None
             )
@@ -496,9 +496,11 @@ class Session:
                 raise VerifyError(
                     "SESSION_START_FAILED", "Revyl did not acknowledge the new session."
                 )
-            detected = body.get("git_branch_name")
+            detected_branch = body.get("git_branch_name")
+            if isinstance(detected_branch, str) and start.get("branch_outcome") == "fell_back":
+                session._log_branch_fallback(detected_branch, start)
             session._start_profile(start)
-            session._ready(target, deadline, start, detected if isinstance(detected, str) else None)
+            session._ready(target, deadline)
             if target.platform != "web" and hosted:
                 session._wait_app_ready(deadline.cap(30))
             elif target.platform != "web":
@@ -523,56 +525,17 @@ class Session:
     def _path(self, action: str) -> str:
         return "/api/v1/execution/device-proxy/" + quote(self._run_id, safe="") + "/" + action
 
-    def _note_branch_fallback(
-        self,
-        detected: str,
-        start: dict[str, Json],
-        deadline: Deadline,
-        detail: dict[str, Json] | None = None,
-    ) -> None:
-        """Logs that Revyl ran the default branch's build because the detected branch has no
-        build yet, when the start response says so: branch_outcome fell_back, or from a backend
-        before it, branch_source default_branch for the detected branch. A start response with
-        neither (an older backend's Web start) doesn't say why the session ran another branch's
-        build (Git branch detection off, a pin, no build yet, and so on), so then it logs only
-        which branch's build ran."""
-
-        if self._log_callback is None:
-            return
-
-        def version(build: Json) -> str:
-            return f" {build}" if isinstance(build, str) and build else ""
-
-        def notice(used: Json, build: Json) -> None:
-            self._log(
-                f"No build on {detected} yet: using "
-                + (f"{used}'s" if isinstance(used, str) and used else "the default branch's")
-                + f" build{version(build)}."
-            )
-
-        outcome = start.get("branch_outcome")
-        if outcome:
-            if outcome == "fell_back":
-                notice(start.get("branch_name"), start.get("build_version"))
-            return
-        source = start.get("branch_source")
-        if source in ("git_branch", "explicit_branch"):
-            return
-        if source == "default_branch" and start.get("git_branch_name") != detected:
-            return
-        if detail is None and self.id:
-            try:
-                detail = self._device_session(deadline)
-            except VerifyError:
-                detail = {}
-        detail = detail or {}
-        used = detail.get("branch_name")
-        used = used if isinstance(used, str) and used else None
-        if source:
-            notice(used, detail.get("build_version"))
-        elif used is not None and used != detected:
-            build = version(detail.get("build_version"))
-            self._log(f"Using {used}'s build{build}, not {detected}'s.")
+    def _log_branch_fallback(self, detected_branch: str, start: dict[str, Json]) -> None:
+        branch_name = start.get("branch_name")
+        if not isinstance(branch_name, str) or not branch_name:
+            branch_name = "the default branch"
+        build_version = start.get("build_version")
+        build_version_suffix = (
+            f" {build_version}" if isinstance(build_version, str) and build_version else ""
+        )
+        self._log(
+            f"No build on {detected_branch} yet: using {branch_name}'s build{build_version_suffix}."
+        )
 
     def _start_profile(self, start: dict[str, Json]) -> None:
         plan = self._profile
@@ -644,18 +607,11 @@ class Session:
                 )
             deadline.pause(2)
 
-    def _ready(
-        self, target: Target, deadline: Deadline, start: dict[str, Json], detected: str | None
-    ) -> None:
+    def _ready(self, target: Target, deadline: Deadline) -> None:
         named = self._profile is not None and self._profile.name is not None
-        if detected and self.platform != "web":
-            self._note_branch_fallback(detected, start, deadline)
         if self.platform == "web":
             while True:
                 detail = self._device_session(deadline)
-                if detected:
-                    self._note_branch_fallback(detected, start, deadline, detail)
-                    detected = None
                 profile = reported_session_profile(detail)
                 if named and profile is not None and profile.status == "failed":
                     self._profile_done(profile, False)
@@ -1972,15 +1928,12 @@ def _register_web_url_build(
     url: str,
     git: SessionGit,
     deadline: Deadline,
-    log: Callable[[str], None] | None,
 ) -> str:
     body: dict[str, Json] = {"url": url, **_branch_fields(git.branch, registration=True)}
     if git.repository_default_branch:
         body["repository_default_branch"] = git.repository_default_branch
-    if git.metadata is not None:
-        body["metadata"] = {"git": {key: value for key, value in git.metadata.items()}}
-        if len(git.metadata["commit"]) == 40:
-            body["commit_sha"] = git.metadata["commit"]
+    if git.commit_sha:
+        body["commit_sha"] = git.commit_sha
     build = client.json(
         "POST",
         "/api/v1/apps/" + quote(app_id, safe="") + "/builds/external",
@@ -1991,23 +1944,6 @@ def _register_web_url_build(
     build_id = build.get("id")
     if not isinstance(build_id, str) or not build_id:
         raise VerifyError("API_ERROR", "Revyl registered the app URL without a build id.")
-    branch_name, review_number = build.get("branch_name"), build.get("review_number")
-    if (
-        log is not None
-        and build.get("branch_source") == "open_review"
-        and isinstance(branch_name, str)
-        and branch_name
-        and isinstance(review_number, int)
-        and not isinstance(review_number, bool)
-        and review_number > 0
-    ):
-        try:
-            log(
-                f"web: Build registered on {branch_name}, "
-                f"the open PR/MR {review_number} for this commit."
-            )
-        except Exception:
-            pass
     return build_id
 
 

@@ -17,7 +17,6 @@ import {
 } from './api/client.js';
 import type {
   ComputerInferenceReadiness,
-  DeviceSessionDetail,
   LiveStepResult,
   LiveStepType,
   Platform,
@@ -332,7 +331,7 @@ export class DeviceSession implements Session {
       const git = target.app.buildId ? undefined : await options.findSessionGit?.();
       const branch = git?.branch;
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
-      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, git, options.log) : undefined);
+      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, git) : undefined);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
@@ -365,8 +364,9 @@ export class DeviceSession implements Session {
       }
       const session = new DeviceSession(client, target, sessionId, response.workflow_run_id ?? '', options);
       await session.untilReady(async () => {
+        session.logBranchFallback(request.git_branch_name, response);
         session.startProfile(response);
-        await session.waitForWebReady(deadline, response, request.git_branch_name);
+        await session.waitForWebReady(deadline);
       });
       return session;
     }
@@ -395,7 +395,7 @@ export class DeviceSession implements Session {
     }
     const session = new DeviceSession(client, target, response.session_id ?? '', response.workflow_run_id, options);
     await session.untilReady(async () => {
-      if (branch?.detected) await session.noteBranchFallback(branch.name, response);
+      session.logBranchFallback(request.git_branch_name, response);
       session.startProfile(response);
       await session.waitForDeviceReady(deadline);
       if (options.profile?.name) await session.waitForProfile(deadline);
@@ -1205,30 +1205,11 @@ export class DeviceSession implements Session {
     this.log('ready');
   }
 
-  /**
-   * Logs that Revyl ran the default branch's build because the detected branch has no build yet, when the start response
-   * says so: branch_outcome fell_back, or from a backend before it, branch_source default_branch for the detected branch.
-   * A start response with neither (an older backend's Web start) doesn't say why the session ran another branch's build
-   * (Git branch detection off, a pin, no build yet, and so on), so then it logs only which branch's build ran.
-   */
-  private async noteBranchFallback(detected: string, start: StartDeviceResponse, detail?: DeviceSessionDetail): Promise<void> {
-    if (!this.options.log) return;
-    const version = (build: string | null | undefined): string => (build ? ` ${build}` : '');
-    const notice = (used: string | null | undefined, build: string | null | undefined): void =>
-      this.log(`No build on ${detected} yet: using ${used ? `${used}'s` : "the default branch's"} build${version(build)}.`);
-    if (start.branch_outcome) {
-      if (start.branch_outcome === 'fell_back') notice(start.branch_name, start.build_version);
-      return;
-    }
-    if (start.branch_source === 'git_branch' || start.branch_source === 'explicit_branch') return;
-    if (start.branch_source === 'default_branch' && start.git_branch_name !== detected) return;
-    if (!detail && this.id) detail = await this.client.getDeviceSession(this.id, this.readySignal).catch(() => undefined);
-    const used = detail?.branch_name || undefined;
-    if (start.branch_source) {
-      notice(used, detail?.build_version);
-    } else if (used && used !== detected) {
-      this.log(`Using ${used}'s build${version(detail?.build_version)}, not ${detected}'s.`);
-    }
+  private logBranchFallback(detectedBranch: string | undefined, start: StartDeviceResponse): void {
+    if (!this.options.log || !detectedBranch || start.branch_outcome !== 'fell_back') return;
+    const branchName = start.branch_name || 'the default branch';
+    const buildVersionSuffix = start.build_version ? ` ${start.build_version}` : '';
+    this.log(`No build on ${detectedBranch} yet: using ${branchName}'s build${buildVersionSuffix}.`);
   }
 
   /** Logs the profile's missing-branch notice and wait, and fails at once on a profile the start response already reports failed. */
@@ -1266,14 +1247,10 @@ export class DeviceSession implements Session {
     }
   }
 
-  private async waitForWebReady(deadline: number, start?: StartDeviceResponse, detectedBranch?: string): Promise<void> {
+  private async waitForWebReady(deadline: number): Promise<void> {
     for (;;) {
       this.readySignal?.throwIfAborted();
       const detail = await this.client.getDeviceSession(this.id, this.readySignal);
-      if (start && detectedBranch) {
-        await this.noteBranchFallback(detectedBranch, start, detail);
-        detectedBranch = undefined;
-      }
       const profile = reportedSessionProfile(detail);
       if (this.options.profile?.name && profile?.status === 'failed') this.profileDone(profile, false);
       if (ENDED_STATUSES.has(detail.status)) {
@@ -1370,18 +1347,14 @@ function branchFields(branch: SessionBranch | undefined, destination: 'start' | 
 }
 
 /** Registers the URL's build, with the repository's default branch for an app with no connected repository to adopt. */
-async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, git: SessionGit | undefined, log: SessionOptions['log']): Promise<string> {
+async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, git: SessionGit | undefined): Promise<string> {
   const build = await client.registerWebUrlBuild(appId, {
     url,
     ...branchFields(git?.branch, 'registration'),
     repository_default_branch: git?.repositoryDefaultBranch,
-    commit_sha: git?.metadata?.commit.length === 40 ? git.metadata.commit : undefined,
-    metadata: git?.metadata ? { git: git.metadata } : undefined,
+    commit_sha: git?.commitSha,
   });
   if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
-  if (build.branch_source === 'open_review' && build.branch_name && Number.isSafeInteger(build.review_number) && (build.review_number ?? 0) > 0) {
-    log?.(`web: Build registered on ${build.branch_name}, the open PR/MR ${build.review_number} for this commit.`);
-  }
   return build.id;
 }
 

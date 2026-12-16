@@ -34,7 +34,19 @@ type sessionBranch struct {
 type sessionGit struct {
 	branch                  *sessionBranch
 	repositoryDefaultBranch string
-	metadata                map[string]string
+	commitSHA               string
+}
+
+func findRevylConfigFile(cwd string) string {
+	for current := cwd; ; current = filepath.Dir(current) {
+		candidate := filepath.Join(current, ".revyl", "config.yaml")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+		if filepath.Dir(current) == current {
+			return ""
+		}
+	}
 }
 
 // checkoutDirectory finds the project root of the nearest .revyl/config.yaml, or cwd if there is none.
@@ -42,7 +54,7 @@ func checkoutDirectory(cwd string) string {
 	if absolute, err := filepath.Abs(cwd); err == nil {
 		cwd = absolute
 	}
-	if configPath := findProfileConfig(cwd); configPath != "" {
+	if configPath := findRevylConfigFile(cwd); configPath != "" {
 		return filepath.Dir(filepath.Dir(configPath))
 	}
 	return cwd
@@ -75,11 +87,8 @@ func readSessionGit(ctx context.Context, directory, namedBranch string, needIden
 	if !needIdentity {
 		return git
 	}
-	if checkout != nil && checkout.head != "" {
-		git.metadata = map[string]string{"commit": checkout.head}
-		if checkout.remote != "" {
-			git.metadata["remote"] = checkout.remote
-		}
+	if checkout != nil && len(checkout.head) == 40 {
+		git.commitSHA = checkout.head
 	}
 	if isBuildBranchName(ci.repositoryDefaultBranch) {
 		git.repositoryDefaultBranch = ci.repositoryDefaultBranch
@@ -94,8 +103,8 @@ func readSessionGit(ctx context.Context, directory, namedBranch string, needIden
 }
 
 type gitCheckout struct {
-	branch, head, repository, remote string
-	parents                          []string
+	branch, head, repository string
+	parents                  []string
 }
 
 // branchCandidate bounds a detected name as the CLI does; Revyl validates it.
@@ -134,7 +143,6 @@ func readCheckout(ctx context.Context, dir string, needIdentity bool) *gitChecko
 				remote = remote[:end]
 			}
 		}
-		checkout.remote = remote
 		checkout.repository = normalizeRepository(remote)
 	}
 	if checkout.head != "" && os.Getenv("GITHUB_ACTIONS") == "true" && strings.HasPrefix(os.Getenv("GITHUB_REF"), "refs/pull/") {

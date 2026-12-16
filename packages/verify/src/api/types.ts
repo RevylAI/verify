@@ -52,10 +52,6 @@ export interface StartDeviceResponse {
   error?: string | null;
   message?: string | null;
   trace_id?: string | null;
-  /** Where the session's branch came from: git_branch, default_branch (also when the Git branch had no build) or explicit_branch. */
-  branch_source?: string | null;
-  /** The Git branch the start sent, when Revyl consulted it. */
-  git_branch_name?: string | null;
   /** The branch whose build ran: on a fallback, the default branch. */
   branch_name?: string | null;
   /** used, or fell_back when the detected Git branch had no build and the default branch's ran. */
@@ -84,9 +80,6 @@ export interface DeviceSessionDetail {
   error_message?: string | null;
   screen_width?: number | null;
   screen_height?: number | null;
-  /** The branch of the build the session runs. */
-  branch_name?: string | null;
-  build_version?: string | null;
 }
 
 export interface WorkerConnection {
@@ -120,19 +113,11 @@ export interface AppResponse {
   platform?: string | null;
 }
 
-export interface BuildGitMetadata {
-  commit: string;
-  remote?: string;
-}
-
 export interface BuildResponse {
   id?: string | null;
   app_id?: string | null;
   artifact_kind?: string | null;
   version?: string | null;
-  branch_name?: string | null;
-  branch_source?: string | null;
-  review_number?: number | null;
 }
 
 export interface WhoAmI {

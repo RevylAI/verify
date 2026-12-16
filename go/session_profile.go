@@ -104,7 +104,7 @@ func planSessionProfile(profile string, platform Platform, cwd string, findSessi
 	if absolute, err := filepath.Abs(cwd); err == nil {
 		cwd = absolute
 	}
-	configPath := findProfileConfig(cwd)
+	configPath := findRevylConfigFile(cwd)
 	if configPath == "" {
 		if profile == "" {
 			return nil, nil
@@ -167,18 +167,6 @@ func planSessionProfile(profile string, platform Platform, cwd string, findSessi
 		source.GitBranchName = branch.name
 	}
 	return &sessionProfilePlan{name: name, implicit: profile == "", configPath: configPath, source: source, files: files}, nil
-}
-
-func findProfileConfig(cwd string) string {
-	for current := cwd; ; current = filepath.Dir(current) {
-		candidate := filepath.Join(current, ".revyl", "config.yaml")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
-		}
-		if filepath.Dir(current) == current {
-			return ""
-		}
-	}
 }
 
 func yamlMapping(value any) (map[string]any, bool) {

@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import yaml
 
-from ._git_branch import SessionGit
+from ._git_branch import SessionGit, find_revyl_config_file
 from ._models import UUID_PATTERN, Platform
 from ._transport import Json, RefusalReason, Response, SessionProfileOutcome, VerifyError
 
@@ -100,7 +100,7 @@ def plan_session_profile(
             "open(): session profiles run on web, iOS, Android and Mac sessions, "
             f"not {platform}. Leave out profile.",
         )
-    config_path = _find_config(cwd)
+    config_path = find_revyl_config_file(cwd)
     if config_path is None:
         if profile is None:
             return None
@@ -173,26 +173,6 @@ def plan_session_profile(
         },
         implicit=profile is None,
     )
-
-
-def checkout_directory(cwd: str) -> str:
-    """The project root of the nearest .revyl/config.yaml, or cwd if there is none."""
-    config_path = _find_config(cwd)
-    if config_path is None:
-        return os.path.abspath(cwd)
-    return os.path.dirname(os.path.dirname(config_path))
-
-
-def _find_config(cwd: str) -> str | None:
-    current = os.path.abspath(cwd)
-    while True:
-        candidate = os.path.join(current, ".revyl", "config.yaml")
-        if os.path.exists(candidate):
-            return candidate
-        parent = os.path.dirname(current)
-        if parent == current:
-            return None
-        current = parent
 
 
 def _read_config(config_path: str) -> tuple[dict[Any, Any], dict[Any, Any]]:

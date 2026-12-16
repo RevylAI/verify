@@ -190,7 +190,7 @@ func (s *Session) Open(ctx context.Context, target Target) (*Session, error) {
 		}
 	}
 	if err == nil {
-		err = child.ready(ctx, target, "", startBranch{})
+		err = child.ready(ctx, target)
 	}
 	if err == nil && target.Platform != Web {
 		err = child.waitAppReady(ctx)

@@ -38,7 +38,7 @@ To open each pull request's preview deployment on web, read the URL from the env
 web: { platform: 'web', app: { appId: process.env.REVYL_APP_ID!, url: process.env.PREVIEW_URL!, branch: process.env.GITHUB_HEAD_REF } }
 ```
 
-`GITHUB_HEAD_REF` names the pull request's branch explicitly, even when Actions checks out a merge commit. Without `branch`, Revyl [registers the URL](web.md#branches) on the head branch of the one open pull or merge request matching the checkout's commit, or on the app's default branch if there is no unique match or detection is off.
+`GITHUB_HEAD_REF` names the pull request's branch explicitly, even when Actions checks out a merge commit. Without `branch`, Revyl [registers the URL](web.md#branches) on the app's default branch.
 
 ## On a revyl-macos runner
 

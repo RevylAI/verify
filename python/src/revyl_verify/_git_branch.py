@@ -58,7 +58,6 @@ class _Checkout:
     branch: str = ""
     head: str = ""
     repository: str = ""
-    remote: str = ""
     parents: list[str] = field(default_factory=list)
 
 
@@ -72,7 +71,7 @@ class SessionBranch:
 class SessionGit:
     branch: SessionBranch | None = None
     repository_default_branch: str | None = None
-    metadata: dict[str, str] | None = None
+    commit_sha: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +88,26 @@ class _Buildkite:
     fork: bool
     commit: str
     branch: str
+
+
+def find_revyl_config_file(cwd: str) -> str | None:
+    current = os.path.abspath(cwd)
+    while True:
+        candidate = os.path.join(current, ".revyl", "config.yaml")
+        if os.path.exists(candidate):
+            return candidate
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+
+
+def checkout_directory(cwd: str) -> str:
+    """The project root of the nearest .revyl/config.yaml, or cwd if there is none."""
+    config_path = find_revyl_config_file(cwd)
+    if config_path is None:
+        return os.path.abspath(cwd)
+    return os.path.dirname(os.path.dirname(config_path))
 
 
 def read_session_git(
@@ -110,11 +129,7 @@ def read_session_git(
             branch = SessionBranch(name, detected=True)
     if not need_identity:
         return SessionGit(branch)
-    metadata = None
-    if checkout and checkout.head:
-        metadata = {"commit": checkout.head}
-        if checkout.remote:
-            metadata["remote"] = checkout.remote
+    commit_sha = checkout.head if checkout and len(checkout.head) == 40 else None
     default = ci.repository_default_branch
     if not is_build_branch_name(default) and checkout:
         head, ok = _run_git(
@@ -122,7 +137,7 @@ def read_session_git(
         )
         prefix = "refs/remotes/origin/"
         default = head[len(prefix) :].rstrip("\r\n") if ok and head.startswith(prefix) else ""
-    return SessionGit(branch, default if is_build_branch_name(default) else None, metadata)
+    return SessionGit(branch, default if is_build_branch_name(default) else None, commit_sha)
 
 
 def _env(name: str) -> str:
@@ -182,7 +197,6 @@ def _read_checkout(project_root: str, deadline: float, need_identity: bool) -> _
         if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", remote):
             remote = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@", r"\1", remote)
             remote = re.split(r"[?#]", remote, maxsplit=1)[0]
-        checkout.remote = remote
         checkout.repository = _normalize_repository(remote)
     if (
         checkout.head

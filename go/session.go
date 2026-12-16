@@ -178,25 +178,25 @@ func Open(ctx context.Context, target Target, options ...OpenOption) (*Session, 
 	return openStart(ctx, c, viewer, target, opt, agent, nil, findSessionGit)
 }
 
-// addTo adds the branch a start sends: by name with where it came from, and again in the older field a backend before branch
-// names reads. A named branch must have a build; a detected Git branch falls back to the default branch's.
-func (b *sessionBranch) addTo(request map[string]any) {
-	if b == nil {
+type branchRequestDestination uint8
+
+const (
+	sessionStartRequest branchRequestDestination = iota
+	webURLRegistrationRequest
+)
+
+func (b *sessionBranch) addBranchFields(request map[string]any, destination branchRequestDestination) {
+	if b == nil || (destination == webURLRegistrationRequest && b.detected) {
 		return
 	}
-	b.addBranchFields(request)
+	branchSource, legacyBranchField := "explicit_branch", "branch_name"
 	if b.detected {
-		request["git_branch_name"] = b.name
-	} else {
-		request["branch_name"] = b.name
+		branchSource, legacyBranchField = "git_branch", "git_branch_name"
 	}
-}
-
-func (b *sessionBranch) addBranchFields(request map[string]any) {
 	request["branch"] = b.name
-	request["branch_source"] = "explicit_branch"
-	if b.detected {
-		request["branch_source"] = "git_branch"
+	request["branch_source"] = branchSource
+	if destination == sessionStartRequest {
+		request[legacyBranchField] = b.name
 	}
 }
 
@@ -220,7 +220,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		}
 		build := target.BuildID
 		if target.URL != "" {
-			if build, err = c.registerWebURLBuild(ctx, appID, target.URL, git, opt.Log); err != nil {
+			if build, err = c.registerWebURLBuild(ctx, appID, target.URL, git); err != nil {
 				return nil, err
 			}
 		}
@@ -232,7 +232,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		if build != "" {
 			request["build_id"] = build
 		} else {
-			git.branch.addTo(request)
+			git.branch.addBranchFields(request, sessionStartRequest)
 		}
 		web := map[string]any{}
 		if target.Viewport != nil {
@@ -244,7 +244,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		request["web"] = web
 	} else {
 		request["is_simulation"] = true
-		git.branch.addTo(request)
+		git.branch.addBranchFields(request, sessionStartRequest)
 		for key, value := range map[string]string{"app_id": target.AppID, "build_id": target.BuildID, "app_url": target.ArtifactURL, "device_model": target.DeviceModel, "os_version": target.OSVersion} {
 			if value != "" {
 				request[key] = value
@@ -256,7 +256,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		SessionID      string          `json:"session_id"`
 		RunID          string          `json:"workflow_run_id"`
 		SessionProfile json.RawMessage `json:"session_profile"`
-		startBranch
+		startResponseBranch
 	}
 	r, err := withRepositoryRetry(ctx, func() (response, error) {
 		r, err := c.send(ctx, http.MethodPost, "/api/v1/execution/start_device", request, false, 2*time.Minute, false)
@@ -288,10 +288,12 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 	}
 	s.viewer = viewer + "/sessions/" + url.PathEscape(s.id)
 	s.logStarting()
+	if detectedBranch, ok := request["git_branch_name"].(string); ok && start.BranchOutcome == "fell_back" {
+		s.logBranchFallback(detectedBranch, start.startResponseBranch)
+	}
 	err = s.startProfile(start.SessionProfile)
 	if err == nil {
-		detected, _ := request["git_branch_name"].(string)
-		err = s.ready(ctx, target, detected, start.startBranch)
+		err = s.ready(ctx, target)
 	}
 	if err == nil && target.Platform != Web {
 		err = s.waitFirstScreen(ctx, callerCtx, false)
@@ -482,25 +484,17 @@ func lowerHost(host string) string {
 	return strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
 }
 
-func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit, log func(string)) (string, error) {
+func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit) (string, error) {
 	body := map[string]any{"url": rawURL}
-	if branch := git.branch; branch != nil && !branch.detected {
-		branch.addBranchFields(body)
-	}
+	git.branch.addBranchFields(body, webURLRegistrationRequest)
 	if git.repositoryDefaultBranch != "" {
 		body["repository_default_branch"] = git.repositoryDefaultBranch
 	}
-	if git.metadata != nil {
-		body["metadata"] = map[string]any{"git": git.metadata}
-		if commit := git.metadata["commit"]; len(commit) == 40 {
-			body["commit_sha"] = commit
-		}
+	if git.commitSHA != "" {
+		body["commit_sha"] = git.commitSHA
 	}
 	var build struct {
-		ID           string `json:"id"`
-		BranchName   string `json:"branch_name"`
-		BranchSource string `json:"branch_source"`
-		ReviewNumber int    `json:"review_number"`
+		ID string `json:"id"`
 	}
 	if err := c.json(ctx, "POST", "/api/v1/apps/"+url.PathEscape(appID)+"/builds/external", body, true, 30*time.Second, &build); err != nil {
 		return "", err
@@ -508,64 +502,25 @@ func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, 
 	if build.ID == "" {
 		return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
 	}
-	if log != nil && build.BranchSource == "open_review" && build.BranchName != "" && build.ReviewNumber > 0 {
-		log(fmt.Sprintf("web: Build registered on %s, the open PR/MR %d for this commit.", build.BranchName, build.ReviewNumber))
-	}
 	return build.ID, nil
 }
 
-// startBranch is what a start response says about the branch whose build ran.
-type startBranch struct {
-	BranchSource  string `json:"branch_source"`
-	GitBranchName string `json:"git_branch_name"`
+type startResponseBranch struct {
 	BranchName    string `json:"branch_name"`
 	BranchOutcome string `json:"branch_outcome"`
 	BuildVersion  string `json:"build_version"`
 }
 
-// noteBranchFallback logs that Revyl ran the default branch's build because the detected branch has no build yet, when the
-// start response says so: branch_outcome fell_back, or from a backend before it, branch_source default_branch for the detected
-// branch. A start response with neither (an older backend's web start) doesn't say why the session ran another branch's build
-// (Git branch detection off, a pin, no build yet, and so on), so then it logs only which branch's build ran.
-func (s *Session) noteBranchFallback(ctx context.Context, detected string, start startBranch, detail *deviceSessionDetail) {
-	if s.log == nil {
-		return
+func (s *Session) logBranchFallback(detectedBranch string, start startResponseBranch) {
+	branchName := start.BranchName
+	if branchName == "" {
+		branchName = "the default branch"
 	}
-	version := func(build string) string {
-		if build == "" {
-			return ""
-		}
-		return " " + build
+	buildVersionSuffix := ""
+	if start.BuildVersion != "" {
+		buildVersionSuffix = " " + start.BuildVersion
 	}
-	notice := func(used, build string) {
-		if used == "" {
-			used = "the default branch's"
-		} else {
-			used += "'s"
-		}
-		s.logLine(fmt.Sprintf("No build on %s yet: using %s build%s.", detected, used, version(build)))
-	}
-	if start.BranchOutcome != "" {
-		if start.BranchOutcome == "fell_back" {
-			notice(start.BranchName, start.BuildVersion)
-		}
-		return
-	}
-	source := start.BranchSource
-	if source == "git_branch" || source == "explicit_branch" || source == "default_branch" && start.GitBranchName != detected {
-		return
-	}
-	if detail == nil && s.id != "" {
-		detail, _ = s.fetchDeviceSessionDetail(ctx)
-	}
-	if detail == nil {
-		detail = &deviceSessionDetail{}
-	}
-	if source != "" {
-		notice(detail.BranchName, detail.BuildVersion)
-	} else if detail.BranchName != "" && detail.BranchName != detected {
-		s.logLine(fmt.Sprintf("Using %s's build%s, not %s's.", detail.BranchName, version(detail.BuildVersion), detected))
-	}
+	s.logLine(fmt.Sprintf("No build on %s yet: using %s's build%s.", detectedBranch, branchName, buildVersionSuffix))
 }
 
 type deviceSessionDetail struct {
@@ -573,8 +528,6 @@ type deviceSessionDetail struct {
 	RunID          string          `json:"workflow_run_id"`
 	ErrorMessage   *string         `json:"error_message"`
 	SessionProfile json.RawMessage `json:"session_profile"`
-	BranchName     string          `json:"branch_name"`
-	BuildVersion   string          `json:"build_version"`
 }
 
 func (s *Session) fetchDeviceSessionDetail(ctx context.Context) (*deviceSessionDetail, error) {
@@ -585,16 +538,12 @@ func (s *Session) fetchDeviceSessionDetail(ctx context.Context) (*deviceSessionD
 	return &detail, nil
 }
 
-func (s *Session) ready(ctx context.Context, target Target, detected string, start startBranch) error {
+func (s *Session) ready(ctx context.Context, target Target) error {
 	if target.Platform == Web {
 		for {
 			detail, err := s.fetchDeviceSessionDetail(ctx)
 			if err != nil {
 				return err
-			}
-			if detected != "" {
-				s.noteBranchFallback(ctx, detected, start, detail)
-				detected = ""
 			}
 			profile := reportedSessionProfile(detail.SessionProfile)
 			if s.profile != nil && s.profile.name != "" && profile != nil && profile.status == "failed" {
@@ -632,9 +581,6 @@ func (s *Session) ready(ctx context.Context, target Target, detected string, sta
 				return err
 			}
 		}
-	}
-	if detected != "" {
-		s.noteBranchFallback(ctx, detected, start, nil)
 	}
 	for {
 		var connection struct {
