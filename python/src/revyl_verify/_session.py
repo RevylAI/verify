@@ -1911,6 +1911,7 @@ def _web_app_id(
 
 
 def _branch_fields(branch: SessionBranch | None, *, registration: bool = False) -> dict[str, Json]:
+    # Why: packages/verify/docs/web.md#what-it-opens: detected branches or metadata.git risk a 409.
     if branch is None or (registration and branch.detected):
         return {}
     fields: dict[str, Json] = {

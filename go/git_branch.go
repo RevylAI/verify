@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,11 +18,6 @@ import (
 )
 
 const sessionGitTimeout = 5 * time.Second
-
-var (
-	gitRemoteSchemePattern      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
-	gitRemoteCredentialsPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@`)
-)
 
 // sessionBranch is the branch the target names or Verify detects, not necessarily the branch whose build runs.
 type sessionBranch struct {
@@ -87,6 +81,7 @@ func readSessionGit(ctx context.Context, directory, namedBranch string, needIden
 	if !needIdentity {
 		return git
 	}
+	// Why: packages/verify/docs/web.md#what-it-opens: URL builds reject SHA-256 commit IDs.
 	if checkout != nil && len(checkout.head) == 40 {
 		git.commitSHA = checkout.head
 	}
@@ -136,14 +131,7 @@ func readCheckout(ctx context.Context, dir string, needIdentity bool) *gitChecko
 		checkout.head = strings.ToLower(commit)
 	}
 	if origin, ok := runDetectionGit(ctx, dir, "remote", "get-url", "origin"); ok {
-		remote := strings.TrimSpace(origin)
-		if gitRemoteSchemePattern.MatchString(remote) {
-			remote = gitRemoteCredentialsPattern.ReplaceAllString(remote, "$1")
-			if end := strings.IndexAny(remote, "?#"); end >= 0 {
-				remote = remote[:end]
-			}
-		}
-		checkout.repository = normalizeRepository(remote)
+		checkout.repository = normalizeRepository(origin)
 	}
 	if checkout.head != "" && os.Getenv("GITHUB_ACTIONS") == "true" && strings.HasPrefix(os.Getenv("GITHUB_REF"), "refs/pull/") {
 		commit, _ := runDetectionGit(ctx, dir, "cat-file", "-p", checkout.head)

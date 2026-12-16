@@ -129,6 +129,7 @@ def read_session_git(
             branch = SessionBranch(name, detected=True)
     if not need_identity:
         return SessionGit(branch)
+    # Why: packages/verify/docs/web.md#what-it-opens: URL builds reject SHA-256 commit IDs.
     commit_sha = checkout.head if checkout and len(checkout.head) == 40 else None
     default = ci.repository_default_branch
     if not is_build_branch_name(default) and checkout:
@@ -193,11 +194,7 @@ def _read_checkout(project_root: str, deadline: float, need_identity: bool) -> _
         checkout.head = commit.lower()
     origin, ok = _run_git(project_root, deadline, "remote", "get-url", "origin")
     if ok:
-        remote = _trim_space(origin)
-        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", remote):
-            remote = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@", r"\1", remote)
-            remote = re.split(r"[?#]", remote, maxsplit=1)[0]
-        checkout.repository = _normalize_repository(remote)
+        checkout.repository = _normalize_repository(origin)
     if (
         checkout.head
         and _env("GITHUB_ACTIONS") == "true"

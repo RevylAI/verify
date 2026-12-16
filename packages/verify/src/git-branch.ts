@@ -46,6 +46,7 @@ export async function readSessionGit(directory: string, namedBranch: string | un
     if (detected?.name) session.branch = { name: detected.name, detected: true };
   }
   if (!needIdentity) return session;
+  // Why: packages/verify/docs/web.md#what-it-opens: URL builds reject SHA-256 commit IDs.
   if (checkout?.head.length === 40) session.commitSha = checkout.head;
   if (isBuildBranchName(ci.repositoryDefaultBranch)) {
     session.repositoryDefaultBranch = ci.repositoryDefaultBranch;
@@ -111,13 +112,7 @@ async function readCheckout(git: (...args: string[]) => Promise<{ ok: boolean; s
   const commit = head.stdout.toString('utf8').trim();
   if (head.ok && isFullCommitSha(commit)) checkout.head = commit.toLowerCase();
   const origin = await git('remote', 'get-url', 'origin');
-  if (origin.ok) {
-    let remote = origin.stdout.toString('utf8').trim();
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(remote)) {
-      remote = remote.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/, '$1').split(/[?#]/, 1)[0] ?? '';
-    }
-    checkout.repository = normalizeRepository(remote);
-  }
+  if (origin.ok) checkout.repository = normalizeRepository(origin.stdout.toString('utf8'));
   if (checkout.head && env('GITHUB_ACTIONS') === 'true' && env('GITHUB_REF').startsWith('refs/pull/')) {
     for (const line of (await git('cat-file', '-p', checkout.head)).stdout.toString('utf8').split('\n')) {
       if (line === '') break;

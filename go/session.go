@@ -186,6 +186,7 @@ const (
 )
 
 func (b *sessionBranch) addBranchFields(request map[string]any, destination branchRequestDestination) {
+	// Why: packages/verify/docs/web.md#what-it-opens: detected branches or metadata.git risk a 409.
 	if b == nil || (destination == webURLRegistrationRequest && b.detected) {
 		return
 	}
