@@ -60,7 +60,6 @@ from ._models import (
     ScreenSize,
     StepResult,
     Target,
-    is_build_branch_name,
     text_length,
     trim_app_name,
 )
@@ -1956,9 +1955,7 @@ def _web_app_id(
 
 
 def _branch_fields(branch: SessionBranch | None, *, registration: bool = False) -> dict[str, Json]:
-    if branch is None or (
-        registration and branch.detected and not is_build_branch_name(branch.name)
-    ):
+    if branch is None or (registration and branch.detected):
         return {}
     fields: dict[str, Json] = {
         "branch": branch.name,

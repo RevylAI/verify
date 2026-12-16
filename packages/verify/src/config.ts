@@ -18,8 +18,9 @@ export interface WebAppConfig {
   /**
    * The branch: your Git branch, or a name you choose for a line of builds without Git. With url, the URL build lands on
    * it, even when Git has no such branch. Without url, the session runs its default build (its latest, or the one you
-   * pinned), and open() fails when it has none. Left out, Verify detects your Git branch. A URL without a detected
-   * branch can match an open review by commit. With detection off, Revyl uses the app's default branch.
+   * pinned), and open() fails when it has none. If you omit branch, Verify detects your Git branch for build selection,
+   * not URL registration. Revyl registers the URL on the one open review matching the commit, or on the app's default
+   * branch if there is no unique match or detection is off.
    */
   branch?: string;
   /**
@@ -143,10 +144,13 @@ export function defineConfig(config: VerifyConfig): VerifyConfig {
   return config;
 }
 
-/** The nearest verify.config file in the folder or any folder above it. */
-export function findConfigFile(startDir: string): string | undefined {
+export function findRevylConfigFile(startDir: string): string | undefined {
+  return findConfigFile(startDir, ['.revyl/config.yaml']);
+}
+
+export function findConfigFile(startDir: string, fileNames = CONFIG_FILE_NAMES): string | undefined {
   for (let dir = resolve(startDir); ; dir = dirname(dir)) {
-    for (const name of CONFIG_FILE_NAMES) {
+    for (const name of fileNames) {
       const candidate = resolve(dir, name);
       if (existsSync(candidate)) return candidate;
     }
@@ -247,7 +251,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
     if (target.device !== undefined && platform !== 'ios') fail(`${path}.device`, `is fixed by the hosting computer${platform === 'android' ? '; only iOS sessions inside a Mac take device: { model, osVersion }' : ''}.`);
   }
   rejectUnknownKeys(target, platform === 'web' ? ['platform', 'app', 'viewport', 'signIn', 'startTimeout', 'idleTimeoutSeconds'] : ['platform', 'app', 'device', 'startTimeout', 'idleTimeoutSeconds'], path, fail, platform);
-  if (typeof target.app !== 'object' || target.app === null || Array.isArray(target.app)) {
+  if (!isMapping(target.app)) {
     fail(
       `${path}.app`,
       hosted
@@ -257,7 +261,7 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
         : `is required and ${mobileAppProblem(platform)}`,
     );
   }
-  const app = target.app as Record<string, unknown>;
+  const app = target.app;
   if (hosted && platform === 'ios' && app.bundleId !== undefined) {
     if (app.appId !== undefined || app.buildId !== undefined) fail(`${path}.app`, 'takes appId and buildId of an existing Revyl build, or bundleId of an app already on the simulator, not both.');
     rejectUnknownKeys(app, ['bundleId'], `${path}.app`, fail, 'hosted app');
@@ -379,9 +383,13 @@ function parseTarget(raw: unknown, name: string, path: string, fail: Fail, hoste
   };
 }
 
+export function isMapping(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function asRecord(raw: unknown, path: string, fail: Fail): Record<string, unknown> {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) fail(path, 'must be an object.');
-  return raw as Record<string, unknown>;
+  if (!isMapping(raw)) fail(path, 'must be an object.');
+  return raw;
 }
 
 function mobileAppProblem(platform: unknown): string {

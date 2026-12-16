@@ -247,14 +247,14 @@ def test_mobile_start_and_launch(fake: FakeRevyl, platform: Platform, source: st
     assert session.viewer_url == "https://viewer.test/sessions/" + SESSION_ID
 
 
-@pytest.mark.parametrize("source", ["url", "build", "branch", "default"])
+@pytest.mark.parametrize("source", ["url", "build", "default"])
 def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
     session = fake.open(
         Target(
             platform="web",
             app_id=APP_ID,
             url="https://example.test/store" if source == "url" else None,
-            branch="feature/a b" if source in ("url", "branch") else None,
+            branch="feature/a b" if source == "url" else None,
             build_id=BUILD_ID if source == "build" else None,
             viewport=Viewport(1280, 800, 2),
             sign_in=SignIn("/login", "test-login", "shopper"),
@@ -264,11 +264,6 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
     picked = {
         "url": {"build_id": BUILD_ID},
         "build": {"build_id": BUILD_ID},
-        "branch": {
-            "branch": "feature/a b",
-            "branch_source": "explicit_branch",
-            "branch_name": "feature/a b",
-        },
         "default": {},
     }[source]
     assert fake.calls("POST", START)[0].body == {

@@ -191,10 +191,10 @@ The Go SDK does not read `verify.config.ts`, resolve named targets, or provide a
 
 `Branch` is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
 
-- **Empty,** Verify detects your checkout's Git branch, including the branch a matching GitHub Actions, GitLab CI or Buildkite job built. `AppID` opens or installs that branch's default build. When the branch has no build, Revyl runs the app's default branch's default build and Verify logs the fallback. With no branch detected, Revyl uses the app's default branch.
-- A web `URL` registers a build on the detected branch. Without a valid destination, Revyl uses the head branch of the one open pull or merge request matching the checkout's commit, if any, then the app's default branch. Revyl reuses a build for the same app, branch, URL and SHA-1 commit (when available).
+- **`AppID` alone:** Verify detects your checkout's Git branch, including the branch a matching GitHub Actions, GitLab CI or Buildkite job built, and opens or installs its default build. When the branch has no build, Revyl runs the app's default branch's default build and Verify logs the fallback. With no branch detected, Revyl uses the app's default branch.
+- **Web `URL`:** Verify opens the exact build it registers. With `Branch` empty, Verify doesn't send the detected branch. Revyl uses the head branch of the one open pull or merge request matching the checkout's commit, or the app's default branch if there is no unique match. Revyl keeps one build per app, URL and SHA-1 commit (when available). Registering it on a different branch can return HTTP 409.
 - **Detection off:** unless you name a branch, both URL registrations and sessions use the app's default branch.
-- **Named,** as in `Target{Platform: verify.IOS, AppID: appID, Branch: "release/4.3"}`, the session runs that branch's default build, and a `URL`'s build lands on it even when Git has no such branch. When the branch has no build, `Open` returns `ErrNotFound` and starts no session rather than running another branch's build.
+- **Named,** as in `Target{Platform: verify.IOS, AppID: appID, Branch: "release/4.3"}`, the session runs that branch's default build. When the branch has no build, `Open` returns `ErrNotFound` and starts no session rather than running another branch's build. With a web `URL`, `Branch` instead names where to register the build, even when Git has no such branch.
 
 ## Session profiles
 

@@ -103,9 +103,9 @@ class Target:
     with url: the URL build lands on it, even when Git has no such branch. Web with app_id and no
     url, and iOS and Android with app_id: the session runs the branch's default build (its latest,
     or the one you pinned), and open() fails when it has none. Mac: the branch the session profile's
-    setup reads from Git. Left out, Verify detects your Git branch. A URL without a detected
-    branch can match an open review by commit. With detection off, builds use the app's default
-    branch."""
+    setup reads from Git. If you omit branch, Verify detects your Git branch for build selection
+    and profiles, not URL registration. Revyl registers the URL on the one open review matching
+    the commit, or on the app's default branch if there is no unique match or detection is off."""
     device_model: str | None = None
     os_version: str | None = None
     start_timeout: float = 600

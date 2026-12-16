@@ -124,7 +124,7 @@ Both read the same `.revyl/config.yaml` and send the same script.
 
 ## What Verify sends, and what stays private
 
-Verify sends the profile's definition, its script as it is on disk (uncommitted changes included, up to 64 KiB) and your project id, plus the branch: the target's `branch` when it names one, else your Git branch when Verify finds one. On a Mac computer, `{ platform: 'mac', branch: 'release/4.3' }` picks the branch the setup reads. The script's output never comes back to Verify, because setup scripts often handle secrets. Don't commit real passwords in a script: keep them in Revyl and read them from the script, as [Session profiles](https://docs.revyl.com/devices/session-profiles) in the Revyl docs describes.
+Verify sends the profile's definition, its script as it is on disk (uncommitted changes included, up to 64 KiB) and your project id, plus the branch: the target's `branch` when it names one, else your Git branch when Verify finds one. This applies even when Revyl [registers a web URL](../web.md#branches) on a different branch. On a Mac computer, `{ platform: 'mac', branch: 'release/4.3' }` picks the branch the setup reads. The script's output never comes back to Verify, because setup scripts often handle secrets. Don't commit real passwords in a script: keep them in Revyl and read them from the script, as [Session profiles](https://docs.revyl.com/devices/session-profiles) in the Revyl docs describes.
 
 ## Limits and errors
 

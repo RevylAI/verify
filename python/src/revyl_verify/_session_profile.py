@@ -80,8 +80,8 @@ def plan_session_profile(
     find_session_git: Callable[[], SessionGit],
 ) -> SessionProfilePlan | None:
     """The session profile open() sends: an explicit name, or the project's
-    session.default_profile when profile is None. None when nothing is sent. Revyl reads the
-    profile's setup from Git on the same branch as the session."""
+    session.default_profile when profile is None. None when nothing is sent. The profile requests
+    the named or detected Git branch even when the build belongs to another branch."""
     if profile is not None and (
         not isinstance(profile, str) or (profile != _NONE and not _PROFILE_NAME.fullmatch(profile))
     ):
@@ -176,8 +176,7 @@ def plan_session_profile(
 
 
 def checkout_directory(cwd: str) -> str:
-    """The folder whose Git branch a session runs on: the project root of the nearest
-    .revyl/config.yaml, else cwd."""
+    """The project root of the nearest .revyl/config.yaml, or cwd if there is none."""
     config_path = _find_config(cwd)
     if config_path is None:
         return os.path.abspath(cwd)

@@ -7,7 +7,8 @@ import { DeviceSession, type OpenedSession } from './session.js';
 import { ComputerSession } from './computer-session.js';
 import type { LocalAgent } from './agent/loop.js';
 import { chooseAgent, type ModelOption } from './agent/providers.js';
-import { checkoutDirectory, isLegacyProfileRefusal, planSessionProfile, readSessionGit, type SessionGit, type SessionProfilePlan } from './session-profile.js';
+import { checkoutDirectory, readSessionGit, type SessionGit } from './git-branch.js';
+import { isLegacyProfileRefusal, planSessionProfile, type SessionProfilePlan } from './session-profile.js';
 
 export interface OpenOptions {
   /** The config file to read target names from. Defaults to the nearest verify.config.ts at or above the current folder. */

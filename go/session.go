@@ -178,6 +178,28 @@ func Open(ctx context.Context, target Target, options ...OpenOption) (*Session, 
 	return openStart(ctx, c, viewer, target, opt, agent, nil, findSessionGit)
 }
 
+// addTo adds the branch a start sends: by name with where it came from, and again in the older field a backend before branch
+// names reads. A named branch must have a build; a detected Git branch falls back to the default branch's.
+func (b *sessionBranch) addTo(request map[string]any) {
+	if b == nil {
+		return
+	}
+	b.addBranchFields(request)
+	if b.detected {
+		request["git_branch_name"] = b.name
+	} else {
+		request["branch_name"] = b.name
+	}
+}
+
+func (b *sessionBranch) addBranchFields(request map[string]any) {
+	request["branch"] = b.name
+	request["branch_source"] = "explicit_branch"
+	if b.detected {
+		request["branch_source"] = "git_branch"
+	}
+}
+
 // openStart starts one session within the target's start timeout. Each call generates new session IDs.
 func openStart(callerCtx context.Context, c *client, viewer string, target Target, opt OpenOptions, agent *agent, profile *sessionProfilePlan, findSessionGit func() sessionGit) (*Session, error) {
 	ctx, cancel := context.WithTimeout(callerCtx, target.StartTimeout)
@@ -462,7 +484,7 @@ func lowerHost(host string) string {
 
 func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit, log func(string)) (string, error) {
 	body := map[string]any{"url": rawURL}
-	if branch := git.branch; branch != nil && (!branch.detected || isBuildBranchName(branch.name)) {
+	if branch := git.branch; branch != nil && !branch.detected {
 		branch.addBranchFields(body)
 	}
 	if git.repositoryDefaultBranch != "" {

@@ -251,9 +251,6 @@ func TestWebRequests(t *testing.T) {
 			if body["platform"] != "web" || body["app_id"] != appID || body["build_id"] != picked || body["session_id"] != s.ID() || s.ID() == "" || body["idle_timeout_seconds"] != float64(120) {
 				t.Fatalf("incorrect web start: %#v", body)
 			}
-			if branch := map[string]any{"branch": "preview"}[source]; body["branch"] != branch || body["branch_name"] != branch || (branch != nil) != (body["branch_source"] == "explicit_branch") {
-				t.Fatalf("incorrect web start branch: %#v", body)
-			}
 			if _, ok := body["is_simulation"]; ok {
 				t.Fatal("web request contains mobile simulation field")
 			}

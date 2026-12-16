@@ -148,7 +148,7 @@ export class RevylClient {
     throw apiError('POST', path, response);
   }
 
-  /** Registers the URL as a web build on the named branch, else the detected Git branch, else the app's default branch. */
+  /** Registers a URL build on the named branch, or lets Revyl choose the matching review or the app's default branch. */
   registerWebUrlBuild(
     appId: string,
     request: { url: string; repository_default_branch?: string; commit_sha?: string; metadata?: { git: BuildGitMetadata } } & Pick<StartDeviceRequest, 'branch' | 'branch_source'>,

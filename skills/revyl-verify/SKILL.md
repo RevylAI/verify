@@ -33,9 +33,13 @@ try {
 }
 ```
 
-Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a hash of the host, or the name in `app: { url, name: 'Checkout previews' }` (not with `appId`), and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` needs it too. Verify detects the checkout's Git branch unless you pass `branch`. With detection off, the app uses its default branch unless you name one. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`. Or open the configured target and go to the page:
+Every web session belongs to a web app in Revyl. Without an `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a hash of the host, or the name in `app: { url, name: 'Checkout previews' }` (not with `appId`), and prints `web: Revyl web app <id> for <origin> (… pin it with app: { appId: '<id>' })`. To pin an app, add `appId: '<id>'` next to `url`, such as the `appId` of the `web` target in `verify.config.ts`; `buildId` needs it too. Paste the id as a string; don't import `verify.config.ts` from a script. If `open()` fails with `AUTH_REJECTED` because the API key's role can't create apps, ask the user for the id of an existing Web app and pass it as `appId`.
+
+With `url`, Verify opens the exact build it registers. Set `branch` to choose where it lands. Otherwise Revyl uses the head branch of the one open pull or merge request matching the checkout's commit, or the app's default branch if there is no unique match or detection is off. Revyl keeps one build per app, URL and SHA-1 commit (when available); registering it on another branch can return HTTP 409. With `appId` alone, Revyl uses the detected Git branch's default build, falling back to the app's default branch if detection is off, no branch is detected or the branch has no build.
 
 The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open the app URL: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
+
+Or open the configured target and go to the page:
 
 ```ts
 const session = await open('web'); // the web target in verify.config.ts
