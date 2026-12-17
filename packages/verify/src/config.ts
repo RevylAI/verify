@@ -18,8 +18,8 @@ export interface WebAppConfig {
   /**
    * The branch: your Git branch, or a name you choose for a line of builds without Git. With url, the URL build lands on
    * it, even when Git has no such branch. Without url, the session runs its default build (its latest, or the one you
-   * pinned), and open() fails when it has none. If you omit branch, Verify detects your Git branch for build selection,
-   * not URL registration. Revyl registers the URL on the app's default branch.
+   * pinned), and open() fails when it has none. If you omit branch, Verify detects your Git branch. With no detected
+   * branch, a URL build can match an open review by commit. With detection off, Revyl uses the app's default branch.
    */
   branch?: string;
   /**

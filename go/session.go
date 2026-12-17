@@ -186,8 +186,7 @@ const (
 )
 
 func (b *sessionBranch) addBranchFields(request map[string]any, destination branchRequestDestination) {
-	// Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
-	if b == nil || (destination == webURLRegistrationRequest && b.detected) {
+	if b == nil || (destination == webURLRegistrationRequest && b.detected && !isBuildBranchName(b.name)) {
 		return
 	}
 	branchSource, legacyBranchField := "explicit_branch", "branch_name"
@@ -221,7 +220,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		}
 		build := target.BuildID
 		if target.URL != "" {
-			if build, err = c.registerWebURLBuild(ctx, appID, target.URL, git); err != nil {
+			if build, err = c.registerWebURLBuild(ctx, appID, target.URL, git, opt.Log); err != nil {
 				return nil, err
 			}
 		}
@@ -485,24 +484,45 @@ func lowerHost(host string) string {
 	return strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
 }
 
-func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit) (string, error) {
-	// Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
+func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit, log func(string)) (string, error) {
 	body := map[string]any{"url": rawURL}
 	git.branch.addBranchFields(body, webURLRegistrationRequest)
 	if git.repositoryDefaultBranch != "" {
 		body["repository_default_branch"] = git.repositoryDefaultBranch
 	}
-	if git.commitSHA != "" {
-		body["commit_sha"] = git.commitSHA
+	if git.buildGitMetadata != nil {
+		body["metadata"] = map[string]any{"git": git.buildGitMetadata}
+		// Why: packages/verify/docs/web.md#what-it-opens: commit_sha accepts SHA-1 only.
+		if commit := git.buildGitMetadata["commit"]; len(commit) == 40 {
+			body["commit_sha"] = commit
+		}
 	}
 	var build struct {
-		ID string `json:"id"`
+		ID           string `json:"id"`
+		BranchName   string `json:"branch_name"`
+		BranchSource string `json:"branch_source"`
+		ReviewNumber int    `json:"review_number"`
 	}
 	if err := c.json(ctx, "POST", "/api/v1/apps/"+url.PathEscape(appID)+"/builds/external", body, true, 30*time.Second, &build); err != nil {
 		return "", err
 	}
 	if build.ID == "" {
 		return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
+	}
+	if log != nil && isBuildBranchName(build.BranchName) {
+		message := "web: Build registered on " + build.BranchName
+		switch build.BranchSource {
+		case "explicit_branch":
+			log(message + ", the branch you named.")
+		case "git_branch":
+			log(message + ", the detected Git branch.")
+		case "default_branch":
+			log(message + ", the app's default branch.")
+		case "open_review":
+			if build.ReviewNumber > 0 {
+				log(fmt.Sprintf("%s, the open PR/MR %d for this commit.", message, build.ReviewNumber))
+			}
+		}
 	}
 	return build.ID, nil
 }

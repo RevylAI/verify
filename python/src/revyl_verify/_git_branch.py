@@ -58,6 +58,7 @@ class _Checkout:
     branch: str = ""
     head: str = ""
     repository: str = ""
+    remote: str = ""
     parents: list[str] = field(default_factory=list)
 
 
@@ -71,7 +72,7 @@ class SessionBranch:
 class SessionGit:
     branch: SessionBranch | None = None
     repository_default_branch: str | None = None
-    commit_sha: str | None = None
+    build_git_metadata: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -129,8 +130,11 @@ def read_session_git(
             branch = SessionBranch(name, detected=True)
     if not need_identity:
         return SessionGit(branch)
-    # Why: packages/verify/docs/web.md#what-it-opens: URL builds reject SHA-256 commit IDs.
-    commit_sha = checkout.head if checkout and len(checkout.head) == 40 else None
+    build_git_metadata = None
+    if checkout and checkout.head:
+        build_git_metadata = {"commit": checkout.head}
+        if checkout.remote:
+            build_git_metadata["remote"] = checkout.remote
     default = ci.repository_default_branch
     if not is_build_branch_name(default) and checkout:
         head, ok = _run_git(
@@ -138,7 +142,9 @@ def read_session_git(
         )
         prefix = "refs/remotes/origin/"
         default = head[len(prefix) :].rstrip("\r\n") if ok and head.startswith(prefix) else ""
-    return SessionGit(branch, default if is_build_branch_name(default) else None, commit_sha)
+    return SessionGit(
+        branch, default if is_build_branch_name(default) else None, build_git_metadata
+    )
 
 
 def _env(name: str) -> str:
@@ -195,6 +201,8 @@ def _read_checkout(project_root: str, deadline: float, need_identity: bool) -> _
     origin, ok = _run_git(project_root, deadline, "remote", "get-url", "origin")
     if ok:
         checkout.repository = _normalize_repository(origin)
+        remote = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@", r"\1", _trim_space(origin))
+        checkout.remote = re.split(r"[?#]", remote, maxsplit=1)[0]
     if (
         checkout.head
         and _env("GITHUB_ACTIONS") == "true"

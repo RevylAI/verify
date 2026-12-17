@@ -50,8 +50,8 @@ type Target struct {
 	// Branch is the branch: your Git branch, or a name you choose for a line of builds without Git. Web with URL: the URL
 	// build lands on it, even when Git has no such branch. Web with AppID and no URL, and iOS and Android with AppID: the
 	// session runs the branch's default build (its latest, or the one you pinned), and Open fails when it has none. Mac:
-	// the branch the session profile's setup reads from Git. If empty, Verify detects your Git branch for build selection
-	// and profiles, not URL registration. Revyl registers the URL on the app's default branch.
+	// the branch the session profile's setup reads from Git. If empty, Verify detects your Git branch. With no detected
+	// branch, a URL build can match an open review by commit. With detection off, Revyl uses the app's default branch.
 	Branch             string
 	DeviceModel        string
 	OSVersion          string

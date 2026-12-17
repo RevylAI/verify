@@ -113,11 +113,19 @@ export interface AppResponse {
   platform?: string | null;
 }
 
+export interface BuildGitMetadata {
+  commit: string;
+  remote?: string;
+}
+
 export interface BuildResponse {
   id?: string | null;
   app_id?: string | null;
   artifact_kind?: string | null;
   version?: string | null;
+  branch_name?: string | null;
+  branch_source?: string | null;
+  review_number?: number | null;
 }
 
 export interface WhoAmI {

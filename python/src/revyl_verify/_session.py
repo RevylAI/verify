@@ -60,6 +60,7 @@ from ._models import (
     ScreenSize,
     StepResult,
     Target,
+    is_build_branch_name,
     text_length,
     trim_app_name,
 )
@@ -344,7 +345,7 @@ class Session:
                 web["sign_in"] = sign_in
             app_id = _web_app_id(client, target, deadline, log)
             build_id = target.build_id or (
-                _register_web_url_build(client, app_id, target.url, git, deadline)
+                _register_web_url_build(client, app_id, target.url, git, deadline, log)
                 if target.url
                 else None
             )
@@ -1930,8 +1931,9 @@ def _web_app_id(
 
 
 def _branch_fields(branch: SessionBranch | None, *, registration: bool = False) -> dict[str, Json]:
-    # Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
-    if branch is None or (registration and branch.detected):
+    if branch is None or (
+        registration and branch.detected and not is_build_branch_name(branch.name)
+    ):
         return {}
     fields: dict[str, Json] = {
         "branch": branch.name,
@@ -1948,13 +1950,16 @@ def _register_web_url_build(
     url: str,
     git: SessionGit,
     deadline: Deadline,
+    log: Callable[[str], None] | None,
 ) -> str:
-    # Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
     body: dict[str, Json] = {"url": url, **_branch_fields(git.branch, registration=True)}
     if git.repository_default_branch:
         body["repository_default_branch"] = git.repository_default_branch
-    if git.commit_sha:
-        body["commit_sha"] = git.commit_sha
+    if git.build_git_metadata is not None:
+        body["metadata"] = {"git": {**git.build_git_metadata}}
+        # Why: packages/verify/docs/web.md#what-it-opens: commit_sha accepts SHA-1 only.
+        if len(git.build_git_metadata["commit"]) == 40:
+            body["commit_sha"] = git.build_git_metadata["commit"]
     build = client.json(
         "POST",
         "/api/v1/apps/" + quote(app_id, safe="") + "/builds/external",
@@ -1965,6 +1970,28 @@ def _register_web_url_build(
     build_id = build.get("id")
     if not isinstance(build_id, str) or not build_id:
         raise VerifyError("API_ERROR", "Revyl registered the app URL without a build id.")
+    branch_name, review_number = build.get("branch_name"), build.get("review_number")
+    if log is not None and is_build_branch_name(branch_name):
+        source = build.get("branch_source")
+        if source == "explicit_branch":
+            reason = "the branch you named"
+        elif source == "git_branch":
+            reason = "the detected Git branch"
+        elif source == "default_branch":
+            reason = "the app's default branch"
+        elif (
+            source == "open_review"
+            and isinstance(review_number, int)
+            and not isinstance(review_number, bool)
+            and review_number > 0
+        ):
+            reason = f"the open PR/MR {review_number} for this commit"
+        else:
+            return build_id
+        try:
+            log(f"web: Build registered on {branch_name}, {reason}.")
+        except Exception:
+            pass
     return build_id
 
 
