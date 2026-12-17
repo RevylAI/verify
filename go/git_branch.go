@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,8 @@ import (
 )
 
 const sessionGitTimeout = 5 * time.Second
+
+var gitRemoteCredentialsPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@`)
 
 // sessionBranch is the branch the target names or Verify detects, not necessarily the branch whose build runs.
 type sessionBranch struct {
@@ -28,7 +31,7 @@ type sessionBranch struct {
 type sessionGit struct {
 	branch                  *sessionBranch
 	repositoryDefaultBranch string
-	commitSHA               string
+	buildGitMetadata        map[string]string
 }
 
 func findRevylConfigFile(cwd string) string {
@@ -81,9 +84,11 @@ func readSessionGit(ctx context.Context, directory, namedBranch string, needIden
 	if !needIdentity {
 		return git
 	}
-	// Why: packages/verify/docs/web.md#what-it-opens: URL builds reject SHA-256 commit IDs.
-	if checkout != nil && len(checkout.head) == 40 {
-		git.commitSHA = checkout.head
+	if checkout != nil && checkout.head != "" {
+		git.buildGitMetadata = map[string]string{"commit": checkout.head}
+		if checkout.remote != "" {
+			git.buildGitMetadata["remote"] = checkout.remote
+		}
 	}
 	if isBuildBranchName(ci.repositoryDefaultBranch) {
 		git.repositoryDefaultBranch = ci.repositoryDefaultBranch
@@ -98,8 +103,8 @@ func readSessionGit(ctx context.Context, directory, namedBranch string, needIden
 }
 
 type gitCheckout struct {
-	branch, head, repository string
-	parents                  []string
+	branch, head, repository, remote string
+	parents                          []string
 }
 
 // branchCandidate bounds a detected name as the CLI does; Revyl validates it.
@@ -132,6 +137,11 @@ func readCheckout(ctx context.Context, dir string, needIdentity bool) *gitChecko
 	}
 	if origin, ok := runDetectionGit(ctx, dir, "remote", "get-url", "origin"); ok {
 		checkout.repository = normalizeRepository(origin)
+		remote := gitRemoteCredentialsPattern.ReplaceAllString(strings.TrimSpace(origin), "$1")
+		if end := strings.IndexAny(remote, "?#"); end >= 0 {
+			remote = remote[:end]
+		}
+		checkout.remote = remote
 	}
 	if checkout.head != "" && os.Getenv("GITHUB_ACTIONS") == "true" && strings.HasPrefix(os.Getenv("GITHUB_REF"), "refs/pull/") {
 		commit, _ := runDetectionGit(ctx, dir, "cat-file", "-p", checkout.head)

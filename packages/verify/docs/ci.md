@@ -35,10 +35,10 @@ jobs:
 To open each pull request's preview deployment on web, read the URL from the environment in `verify.config.ts`:
 
 ```ts
-web: { platform: 'web', app: { appId: process.env.REVYL_APP_ID!, url: process.env.PREVIEW_URL!, branch: process.env.GITHUB_HEAD_REF } }
+web: { platform: 'web', app: { appId: process.env.REVYL_APP_ID!, url: process.env.PREVIEW_URL! } }
 ```
 
-`GITHUB_HEAD_REF` names the pull request's branch explicitly, even when Actions checks out a merge commit. Without `branch`, Revyl [registers the URL](web.md#branches) on the app's default branch.
+Verify detects the pull request's branch when Actions checks out its head or the matching merge commit. If the checkout doesn't match the job, Verify uses the checkout's own Git branch. Set `branch` to [register the URL](web.md#branches) on a specific branch, even when the app has Git branch detection off.
 
 ## On a revyl-macos runner
 
