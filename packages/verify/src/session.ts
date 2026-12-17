@@ -30,7 +30,7 @@ import type {
 import { trackSession, untrackSession } from './cleanup.js';
 import type { SessionBranch, SessionGit } from './git-branch.js';
 import { missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionProfilePlan } from './session-profile.js';
-import type { HostedTargetConfig, ResolvedDeviceTarget } from './config.js';
+import { isBuildBranchName, type HostedTargetConfig, type ResolvedDeviceTarget } from './config.js';
 import { VerifyError, errorMessage, isVerifyError } from './errors.js';
 import { screenFingerprint } from './screen-readiness.js';
 import { WEB_KEYS, checkKey, runLocalStep, type DeviceAction, type Key, type KeyModifier, type LocalAgent, type Location, type ModelRun, type Point, type SwipeDirection } from './agent/loop.js';
@@ -331,7 +331,7 @@ export class DeviceSession implements Session {
       const git = target.app.buildId ? undefined : await options.findSessionGit?.();
       const branch = git?.branch;
       const appId = target.app.appId ?? (await resolveWebAppId(client, target.name, target.app.url as string, target.app.name, options.log));
-      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, git) : undefined);
+      const buildId = target.app.buildId ?? (target.app.url ? await registerWebUrlBuild(client, appId, target.app.url, git, options.log) : undefined);
       const sessionId = randomUUID();
       const request: StartDeviceRequest = {
         platform: 'web',
@@ -1338,8 +1338,7 @@ function resolveWebAppId(
 }
 
 function branchFields(branch: SessionBranch | undefined, destination: 'start' | 'registration' = 'start'): Pick<StartDeviceRequest, 'branch' | 'branch_source' | 'branch_name' | 'git_branch_name'> {
-  // Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
-  if (!branch || (destination === 'registration' && branch.detected)) return {};
+  if (!branch || (destination === 'registration' && branch.detected && !isBuildBranchName(branch.name))) return {};
   return {
     branch: branch.name,
     branch_source: branch.detected ? 'git_branch' : 'explicit_branch',
@@ -1348,15 +1347,29 @@ function branchFields(branch: SessionBranch | undefined, destination: 'start' | 
 }
 
 /** Registers the URL's build, with the repository's default branch for an app with no connected repository to adopt. */
-async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, git: SessionGit | undefined): Promise<string> {
-  // Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
+async function registerWebUrlBuild(client: RevylClient, appId: string, url: string, git: SessionGit | undefined, log: SessionOptions['log']): Promise<string> {
+  const metadata = git?.buildGitMetadata;
   const build = await client.registerWebUrlBuild(appId, {
     url,
     ...branchFields(git?.branch, 'registration'),
     repository_default_branch: git?.repositoryDefaultBranch,
-    commit_sha: git?.commitSha,
+    // Why: packages/verify/docs/web.md#what-it-opens: commit_sha accepts SHA-1 only.
+    commit_sha: metadata?.commit.length === 40 ? metadata.commit : undefined,
+    metadata: metadata ? { git: metadata } : undefined,
   });
   if (!build.id) throw new VerifyError('API_ERROR', 'Revyl registered the app URL without returning a build id.');
+  if (log && isBuildBranchName(build.branch_name)) {
+    const message = `web: Build registered on ${build.branch_name}`;
+    switch (build.branch_source) {
+      case 'explicit_branch': log(`${message}, the branch you named.`); break;
+      case 'git_branch': log(`${message}, the detected Git branch.`); break;
+      case 'default_branch': log(`${message}, the app's default branch.`); break;
+      case 'open_review':
+        if (Number.isSafeInteger(build.review_number) && (build.review_number ?? 0) > 0) {
+          log(`${message}, the open PR/MR ${build.review_number} for this commit.`);
+        }
+    }
+  }
   return build.id;
 }
 

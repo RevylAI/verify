@@ -32,11 +32,11 @@ Mac computers are available to organizations on a current paid Revyl plan. See [
 | Option | Meaning |
 | --- | --- |
 | `platform: 'web'` | |
-| `app.url` | A public HTTPS URL. Verify registers it and opens that exact build. Revyl keeps one build per app, URL and SHA-1 commit (when available). Without `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a SHA-256 of the host, and prints its id. |
+| `app.url` | A public HTTPS URL. Verify registers it and opens that exact build. Revyl keeps one build per app, branch, URL and SHA-1 commit (when available). Without `appId`, Verify finds or creates one Revyl web app for the URL's origin, named `Verify web <hash>` from a SHA-256 of the host, and prints its id. |
 | `app.appId` | Optional. Pins the Revyl web app, such as the id Verify printed. Required with `buildId`, and with `branch` when there is no `url`. |
 | `app.name` | Optional, with `url` and no `appId`. Names the Revyl web app Verify finds or creates, such as `'Checkout previews'`, 1 to 100 characters, instead of `Verify web <hash>`. |
 | `app.buildId` | An exact Revyl web build to open instead of a URL. Needs `appId`. |
-| `app.branch` | With `url`, register the build on this branch. Otherwise, open this branch's default build. If you omit `branch`, URL registration uses the app's default branch and `appId` alone uses Git branch detection. See [Branches](web.md#branches). |
+| `app.branch` | With `url`, register the build on this branch. Otherwise, open this branch's default build. Omit `branch` for Git detection. With no detected branch, a URL build can match an open review by commit. See [Branches](web.md#branches). |
 | `viewport` | `{ width, height, deviceScaleFactor? }` in CSS pixels. Screenshots, and so exact-action coordinates, are `deviceScaleFactor` times the CSS size |
 | `signIn` | `{ path, secret, persona? }`: a test-only sign-in route. See [web.md](web.md). |
 | `startTimeout` | Milliseconds to wait for the browser. Default 600000. |
