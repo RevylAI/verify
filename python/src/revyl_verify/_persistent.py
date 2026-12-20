@@ -92,7 +92,8 @@ class ComputerSnapshot:
 
 
 class PersistentComputerSession(ComputerSession):
-    """A running persistent Mac. It has every method of the computer open(Target("mac")) returns,
+    """A running persistent Mac or Linux computer. It has every method of the computer
+    open(Target("mac")) or open(Target("linux")) returns,
     such as exec(), read_file(), write_file(), screenshot() and extend(); relative file paths
     are inside the computer's workspace folder, as on open(Target("mac")). close(), and leaving
     a ``with`` block, stop it and keep its disk. ``id`` is the persistent computer's ID: it
@@ -166,6 +167,7 @@ class PersistentComputerSession(ComputerSession):
 def open_persistent(
     name: str,
     *,
+    os: Literal["macos", "linux"] = "macos",
     from_snapshot: str | None = None,
     timeout: int | None = None,
     inference: bool = False,
@@ -175,14 +177,18 @@ def open_persistent(
     app_url: str | None = None,
     log: Log = None,
 ) -> PersistentComputerSession:
-    """Opens the persistent Mac with this name, creating it if it doesn't exist, starting it if it
-    is stopped, and waiting until it is ready. Its disk outlives every stop: close() keeps it, and
-    the next open_persistent() with the same name boots from it. Names are 1-64 letters, digits,
-    '.', '_' or '-', starting with a letter or digit; the same name opens the same computer from
-    Python, TypeScript and Go. Pass an ID from list_persistent() to open an existing computer
-    without creating one. A computer that is already starting or running is in use by another
-    run, so open_persistent() raises SESSION_BUSY and leaves it alone: either run's close() would
-    stop it under the other.
+    """Opens the persistent computer with this name, a Mac unless you pass os="linux", creating it
+    if it doesn't exist, starting it if it is stopped, and waiting until it is ready. Its disk
+    outlives every stop: close() keeps it, and the next open_persistent() with the same name boots
+    from it. Names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit; the
+    same name opens the same computer from Python, TypeScript and Go. Pass an ID from
+    list_persistent() to open an existing computer without creating one. A computer that is
+    already starting or running is in use by another run, so open_persistent() raises
+    SESSION_BUSY and leaves it alone: either run's close() would stop it under the other.
+
+    os: used only when this call creates the computer: its OS, "macos" (a Mac, the default) or
+    "linux". With from_snapshot it must be the OS of the computer the snapshot saved, or Revyl
+    refuses it with INVALID_ARGUMENT. An existing computer opens as the OS it was created with.
 
     from_snapshot: used only when this call creates the computer: its disk starts as this
     snapshot's (a name or ID from list_snapshots()). If the computer already exists it opens as it
@@ -223,6 +229,8 @@ def open_persistent(
         mac.close()  # stops it and keeps the disk
     """
     _check_computer(name, "open_persistent()")
+    if os not in ("macos", "linux"):
+        raise VerifyError("INVALID_ARGUMENT", 'os must be "macos" or "linux".')
     if from_snapshot is not None:
         _check_snapshot(from_snapshot, "from_snapshot")
     if timeout is not None and (
@@ -251,7 +259,7 @@ def open_persistent(
         client,
         computer_id,
         "",
-        "mac",
+        "linux" if os == "linux" else "mac",
         f"{viewer}/sessions/{quote(computer_id, safe='')}?kind=computer",
         180,
     )
@@ -274,7 +282,7 @@ def open_persistent(
             )
             body: dict[str, Json] = {
                 "computer_session_id": computer_id,
-                "os": "macos",
+                "os": os,
                 "persistent": True,
             }
             if lifetime:
@@ -338,6 +346,8 @@ def open_persistent(
         started = True
         track(session)
         report = session._report(response)
+        if report.get("os") in ("macos", "linux"):
+            session.platform = "mac" if report["os"] == "macos" else "linux"
         while report["state"] != "active":
             if report["state"] != "starting" and not _start_continues(
                 client, computer_id, deadline

@@ -57,6 +57,10 @@ type PersistentOptions struct {
 // OpenPersistentOptions configure OpenPersistent.
 type OpenPersistentOptions struct {
 	PersistentOptions
+	// OS is used only when this call creates the computer: "macos" (a Mac) or "linux". Empty means "macos". With
+	// FromSnapshot it must be the OS of the computer the snapshot saved, or Revyl refuses it with ErrInvalidArgument.
+	// An existing computer opens as the OS it was created with.
+	OS string
 	// FromSnapshot is used only when this call creates the computer: its disk starts as this snapshot's (a name or
 	// ID from ListSnapshots). If the computer already exists it opens as it is; check PersistentComputerSession.Created.
 	FromSnapshot string
@@ -87,8 +91,8 @@ type SaveSnapshotOptions struct {
 	WaitTimeout time.Duration
 }
 
-// PersistentComputerSession is a running persistent Mac. It has every method of the *Session that Open returns for
-// a Mac, such as Exec, ReadFile, WriteFile, Screenshot and Extend; relative file paths are inside the computer's
+// PersistentComputerSession is a running persistent Mac or Linux computer. It has every method of the *Session that
+// Open returns for a Mac or Linux, such as Exec, ReadFile, WriteFile, Screenshot and Extend; relative file paths are inside the computer's
 // workspace folder, as on Open. ID() is the persistent computer's ID: it stays the same across stops and starts and
 // matches the ID ListPersistent reports.
 type PersistentComputerSession struct {
@@ -139,7 +143,7 @@ type ComputerSnapshot struct {
 	SavedDiskExpiresAt time.Time
 }
 
-// OpenPersistent opens the persistent Mac with this name, creating it if it doesn't exist, starting it if it is
+// OpenPersistent opens the persistent computer with this name, a Mac unless OS is "linux", creating it if it doesn't exist, starting it if it is
 // stopped, and waiting until it is ready. Its disk outlives every stop: Close keeps it, and the next OpenPersistent
 // with the same name boots from it. Names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or
 // digit; the same name opens the same computer from Go, TypeScript and Python. Pass an ID from ListPersistent to
@@ -279,6 +283,9 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 	if err := checkComputerReference(name, "OpenPersistent"); err != nil {
 		return nil, false, err
 	}
+	if options.OS != "" && options.OS != "macos" && options.OS != "linux" {
+		return nil, false, failure(ErrInvalidArgument, `OS must be "macos" or "linux".`)
+	}
 	if options.FromSnapshot != "" && !persistentNamePattern.MatchString(options.FromSnapshot) {
 		return nil, false, failure(ErrInvalidArgument, "FromSnapshot takes a snapshot name or ID from ListSnapshots.")
 	}
@@ -303,12 +310,16 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 		return nil, false, timeoutOr(ctx, err, fmt.Sprintf("%s was not found within %s. Call OpenPersistent again, or pass a larger StartTimeout.", name, startTimeout))
 	}
 	lifetime, stop := context.WithCancel(context.Background())
-	s := &Session{client: c, id: id, platform: Mac, viewer: viewer + "/sessions/" + url.PathEscape(id) + "?kind=computer", viewerBase: viewer, lifetime: lifetime, stopLifetime: stop, stepTimeout: 3 * time.Minute, persistentName: name}
+	osName, platform := "macos", Mac
+	if options.OS == "linux" {
+		osName, platform = "linux", Linux
+	}
+	s := &Session{client: c, id: id, platform: platform, viewer: viewer + "/sessions/" + url.PathEscape(id) + "?kind=computer", viewerBase: viewer, lifetime: lifetime, stopLifetime: stop, stepTimeout: 3 * time.Minute, persistentName: name}
 	if options.Log != nil {
-		s.log = func(line string) { options.Log(strings.Replace(line, "mac: ", name+": ", 1)) }
+		s.log = func(line string) { options.Log(strings.Replace(line, string(s.platform)+": ", name+": ", 1)) }
 	}
 	var body any
-	create := map[string]any{"computer_session_id": id, "os": "macos", "persistent": true}
+	create := map[string]any{"computer_session_id": id, "os": osName, "persistent": true}
 	start := map[string]any{}
 	if options.Timeout != 0 {
 		start["timeout_seconds"] = int64(options.Timeout / time.Second)
@@ -398,6 +409,11 @@ func openPersistent(ctx context.Context, name string, options OpenPersistentOpti
 			}
 			if report.ExpiresAt != nil {
 				s.expiresAt = *report.ExpiresAt
+			}
+			if report.OS == "macos" {
+				s.platform = Mac
+			} else if report.OS == "linux" {
+				s.platform = Linux
 			}
 			if report.State == "active" {
 				s.computerScreenReadyUntil = time.Now().Add(30 * time.Second)

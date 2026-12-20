@@ -212,6 +212,7 @@ try {
 
 | Option of `openPersistent()` | Meaning |
 | --- | --- |
+| `os` | Only when this call creates the computer: `'macos'` (the default) or `'linux'` (since 0.9.5). An existing computer keeps the OS it was created with, and a copy must take its snapshot's computer's OS, otherwise `INVALID_ARGUMENT` |
 | `fromSnapshot` | Only when this call creates the computer: start its disk as this snapshot's. `created` on the session says whether it did |
 | `inference` | Only when this call creates the computer: run it on Macs with their own model, on every later start too. Copies from a snapshot don't inherit it |
 | `withoutInference` | Start a stopped inference computer once without the model, when none is up. Needs a Revyl backend that offers it, otherwise `INVALID_ARGUMENT` |

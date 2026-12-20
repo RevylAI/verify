@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { RevylClient, edgeBlockedError, macUpgradeMessage, responseDetail, type RawResponse } from './api/client.js';
-import type { ComputerReport } from './api/types.js';
+import type { ComputerPlatform, ComputerReport } from './api/types.js';
 import { ComputerSession, computerOperationId, lifetimeUnsupportedError } from './computer-session.js';
 import { trackSession } from './cleanup.js';
 import { DEFAULT_STEP_TIMEOUT_MS } from './config.js';
@@ -23,6 +23,8 @@ const REFUSED_START_CODES = new Set<VerifyErrorCode>(['AUTH_REJECTED', 'EDGE_BLO
 export type PersistentOptions = Pick<OpenOptions, 'log' | 'backendUrl' | 'appUrl'>;
 
 export interface PersistentOpenOptions extends PersistentOptions {
+  /** Only when this call creates the computer: its OS, 'macos' (a Mac, the default) or 'linux'. With fromSnapshot it must be the OS of the computer the snapshot saved, or Revyl refuses it with INVALID_ARGUMENT. An existing computer opens as the OS it was created with. */
+  os?: 'macos' | 'linux';
   /** Only when this call creates the computer: start its disk as this snapshot's (a name or ID from listSnapshots()). If the computer already exists it opens as it is; check `created`. */
   fromSnapshot?: string;
   /** How long this run may last before the computer stops itself (keeping its disk), in ms: whole seconds, at least 540000, since the computer starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes. Revyl sets the maximum (24 hours today). Defaults to 2 hours. Same as timeoutMs on open('mac'). */
@@ -74,7 +76,7 @@ export interface ComputerSnapshot {
 }
 
 /**
- * A running persistent Mac. It has every method of the computer that open('mac') returns, such as exec(),
+ * A running persistent Mac or Linux computer. It has every method of the computer that open('mac') or open('linux') returns, such as exec(),
  * readFile(), writeFile(), screenshot() and extend(); relative file paths are inside the computer's workspace folder,
  * as on open('mac'). close(), and `await using`, stop it and keep its disk. id is the persistent computer's ID: it
  * stays the same across stops and starts and matches the id listPersistent() reports.
@@ -86,8 +88,8 @@ export class PersistentComputerSession extends ComputerSession {
   readonly created: boolean;
   private stopPromise: Promise<void> | undefined;
 
-  private constructor(client: RevylClient, id: string, name: string, created: boolean, options: SessionOptions) {
-    super(client, { name, platform: 'mac', startTimeout: SAVE_WAIT_MS }, options, id);
+  private constructor(client: RevylClient, id: string, name: string, created: boolean, platform: ComputerPlatform, options: SessionOptions) {
+    super(client, { name, platform, startTimeout: SAVE_WAIT_MS }, options, id);
     this.name = name;
     this.created = created;
   }
@@ -145,7 +147,7 @@ export class PersistentComputerSession extends ComputerSession {
     const sessionOptions: SessionOptions = { stepTimeout: DEFAULT_STEP_TIMEOUT_MS, log, appUrl: options.appUrl };
     const deadline = AbortSignal.timeout(startTimeout);
     const found = await findComputer(client, name, deadline);
-    const session = new PersistentComputerSession(client, found.id, name, found.status === undefined, sessionOptions);
+    const session = new PersistentComputerSession(client, found.id, name, found.status === undefined, options.os === 'linux' ? 'linux' : 'mac', sessionOptions);
     const signal = AbortSignal.any([deadline, session.lifetime.signal]);
     const lifetime = options.timeoutMs === undefined ? undefined : { timeout_seconds: options.timeoutMs / 1_000 };
     const startBody = options.withoutInference ? { ...lifetime, without_inference: true } : lifetime;
@@ -157,7 +159,7 @@ export class PersistentComputerSession extends ComputerSession {
         session.log(`creating persistent computer${options.fromSnapshot ? ` from snapshot ${options.fromSnapshot}` : ''} ${session.viewerUrl}`);
         attempted = true;
         const response = await call(client, 'POST', BASE, {
-          body: { computer_session_id: found.id, os: 'macos', persistent: true, ...lifetime, ...(options.fromSnapshot ? { from_snapshot: options.fromSnapshot } : {}), ...(options.inference ? { inference: true } : {}) },
+          body: { computer_session_id: found.id, os: options.os ?? 'macos', persistent: true, ...lifetime, ...(options.fromSnapshot ? { from_snapshot: options.fromSnapshot } : {}), ...(options.inference ? { inference: true } : {}) },
           signal,
           retry: true,
           notFound: `There is no snapshot named or with the ID ${options.fromSnapshot}. listSnapshots() shows your organization's snapshots.`,
@@ -195,6 +197,7 @@ export class PersistentComputerSession extends ComputerSession {
         trackSession(session);
         first = session.parseReport(await session.request('GET', '/report', undefined, signal));
       }
+      if (first.os === 'macos' || first.os === 'linux') Object.assign(session, { platform: first.os === 'macos' ? 'mac' : 'linux' });
       await session.awaitActive(first, signal);
       return session;
     } catch (error) {
@@ -208,7 +211,7 @@ export class PersistentComputerSession extends ComputerSession {
 }
 
 /**
- * Opens the persistent Mac with this name, creating it if it doesn't exist, starting it if it is stopped, and
+ * Opens the persistent computer with this name, a Mac unless you pass os: 'linux', creating it if it doesn't exist, starting it if it is stopped, and
  * waiting until it is ready. Its disk outlives every stop: close() keeps it, and the next openPersistent() with
  * the same name boots from it. Names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit;
  * the same name opens the same computer from TypeScript, Python and Go. Pass an ID from listPersistent() to open
@@ -231,6 +234,7 @@ export class PersistentComputerSession extends ComputerSession {
  */
 export async function openPersistent(name: string, options: PersistentOpenOptions = {}): Promise<PersistentComputerSession> {
   checkComputerReference(name, 'openPersistent()');
+  if (options.os !== undefined && options.os !== 'macos' && options.os !== 'linux') throw new VerifyError('INVALID_ARGUMENT', "os must be 'macos' or 'linux'.");
   if (options.fromSnapshot !== undefined) checkSnapshotReference(options.fromSnapshot, 'fromSnapshot');
   if (options.inference !== undefined && typeof options.inference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'inference must be true or false.');
   if (options.withoutInference !== undefined && typeof options.withoutInference !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'withoutInference must be true or false.');

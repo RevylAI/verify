@@ -174,6 +174,7 @@ export interface ComputerReport {
   expires_at?: string | null;
   /** Only on a computer created with inference: whether its host's own vision model answers now. */
   inference?: ComputerInferenceReadiness | null;
+  os?: 'macos' | 'linux';
 }
 
 export type ComputerInferenceReadiness = 'ready' | 'unavailable' | 'unknown';
