@@ -1,6 +1,6 @@
 # Verify for Go
 
-**One release, three languages.** Go `github.com/RevylAI/verify/go` v0.8.4 = TypeScript `@revyl/verify` 0.9.4 = Python `revyl-verify` 0.7.4: the same release with the same features. Each language keeps its own version line, so "since" notes name the Go version.
+**One release, three languages.** Go `github.com/RevylAI/verify/go` v0.8.5 = TypeScript `@revyl/verify` 0.9.5 = Python `revyl-verify` 0.7.5: the same release with the same features. Each language keeps its own version line, so "since" notes name the Go version.
 
 Open a Revyl cloud browser or mobile device for instruction and validation steps, or a Mac computer for commands and files. This Go SDK uses the standard library plus `gopkg.in/yaml.v3`, which reads `.revyl/config.yaml` for session profiles. It is not a test runner. It does not provide `test`, `describe`, or `expect`.
 
@@ -11,10 +11,10 @@ Use Go 1.26.9 or later and a Revyl account. Set `REVYL_API_KEY` through your she
 The module lives in the repository's `go/` subdirectory. Install the tagged release with:
 
 ```sh
-go get github.com/RevylAI/verify/go@v0.8.4
+go get github.com/RevylAI/verify/go@v0.8.5
 ```
 
-Go releases use independent repository tags such as `go/v0.8.4`; npm versions do not version this module. Commit the resulting `go.mod` and `go.sum` in your app to pin dependencies.
+Go releases use independent repository tags such as `go/v0.8.5`; npm versions do not version this module. Commit the resulting `go.mod` and `go.sum` in your app to pin dependencies.
 
 ## Set up your coding agent
 
@@ -42,7 +42,7 @@ This program opens the iOS Settings app on a cloud simulator, which every accoun
 ```sh
 mkdir verify-go && cd verify-go
 go mod init example.com/verify-go
-go get github.com/RevylAI/verify/go@v0.8.4
+go get github.com/RevylAI/verify/go@v0.8.5
 ```
 
 Save this as `main.go`:
@@ -791,7 +791,7 @@ The [apps inside an inference Mac guide](https://github.com/RevylAI/verify/blob/
 
 ## Persistent computers and snapshots
 
-Since `v0.6.0`. A persistent computer is a Mac whose disk outlives every stop, so tools you install and files you write are there the next time you open it. macOS only. Persistent computers come with paid Revyl plans: without one, `OpenPersistent` and `SaveSnapshot` return `ErrNotAvailableOnPlatform` with `Reason` `ReasonPersistentComputersNotEnabled`; upgrade the organization's plan to use them. The [persistent computers guide](https://github.com/RevylAI/verify/blob/main/packages/verify/docs/guides/persistent-computers.md) walks through a full workflow.
+Since `v0.6.0`. A persistent computer is a Mac, or a Linux computer with `OpenPersistentOptions{OS: "linux"}` (since `v0.8.5`), whose disk outlives every stop, so tools you install and files you write are there the next time you open it. Persistent computers come with paid Revyl plans: without one, `OpenPersistent` and `SaveSnapshot` return `ErrNotAvailableOnPlatform` with `Reason` `ReasonPersistentComputersNotEnabled`; upgrade the organization's plan to use them. The [persistent computers guide](https://github.com/RevylAI/verify/blob/main/packages/verify/docs/guides/persistent-computers.md) walks through a full workflow.
 
 ```go
 package main
@@ -842,13 +842,14 @@ func run() (err error) {
 - **Runs.** Each open is a new run with the usual computer lifetime: 2 hours by default, or longer with `OpenPersistentOptions{Timeout: 8 * time.Hour}`, up to Revyl's maximum (24 hours today). A run starts saving its disk 3 minutes before it ends, after a start that can take 6 minutes, so `Timeout` must be at least 9 minutes, and reaching the end keeps the disk. A running persistent computer bills like any computer. `OpenPersistent` waits up to `StartTimeout` (15 minutes by default) for it to be ready.
 - **Snapshots.** `SaveSnapshot(ctx, computer, name)` saves a stopped computer's disk under a name that is unique in your organization. The computer must be stopped: `Close` it first, or `SaveSnapshot` returns `ErrSessionBusy`. It waits until the save is copied off its Mac, about 5 minutes after `Close`, for up to `SaveSnapshotOptions{WaitTimeout}` (15 minutes by default), then returns `ErrTimeout`.
 - **Copies.** `OpenPersistent(ctx, newName, verify.OpenPersistentOptions{FromSnapshot: name})` creates a new persistent computer whose disk starts as the snapshot's. `FromSnapshot` is used only when the call creates the computer. A copy gets the same disk, but things tied to the original Mac's hardware identity (Apple Account, iCloud, Safari's saved passwords) don't carry over, and websites may open signed out. Starting on a different Mac than the one holding the save, as most copies do, restores the disk first and can take several minutes.
+- **OS.** `OpenPersistentOptions{OS: "linux"}` creates a Linux computer instead of a Mac (`"macos"`, the default when empty). `OS` is used only when the call creates the computer, which keeps that OS for good; an existing computer opens as the OS it was created with. A copy must set the OS of the computer its snapshot saved, or Revyl returns `ErrInvalidArgument`.
 - **Inference.** `OpenPersistentOptions{Inference: true}` is used only when the call creates the computer, which keeps it for every later start. A copy made with `FromSnapshot` doesn't inherit it, so pass `Inference: true` there too. `WithoutInference: true` is used only when starting a stopped computer created with inference: it starts that one run without the model, for when no Mac with one is up. A Revyl backend that doesn't offer it returns `ErrInvalidArgument` saying so.
 - **Saved-disk expiry.** Saves are kept until you delete the computer or snapshot. Some saves have an end: `PersistentComputer.SavedDiskExpiresAt` and `ComputerSnapshot.SavedDiskExpiresAt` show it when Revyl reports one, and are zero otherwise. From then on it can't start, and `OpenPersistent` returns `ErrSessionStartFailed` (`saved_disk_expired` or `snapshot_expired`).
 - **Storage.** Saved disks and snapshots bill at $0.04 per GB-month while Revyl stores them, including while the computer is stopped.
 - **Limits.** 100 snapshots per organization by default. Past that, `ErrComputerLimit` (`snapshot_limit`): delete one you no longer need, then try again.
 - **Cleanup.** `DeletePersistent(ctx, nameOrID)` stops a running computer the normal way, which saves its disk, then deletes the computer and its saved disk for good; its snapshots stay. `DeleteSnapshot(ctx, nameOrID)` deletes a snapshot; computers made from it keep their disks. Both return `ErrNotFound` when nothing has that name or ID, including one already deleted, so cleanup that may run twice checks `errors.Is(err, verify.ErrNotFound)`.
 - **Paths.** File calls take paths relative to the workspace, `/Users/computer/workspace`, which is also `$HOME` for commands. They don't expand `~` and refuse absolute paths; reach other folders, such as `/Users/computer/Desktop`, through `Exec`.
-- **In CI, budget the waits.** `OpenPersistent` waits up to 15 minutes, `Close` up to 10 for the save, `SaveSnapshot` up to 15 and a copy's start another 15. A job killed by its timeout never runs your deferred `Close`. Set `StartTimeout`, `WaitTimeout` and `Timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/go/v0.8.4/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
+- **In CI, budget the waits.** `OpenPersistent` waits up to 15 minutes, `Close` up to 10 for the save, `SaveSnapshot` up to 15 and a copy's start another 15. A job killed by its timeout never runs your deferred `Close`. Set `StartTimeout`, `WaitTimeout` and `Timeout` (the run's lifetime, enforced by Revyl even when your job dies) so their sum fits the job; the [guide](https://github.com/RevylAI/verify/blob/go/v0.8.5/packages/verify/docs/guides/persistent-computers.md#in-ci-a-timeout-budget) has a recipe.
 - **Lists.** `ListPersistent(ctx)` lists your organization's persistent computers by ID, because Revyl stores no names: compare with the `ID()` of a session `OpenPersistent` returned. `ListSnapshots(ctx)` lists snapshots.
 - **Busy or unavailable.** `ErrSessionBusy` (`run_conflict`) means the last run hasn't finished stopping: its disk is kept, so try again in a few minutes. `ErrSessionStartFailed` (`saved_disk_unavailable`) means the Mac holding the save is offline or no Mac can start it right now: the disk is kept, so try again later.
 

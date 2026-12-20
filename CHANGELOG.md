@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.5 (unreleased)
+
+Released together with Python 0.7.5 and Go v0.8.5: the three are the same release, with the same features.
+
+- A persistent computer can be Linux: `openPersistent(name, { os: 'linux' })` creates a persistent Linux computer instead of a Mac. `os` is `'macos'` (the default, so existing calls are unchanged) or `'linux'`, and anything else throws `INVALID_ARGUMENT` before anything is sent. Like `fromSnapshot` and `inference`, it is used only when the call creates the computer, which keeps that OS for good; an existing computer, opened by name or ID, opens as the OS it was created with, and its session's `platform` follows that OS. Snapshots of a Linux computer work as on a Mac, and a copy made with `fromSnapshot` must pass the OS of the computer the snapshot saved, or Revyl refuses it with `INVALID_ARGUMENT`. Needs a Revyl backend that offers persistent Linux computers.
+
+## Go 0.8.5 (unreleased)
+
+- `OpenPersistentOptions.OS` creates a persistent Linux computer with `"linux"`, as `os` does in TypeScript 0.9.5. Empty or `"macos"` creates a Mac, as before; any other value returns `ErrInvalidArgument`. An existing computer opens as the OS it was created with, and a copy from `FromSnapshot` must set its snapshot's computer's OS.
+
+## Python 0.7.5 (unreleased)
+
+- `open_persistent(name, os="linux")` creates a persistent Linux computer, as `os` does in TypeScript 0.9.5. `"macos"`, the default, creates a Mac, as before; any other value raises `INVALID_ARGUMENT`. An existing computer opens as the OS it was created with, and a copy from `from_snapshot` must pass its snapshot's computer's OS.
+
+## Verify plugin 1.4.3
+
+- The `revyl-verify` skill's version links name Verify 0.9.5, Python 0.7.5 and Go v0.8.5.
+
 ## 0.9.4 (2026-12-10)
 
 Released together with Python 0.7.4 and Go v0.8.4: the three are the same release, with the same features.

@@ -27,11 +27,11 @@ Mac computers are available to organizations on a current paid Revyl plan. See c
 - [A cloud Mac](guides/mac-computer.md): open({ platform: 'mac' }), exec(), writeFile()/readFile(), tap({ target }), type({ target }, text), pressKey(), recording() after close()
 - [Checks on a Mac's own model](guides/mac-model-checks.md): open({ platform: 'mac', inference: true }), then validation() and extract() answered by the Mac's vision model, with no inference charge; readiness and refusals
 - [Apps inside an inference Mac](guides/apps-inside-an-inference-mac.md): computer.open({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }) runs as written; iOS and Web sessions from computer.open() run validations and single-tap instructions on the Mac's model first by default; engine, opt-out with inference: false, billing
-- [Persistent computers and snapshots](guides/persistent-computers.md): openPersistent(), saveSnapshot(), fromSnapshot copies, what is kept, lifetimes, a timeout budget for CI, limits, cleanup (deletePersistent and deleteSnapshot throw NOT_FOUND for a missing name or ID), and use cases
+- [Persistent computers and snapshots](guides/persistent-computers.md): openPersistent() (a Mac, or Linux with os: 'linux'), saveSnapshot(), fromSnapshot copies, what is kept, lifetimes, a timeout budget for CI, limits, cleanup (deletePersistent and deleteSnapshot throw NOT_FOUND for a missing name or ID), and use cases
 
 ## Versions
 
-TypeScript @revyl/verify 0.9.4 = Python revyl-verify 0.7.4 = Go github.com/RevylAI/verify/go v0.8.4: one release, the same features in each language.
+TypeScript @revyl/verify 0.9.5 = Python revyl-verify 0.7.5 = Go github.com/RevylAI/verify/go v0.8.5: one release, the same features in each language.
 
 ## Exact actions and coordinates
 
