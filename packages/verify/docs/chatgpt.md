@@ -43,7 +43,7 @@ try {
 }
 ```
 
-Use a slug from `chatgpt status`. A slug your account doesn't list fails on the first step with `INVALID_ARGUMENT`, naming the ones it does. Per step, `{ model: 'chatgpt/<model>' }` works as for any provider. For more control, build the agent yourself:
+`open()` checks your sign-in, refreshing it if needed, before it starts a session, so a missing, signed-out or declined sign-in uses no device time. Use a slug from `chatgpt status`. A slug your account doesn't list fails on the first step with `INVALID_ARGUMENT`, naming the ones it does. Per step, `{ model: 'chatgpt/<model>' }` works as for any provider. For more control, build the agent yourself:
 
 ```ts
 import { chatgpt, localAgent } from '@revyl/verify';

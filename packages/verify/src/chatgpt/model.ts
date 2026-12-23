@@ -20,12 +20,18 @@ export interface ChatGPTModel {
 const TOOL_NAMESPACE = 'verify';
 const USAGE_LIMIT_CODE = 'subscription_sharing_usage_limit_exceeded';
 const RETRYABLE_CODES = new Set(['subscription_sharing_usage_unavailable', 'subscription_sharing_user_unavailable']);
-const chatgptAdapters = new WeakSet<ModelAdapter>();
+const chatgptAdapters = new WeakMap<ModelAdapter, ChatGPTAuthEnvironment>();
 let noticeShownThisProcess = false;
 
 /** True for an adapter made by chatgpt(), whose steps run on the signed-in user's ChatGPT plan. */
 export function isChatGPTModel(model: ModelAdapter): boolean {
   return chatgptAdapters.has(model);
+}
+
+/** Throws unless a chatgpt() adapter has a usable sign-in, refreshing it near expiry, so open() can fail before a session starts. */
+export async function assertChatGPTSignedIn(model: ModelAdapter): Promise<void> {
+  const env = chatgptAdapters.get(model);
+  if (env) await chatgptAccessToken(env);
 }
 
 /**
@@ -76,7 +82,7 @@ export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {
       return send(name, body, retries, env, signal);
     },
   };
-  chatgptAdapters.add(adapter);
+  chatgptAdapters.set(adapter, env);
   return adapter;
 }
 
