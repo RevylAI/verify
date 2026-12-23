@@ -51,6 +51,8 @@ import { chatgpt, localAgent } from '@revyl/verify';
 const agent = localAgent({ model: chatgpt({ model: 'gpt-6.2-sol', reasoningEffort: 'low' }), maxTurns: 10 });
 ```
 
+Measured on a Revyl web session (revyl.com, Dec 2026) with `chatgpt/gpt-6.1-terra`: "Open the Pricing page" passed in 2 turns and 16.5 s (3,977 tokens), and "The page shows Revyl pricing plans" passed in 1 turn and 2.1 s (1,420 tokens), at about 1.5 s per model call. One run, so treat it as a direction.
+
 ## What goes where
 
 - **Tokens** are saved in `~/.revyl/chatgpt-auth.json`, owner-only (`0600` in a `0700` directory), next to an opaque host id in `~/.revyl/chatgpt-host.json`. They go only to `auth.openai.com` and `api.openai.com`, never to Revyl, and are replaced with `[redacted]` in errors.
