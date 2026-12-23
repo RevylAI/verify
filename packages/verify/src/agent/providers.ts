@@ -1,6 +1,8 @@
 import { VerifyError } from '../errors.js';
 import { localAgent, type Grounding, type LocalAgent } from './loop.js';
 import { anthropic, chatCompletions, type ChatCompletionsQuirks } from './model.js';
+import { assertChatGPTAllowedHere, hasChatGPTSignIn } from '../chatgpt/auth.js';
+import { chatgpt, isChatGPTModel } from '../chatgpt/model.js';
 
 /** Your own OpenAI-compatible endpoint, such as vLLM, LiteLLM or a gateway. */
 export interface CustomModel {
@@ -54,13 +56,14 @@ export function chooseAgent(options: { model?: ModelOption; agent?: LocalAgent }
   return options.agent;
 }
 
-const USAGE = `Pass 'provider/model', such as 'anthropic/claude-sonnet-5-5', with a provider of ${Object.keys(PROVIDERS).join(', ')}, or { id, baseURL } for your own OpenAI-compatible endpoint.`;
+const USAGE = `Pass 'provider/model', such as 'anthropic/claude-sonnet-5-5', with a provider of ${[...Object.keys(PROVIDERS), 'chatgpt'].join(', ')}, or { id, baseURL } for your own OpenAI-compatible endpoint.`;
 
 function agentForModel(option: ModelOption): LocalAgent {
   if (typeof option === 'string') {
     const slash = option.indexOf('/');
     const name = slash > 0 ? option.slice(0, slash) : '';
     const id = option.slice(slash + 1).trim();
+    if (name === 'chatgpt' && id) return chatgptAgent(id);
     const provider = Object.hasOwn(PROVIDERS, name) ? PROVIDERS[name] : undefined;
     if (!provider || !id) {
       throw new VerifyError('INVALID_ARGUMENT', `Unknown model '${option.slice(0, 100)}'. ${USAGE}`);
@@ -87,4 +90,17 @@ function agentForModel(option: ModelOption): LocalAgent {
     model: chatCompletions({ model: option.id, baseURL: option.baseURL, ...(option.apiKey !== undefined ? { apiKey: option.apiKey } : {}), ...(option.headers ? { headers: option.headers } : {}), ...(option.provider ? { provider: option.provider.trim() } : {}) }, {}),
     ...(option.grounding ? { grounding: option.grounding } : {}),
   });
+}
+
+function chatgptAgent(model: string): LocalAgent {
+  assertChatGPTAllowedHere();
+  if (!hasChatGPTSignIn()) {
+    throw new VerifyError('MODEL_KEY_MISSING', `model 'chatgpt/${model.slice(0, 100)}' runs on your ChatGPT plan and needs a ChatGPT sign-in on this computer. Run npx @revyl/verify chatgpt login in a terminal.`);
+  }
+  return localAgent({ model: chatgpt({ model }) });
+}
+
+/** Tells Revyl, for analytics only, whose model runs a session's steps: Revyl's agent, a model on your own key, or your ChatGPT plan. */
+export function modelSourceHeader(agent: LocalAgent | undefined): Record<string, string> {
+  return { 'X-Revyl-Agent-Model-Source': !agent ? 'revyl' : isChatGPTModel(agent.model) ? 'chatgpt_plan' : 'own_key' };
 }

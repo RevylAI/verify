@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appUrl, CLIENT_HEADER_VALUE, RevylClient } from '../api/client.js';
 import { missingCredentialsMessage, resolveCredentials, type Credentials } from '../auth.js';
 import { isVerifyError, VerifyError } from '../errors.js';
+import { writePrivateState } from '../private-state.js';
 
 const AUTH_PATH = '/api/v1/entity/users/cli-device-authorizations';
 
@@ -137,31 +138,7 @@ async function clientInstanceId(): Promise<string> {
   return id;
 }
 
-async function writePrivateState(name: string, value: object): Promise<void> {
-  const directory = join(homedir(), '.revyl');
-  const destination = join(directory, name);
-  const temporary = join(directory, `.${name}.${randomBytes(16).toString('hex')}`);
-  try {
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    if (!(await lstat(directory)).isDirectory() || (await lstat(directory)).isSymbolicLink()) throw new Error();
-    if (process.platform !== 'win32') await chmod(directory, 0o700);
-    try {
-      if (!(await lstat(destination)).isFile()) throw new Error();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    const file = await open(temporary, 'wx', 0o600);
-    try {
-      await file.writeFile(`${JSON.stringify(value, null, 2)}\n`);
-      await file.sync();
-    } finally { await file.close(); }
-    await rename(temporary, destination);
-  } catch {
-    throw new VerifyError('AUTH_MISSING', 'Could not save Revyl sign-in state. Use a writable, owner-only ~/.revyl directory.');
-  } finally { await rm(temporary, { force: true }); }
-}
-
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open';
   const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
   const child = spawn(command, args, { stdio: 'ignore', timeout: 10_000 });

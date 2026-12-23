@@ -75,6 +75,7 @@ The string is `'provider/model'`. Everything after the first slash is the provid
 | `cerebras/` | `CEREBRAS_API_KEY` | `https://api.cerebras.ai/v1` | Run live on iOS and Web with `qwen-3.8-27b` |
 | `xai/` | `XAI_API_KEY` | `https://api.x.ai/v1` | Request shape checked; not yet run live |
 | `ollama/` | none | `http://localhost:11434/v1` | Request shape checked; not yet run live |
+| `chatgpt/` | none: `npx @revyl/verify chatgpt login` | OpenAI's Responses API on your ChatGPT plan | TypeScript only. See [Use your ChatGPT plan](chatgpt.md) |
 
 `anthropic/` and `openai/` also read `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`, as the vendors' own SDKs do; see [behind a proxy or gateway](#behind-a-proxy-or-gateway).
 
