@@ -19,6 +19,7 @@ describe('chatgptAccessToken', () => {
     }));
     const forms: URLSearchParams[] = [];
     const fakeFetch = (async (url: string | URL, init?: RequestInit) => {
+      if (String(url) === 'https://auth.openai.com/.well-known/jwks.json') return Response.json({ keys: [] });
       expect(String(url)).toBe('https://auth.openai.com/api/accounts/oauth/token');
       forms.push(new URLSearchParams(String(init?.body)));
       return Response.json({ access_token: 'new-access', refresh_token: 'refresh-2', expires_in: 3600, scope: 'chatgpt.tokens.use.direct offline_access' });

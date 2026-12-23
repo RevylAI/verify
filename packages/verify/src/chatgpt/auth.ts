@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as verifySignature, type JsonWebKey } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, open, readFile, rm, stat, utimes } from 'node:fs/promises';
+import { link, mkdir, open, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -185,9 +185,10 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
       clientId = result.clientId;
       await saveChatGPTAuth({ issuer: CHATGPT_ISSUER, client_id: clientId }, env);
     }
+    const signingKeys = await fetchSigningKeys(env);
     const tokens = await tokenRequest({ grant_type: 'authorization_code', client_id: clientId, code: result.code, code_verifier: verifier, redirect_uri: redirectUri, resource: CHATGPT_API_ROOT }, env);
     if (!tokens.id_token) throw new VerifyError('AUTH_REJECTED', 'ChatGPT returned no ID token, so Verify could not confirm the account. Run the sign-in again.');
-    const claims = await verifyIdToken(tokens.id_token, clientId, nonce, env);
+    const claims = verifyIdToken(tokens.id_token, clientId, nonce, signingKeys, env);
     if (existing?.subject && existing.subject !== claims.sub) {
       throw new VerifyError('AUTH_REJECTED', 'You signed in to a different ChatGPT account than the one registered on this computer, so Verify kept the existing sign-in. To switch accounts, run npx @revyl/verify chatgpt logout --forget first.');
     }
@@ -339,7 +340,22 @@ interface IdTokenClaims {
   email?: unknown;
 }
 
-async function verifyIdToken(idToken: string, clientId: string, nonce: string | undefined, env: ChatGPTAuthEnvironment): Promise<IdTokenClaims> {
+type SigningKey = JsonWebKey & { kid?: string };
+
+/** OpenAI's ID token signing keys, read before a code exchange or refresh so an outage never strands a consumed refresh token. */
+async function fetchSigningKeys(env: ChatGPTAuthEnvironment): Promise<SigningKey[]> {
+  const fetchImpl = env.fetch ?? fetch;
+  try {
+    const response = await fetchImpl(JWKS_URL, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const body = await response.json() as { keys?: unknown };
+    if (!response.ok || !Array.isArray(body.keys)) throw new Error();
+    return body.keys as SigningKey[];
+  } catch {
+    throw new VerifyError('MODEL_ERROR', "Could not read OpenAI's signing keys to check the ChatGPT sign-in. Check the network and try again; your sign-in is kept.");
+  }
+}
+
+function verifyIdToken(idToken: string, clientId: string, nonce: string | undefined, keys: SigningKey[], env: ChatGPTAuthEnvironment): IdTokenClaims {
   const invalid = (why: string) => new VerifyError('AUTH_REJECTED', `ChatGPT's ID token failed validation (${why}), so Verify did not save the sign-in. Run ${signInCommand} again.`);
   const parts = idToken.split('.');
   if (parts.length !== 3) throw invalid('malformed');
@@ -353,16 +369,6 @@ async function verifyIdToken(idToken: string, clientId: string, nonce: string | 
     throw invalid('malformed');
   }
   if (header.alg !== 'RS256') throw invalid('unexpected algorithm');
-  const fetchImpl = env.fetch ?? fetch;
-  let keys: Array<JsonWebKey & { kid?: string }>;
-  try {
-    const response = await fetchImpl(JWKS_URL, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    const body = await response.json() as { keys?: unknown };
-    if (!response.ok || !Array.isArray(body.keys)) throw new Error();
-    keys = body.keys as Array<JsonWebKey & { kid?: string }>;
-  } catch {
-    throw new VerifyError('MODEL_ERROR', "Could not read OpenAI's signing keys to check the ChatGPT sign-in. Check the network and try again.");
-  }
   const jwk = keys.find((key) => key.kid === header.kid && key.kty === 'RSA');
   if (!jwk) throw invalid('unknown signing key');
   const signed = verifySignature('RSA-SHA256', Buffer.from(`${encodedHeader}.${encodedPayload}`), createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(encodedSignature, 'base64url'));
@@ -394,6 +400,7 @@ export async function chatgptAccessToken(env: ChatGPTAuthEnvironment = {}, optio
     const current = usableRecord(await readChatGPTAuth(env));
     if (fresh(current, rejected)) return { token: current.access_token!, record: current };
     if (!current.refresh_token) throw signInAgain('has no refresh token');
+    const signingKeys = await fetchSigningKeys(env);
     let tokens: TokenResponse;
     try {
       tokens = await tokenRequest({ grant_type: 'refresh_token', client_id: current.client_id, refresh_token: current.refresh_token, resource: CHATGPT_API_ROOT }, env);
@@ -406,7 +413,7 @@ export async function chatgptAccessToken(env: ChatGPTAuthEnvironment = {}, optio
       throw error;
     }
     if (tokens.id_token) {
-      const claims = await verifyIdToken(tokens.id_token, current.client_id, undefined, env);
+      const claims = verifyIdToken(tokens.id_token, current.client_id, undefined, signingKeys, env);
       if (current.subject && claims.sub !== current.subject) throw new VerifyError('AUTH_REJECTED', `ChatGPT refreshed the sign-in for a different account, so Verify did not use it. Run ${signInCommand} again.`);
     }
     const record: ChatGPTAuthRecord = { ...current, ...tokenFields(tokens, env, current.scopes), ...(tokens.id_token ? { id_token: tokens.id_token } : {}) };
@@ -449,8 +456,8 @@ async function withRefreshLock<T>(env: ChatGPTAuthEnvironment, run: () => Promis
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new VerifyError('MODEL_ERROR', `Could not lock the ChatGPT sign-in for a token refresh: ${errorMessage(error)}`);
       const holder = await readFile(path, 'utf8').catch(() => undefined);
       const held = await stat(path).catch(() => undefined);
-      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS && holder !== undefined && (await readFile(path, 'utf8').catch(() => undefined)) === holder) {
-        await rm(path, { force: true });
+      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS && holder !== undefined) {
+        await reclaimStaleLock(path, holder);
         continue;
       }
       if (Date.now() > deadline) throw new VerifyError('MODEL_ERROR', `Another Verify process has held the ChatGPT refresh lock for over ${LOCK_WAIT_MS / 1000} s. If none is running, delete ${path}.`);
@@ -470,12 +477,31 @@ async function withRefreshLock<T>(env: ChatGPTAuthEnvironment, run: () => Promis
   }
 }
 
+/** Moves a stale lock aside atomically, and puts it back if another waiter had already replaced it with a live one. */
+async function reclaimStaleLock(path: string, staleHolder: string): Promise<void> {
+  const aside = `${path}.${randomBytes(8).toString('hex')}`;
+  try {
+    await rename(path, aside);
+  } catch {
+    return;
+  }
+  if ((await readFile(aside, 'utf8').catch(() => undefined)) !== staleHolder) await link(aside, path).catch(() => undefined);
+  await rm(aside, { force: true });
+}
+
 export type SignOutOutcome = 'revoked' | 'unconfirmed' | 'not-signed-in';
 
 /** Revokes the refresh token at OpenAI, then clears the tokens locally. forget also removes the client registration. */
 export async function signOutOfChatGPT(options: { forget?: boolean; env?: ChatGPTAuthEnvironment } = {}): Promise<SignOutOutcome> {
   const env = options.env ?? {};
-  const record = await readChatGPTAuth(env);
+  let record: ChatGPTAuthRecord | undefined;
+  try {
+    record = await readChatGPTAuth(env);
+  } catch (error) {
+    if (!options.forget) throw error;
+    await rm(chatgptAuthPath(env.home), { force: true });
+    return 'unconfirmed';
+  }
   if (!record) return 'not-signed-in';
   return withRefreshLock(env, async () => {
     const current = (await readChatGPTAuth(env)) ?? record;
@@ -504,8 +530,10 @@ export async function signOutOfChatGPT(options: { forget?: boolean; env?: ChatGP
 }
 
 export async function markPlanNoticeShown(env: ChatGPTAuthEnvironment = {}): Promise<void> {
-  const record = await readChatGPTAuth(env);
-  if (record && !record.plan_notice_shown) await saveChatGPTAuth({ ...record, plan_notice_shown: true }, env);
+  await withRefreshLock(env, async () => {
+    const record = await readChatGPTAuth(env);
+    if (record && !record.plan_notice_shown) await saveChatGPTAuth({ ...record, plan_notice_shown: true }, env);
+  });
 }
 
 /** Masks an email for display, such as k•••@•••.com, so terminal output and screenshots don't carry it. */

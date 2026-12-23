@@ -64,7 +64,7 @@ Measured on a Revyl web session (revyl.com, Dec 2026) with `chatgpt/gpt-6.1-terr
 ## Limits and CI
 
 - **Usage limits.** When your plan's limit for Verify is reached, the step throws `CHATGPT_USAGE_LIMIT` with a link to [ChatGPT settings → Usage](https://chatgpt.com/settings/usage). Verify never falls back to Revyl's agent on its own; leave `model` out to run on Revyl credits instead. Plus plans share a five-hour limit across every app that uses the plan.
-- **CI is refused.** OpenAI's terms let your plan serve only your own requests, and a shared runner serves other people's changes, so a `chatgpt/` model throws `MODEL_KEY_MISSING` when `CI` is set. If the runner is yours alone, set `REVYL_CHATGPT_ALLOW_CI=1` and copy `~/.revyl/chatgpt-auth.json` to it over a secure channel; keeping that use within OpenAI's terms is then on you. Each refresh rotates the token, so two computers sharing one file sign each other out: after copying, sign out on the machine you copied from, or sign in on the runner on its own.
+- **CI is refused.** OpenAI's terms let your plan serve only your own requests, and a shared runner serves other people's changes, so a `chatgpt/` model throws `MODEL_KEY_MISSING` when `CI` is set. If the runner is yours alone, set `REVYL_CHATGPT_ALLOW_CI=1` and copy `~/.revyl/chatgpt-auth.json` to it over a secure channel; keeping that use within OpenAI's terms is then on you. Each refresh rotates the token, so two computers sharing one file sign each other out: after copying, delete the file on the machine you copied from instead of running `chatgpt logout` there, which would revoke the session the runner now uses.
 - **Not yet in Python or Go.**
 
 ## Troubleshooting
