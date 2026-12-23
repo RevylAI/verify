@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { VerifyError, errorMessage } from '../errors.js';
 import type { ModelAdapter, ModelReply, ModelToolCall } from '../agent/model.js';
-import { CHATGPT_API_ROOT, MANAGE_USAGE_URL, chatgptAccessToken, markPlanNoticeShown, type ChatGPTAuthEnvironment } from './auth.js';
+import { CHATGPT_API_ROOT, MANAGE_USAGE_URL, assertChatGPTAllowedHere, chatgptAccessToken, markPlanNoticeShown, type ChatGPTAuthEnvironment } from './auth.js';
 
 export interface ChatGPTOptions {
   /** A model slug from your ChatGPT account's model list, such as 'gpt-6.2-sol'. npx @revyl/verify chatgpt status lists them. */
@@ -33,6 +33,7 @@ export function isChatGPTModel(model: ModelAdapter): boolean {
  * Tokens go only to auth.openai.com and api.openai.com, never to Revyl.
  */
 export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {}): ModelAdapter {
+  assertChatGPTAllowedHere();
   const model = typeof options?.model === 'string' ? options.model.trim() : '';
   if (!model || !/^[\w.:-]{1,128}$/.test(model)) throw new VerifyError('INVALID_ARGUMENT', 'chatgpt() model must be a model slug from your ChatGPT account, such as gpt-6.2-sol. npx @revyl/verify chatgpt status lists them.');
   const retries = options.maxRetries ?? 2;

@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as verifySignature, type JsonWebKey } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, utimes } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -26,8 +26,9 @@ const CALLBACK_PATH = '/auth/callback';
 const PREFERRED_PORT = 1455;
 const SIGN_IN_TIMEOUT_MS = 600_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
-const LOCK_WAIT_MS = 30_000;
-const STALE_LOCK_MS = 60_000;
+const LOCK_WAIT_MS = 120_000;
+const LOCK_HEARTBEAT_MS = 5_000;
+const STALE_LOCK_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const CLOCK_SKEW_S = 120;
 const UNUSABLE_REFRESH_CODES = new Set(['invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused']);
@@ -371,6 +372,8 @@ async function verifyIdToken(idToken: string, clientId: string, nonce: string | 
   if (claims.iss !== CHATGPT_ISSUER) throw invalid('issuer');
   if (!audience.includes(clientId)) throw invalid('audience');
   if (typeof claims.exp !== 'number' || claims.exp + CLOCK_SKEW_S < nowS) throw invalid('expired');
+  if ((typeof claims.iat === 'number' && claims.iat - CLOCK_SKEW_S > nowS) || (typeof claims.nbf === 'number' && claims.nbf - CLOCK_SKEW_S > nowS)) throw invalid('issued in the future');
+  if (claims.azp !== undefined && claims.azp !== clientId) throw invalid('authorized party');
   if (nonce !== undefined && (typeof claims.nonce !== 'string' || !sameText(claims.nonce, nonce))) throw invalid('nonce');
   if (typeof claims.sub !== 'string' || !claims.sub) throw invalid('subject');
   return claims as unknown as IdTokenClaims;
@@ -434,17 +437,19 @@ async function withRefreshLock<T>(env: ChatGPTAuthEnvironment, run: () => Promis
   const directory = privateStateDirectory(env.home);
   const path = join(directory, LOCK_FILE);
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  const owner = randomBytes(16).toString('hex');
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
       const handle = await open(path, 'wx', 0o600);
-      await handle.writeFile(String(process.pid));
+      await handle.writeFile(owner);
       await handle.close();
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new VerifyError('MODEL_ERROR', `Could not lock the ChatGPT sign-in for a token refresh: ${errorMessage(error)}`);
+      const holder = await readFile(path, 'utf8').catch(() => undefined);
       const held = await stat(path).catch(() => undefined);
-      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) {
+      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS && holder !== undefined && (await readFile(path, 'utf8').catch(() => undefined)) === holder) {
         await rm(path, { force: true });
         continue;
       }
@@ -452,10 +457,16 @@ async function withRefreshLock<T>(env: ChatGPTAuthEnvironment, run: () => Promis
       await delay(50 + Math.floor(Math.random() * 100));
     }
   }
+  const heartbeat = setInterval(() => {
+    const now = new Date();
+    utimes(path, now, now).catch(() => undefined);
+  }, LOCK_HEARTBEAT_MS);
+  heartbeat.unref();
   try {
     return await run();
   } finally {
-    await rm(path, { force: true });
+    clearInterval(heartbeat);
+    if ((await readFile(path, 'utf8').catch(() => undefined)) === owner) await rm(path, { force: true });
   }
 }
 
