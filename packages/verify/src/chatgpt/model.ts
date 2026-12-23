@@ -20,7 +20,8 @@ export interface ChatGPTModel {
 const TOOL_NAMESPACE = 'verify';
 const USAGE_LIMIT_CODE = 'subscription_sharing_usage_limit_exceeded';
 const RETRYABLE_CODES = new Set(['subscription_sharing_usage_unavailable', 'subscription_sharing_user_unavailable']);
-const chatgptAdapters = new WeakMap<ModelAdapter, ChatGPTAuthEnvironment>();
+const MODEL_LIST_TIMEOUT_MS = 30_000;
+const chatgptAdapters = new WeakMap<ModelAdapter, () => Promise<void>>();
 let noticeShownThisProcess = false;
 
 /** True for an adapter made by chatgpt(), whose steps run on the signed-in user's ChatGPT plan. */
@@ -28,10 +29,24 @@ export function isChatGPTModel(model: ModelAdapter): boolean {
   return chatgptAdapters.has(model);
 }
 
-/** Throws unless a chatgpt() adapter has a usable sign-in, refreshing it near expiry, so open() can fail before a session starts. */
-export async function assertChatGPTSignedIn(model: ModelAdapter): Promise<void> {
-  const env = chatgptAdapters.get(model);
-  if (env) await chatgptAccessToken(env);
+/**
+ * Throws unless a chatgpt() adapter has a usable sign-in, refreshed near expiry, and its model is in the account's list.
+ * Called before a session starts or a step touches the device. Other adapters pass.
+ */
+export async function assertChatGPTReady(model: ModelAdapter, signal?: AbortSignal): Promise<void> {
+  const check = chatgptAdapters.get(model);
+  if (check) await untilAborted(check(), signal);
+}
+
+/** Stops waiting when signal aborts but lets the work finish, so a token refresh already sent still saves its rotated token. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }
 
 /**
@@ -47,15 +62,15 @@ export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {
   if (options.reasoningEffort !== undefined && !['minimal', 'low', 'medium', 'high'].includes(options.reasoningEffort)) throw new VerifyError('INVALID_ARGUMENT', "chatgpt() reasoningEffort must be 'minimal', 'low', 'medium' or 'high'.");
   const name = `chatgpt/${model}`;
   let modelChecked: Promise<void> | undefined;
+  const checkListed = () => (modelChecked ??= checkModel(model, env).catch((error: unknown) => {
+    modelChecked = undefined;
+    throw error;
+  }));
   const adapter: ModelAdapter = {
     name,
     async complete(turn, signal) {
       await showPlanNotice(env);
-      modelChecked ??= checkModel(model, env, signal).catch((error: unknown) => {
-        modelChecked = undefined;
-        throw error;
-      });
-      await modelChecked;
+      await untilAborted(checkListed(), signal);
       const body = {
         model,
         instructions: turn.system,
@@ -82,24 +97,27 @@ export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {
       return send(name, body, retries, env, signal);
     },
   };
-  chatgptAdapters.set(adapter, env);
+  chatgptAdapters.set(adapter, async () => {
+    await chatgptAccessToken(env);
+    await checkListed();
+  });
   return adapter;
 }
 
 /** The models the signed-in ChatGPT account may use, in the server's order, from GET /v1/models. */
-export async function listChatGPTModels(env: ChatGPTAuthEnvironment = {}, signal: AbortSignal = AbortSignal.timeout(30_000)): Promise<ChatGPTModel[]> {
+export async function listChatGPTModels(env: ChatGPTAuthEnvironment = {}): Promise<ChatGPTModel[]> {
   const fetchImpl = env.fetch ?? fetch;
   for (let refreshed = false; ; refreshed = true) {
     const { token } = await chatgptAccessToken(env, { forceRefresh: refreshed });
     let response: Response;
+    let text: string;
     try {
-      response = await fetchImpl(`${CHATGPT_API_ROOT}/models`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error', signal });
-    } catch (error) {
-      if (signal.aborted) throw error;
+      response = await fetchImpl(`${CHATGPT_API_ROOT}/models`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS) });
+      text = await response.text();
+    } catch {
       throw new VerifyError('MODEL_ERROR', 'Could not reach api.openai.com to list your ChatGPT models. Check the network and try again.');
     }
     if (response.status === 401 && !refreshed) continue;
-    const text = await response.text();
     if (!response.ok) throw refusal('chatgpt', response, text, [token]);
     let models: unknown;
     try {
@@ -112,8 +130,8 @@ export async function listChatGPTModels(env: ChatGPTAuthEnvironment = {}, signal
   }
 }
 
-async function checkModel(model: string, env: ChatGPTAuthEnvironment, signal: AbortSignal): Promise<void> {
-  const models = await listChatGPTModels(env, signal);
+async function checkModel(model: string, env: ChatGPTAuthEnvironment): Promise<void> {
+  const models = await listChatGPTModels(env);
   if (models.some((entry) => entry.slug === model)) return;
   const available = models.slice(0, 12).map((entry) => `chatgpt/${entry.slug}`).join(', ');
   throw new VerifyError('INVALID_ARGUMENT', `'${model}' is not in your ChatGPT account's model list${available ? `. Pick one of ${available}` : ''}. npx @revyl/verify chatgpt status lists them.`);

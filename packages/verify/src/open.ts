@@ -7,7 +7,7 @@ import { DeviceSession, type OpenedSession } from './session.js';
 import { ComputerSession } from './computer-session.js';
 import type { LocalAgent } from './agent/loop.js';
 import { chooseAgent, type ModelOption } from './agent/providers.js';
-import { assertChatGPTSignedIn } from './chatgpt/model.js';
+import { assertChatGPTReady } from './chatgpt/model.js';
 import { isLegacyProfileRefusal, planSessionProfile, type SessionProfilePlan } from './session-profile.js';
 
 export interface OpenOptions {
@@ -85,7 +85,7 @@ export async function open(target: string | TargetConfig, options: OpenOptions =
   if (agent && (resolved.platform === 'mac' || resolved.platform === 'linux')) {
     throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', 'Your own model runs steps on browsers and devices, not on computers.');
   }
-  if (agent) await assertChatGPTSignedIn(agent.model);
+  if (agent) await assertChatGPTReady(agent.model);
   const profile = await planSessionProfile(options.profile, resolved.platform, process.cwd());
   const credentials = await credentialsForUse(options);
   const log = options.log === false ? undefined : (options.log ?? ((line: string) => void process.stderr.write(`[verify] ${line}\n`)));

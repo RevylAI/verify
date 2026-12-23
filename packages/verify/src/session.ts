@@ -34,6 +34,7 @@ import { VerifyError, errorMessage, isVerifyError } from './errors.js';
 import { screenFingerprint } from './screen-readiness.js';
 import { WEB_KEYS, checkKey, runLocalStep, type DeviceAction, type Key, type KeyModifier, type LocalAgent, type Location, type ModelRun, type Point, type SwipeDirection } from './agent/loop.js';
 import { chooseAgent, modelSourceHeader, type ModelOption } from './agent/providers.js';
+import { assertChatGPTReady } from './chatgpt/model.js';
 
 const POLL_INTERVAL_MS = 2_000;
 const DEVICE_CONNECT_TIMEOUT_MS = 90_000;
@@ -749,6 +750,7 @@ export class DeviceSession implements Session {
       'X-Revyl-Agent-Session-Id': randomUUID(),
     };
     try {
+      await assertChatGPTReady(agent.model, signal);
       return await runLocalStep(type, description, agent, this.agentControls(), signal, (line) => this.log(line));
     } catch (error) {
       if (signal.aborted && !(isVerifyError(error) && error.code !== 'TIMEOUT')) {
