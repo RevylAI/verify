@@ -67,16 +67,6 @@ func Report(ctx context.Context, sessionID string, options ReportOptions) (*Sess
 	if err != nil {
 		return nil, err
 	}
-	r, err := c.send(ctx, http.MethodGet, "/api/v1/execution/device-sessions/"+url.PathEscape(sessionID), nil, true, 30*time.Second, false)
-	if err != nil {
-		return nil, err
-	}
-	if r.status == http.StatusNotFound {
-		return nil, &Error{Code: ErrNotFound, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl has no session %s in this API key's organization at %s. Check the id and the API key.", sessionID, c.base)}
-	}
-	if r.status < 200 || r.status >= 300 {
-		return nil, httpError(r)
-	}
 	var session struct {
 		Platform     string `json:"platform"`
 		Status       string `json:"status"`
@@ -84,7 +74,10 @@ func Report(ctx context.Context, sessionID string, options ReportOptions) (*Sess
 		StartedAt    string `json:"started_at"`
 		EndedAt      string `json:"ended_at"`
 	}
-	if err := decode(r, &session); err != nil {
+	if err := c.fetchDeviceSession(ctx, sessionID, &session); err != nil {
+		if refusal, ok := err.(*Error); ok && refusal.HTTPStatus == http.StatusNotFound {
+			return nil, &Error{Code: ErrNotFound, HTTPStatus: refusal.HTTPStatus, Message: fmt.Sprintf("Revyl has no session %s in this API key's organization at %s. Check the id and the API key.", sessionID, c.base)}
+		}
 		return nil, err
 	}
 	report := &SessionReport{ID: sessionID, ViewerURL: viewer + "/sessions/" + url.PathEscape(sessionID), Platform: session.Platform, Status: session.Status, Finished: finalStatuses[session.Status],
@@ -96,7 +89,7 @@ func Report(ctx context.Context, sessionID string, options ReportOptions) (*Sess
 		}
 		return report, nil
 	}
-	r, err = c.send(ctx, http.MethodGet, "/api/v1/reports-v3/reports/by-session/"+url.PathEscape(sessionID)+"/context?include_steps=true&include_actions=false&include_llm_calls=false", nil, true, 30*time.Second, false)
+	r, err := c.send(ctx, http.MethodGet, "/api/v1/reports-v3/reports/by-session/"+url.PathEscape(sessionID)+"/context?include_steps=true&include_actions=false&include_llm_calls=false", nil, true, 30*time.Second, false)
 	if err != nil {
 		return nil, err
 	}

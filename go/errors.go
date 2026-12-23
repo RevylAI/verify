@@ -44,6 +44,7 @@ const (
 	ReasonRepositoryConnectionMissing     RefusalReason = "repository_connection_missing"
 	ReasonProjectNotFound                 RefusalReason = "project_not_found"
 	ReasonRepositoryUnavailable           RefusalReason = "repository_unavailable"
+	ReasonRepositoryBranchNotFound        RefusalReason = "repository_branch_not_found"
 	ReasonLifetimeUnsupported             RefusalReason = "lifetime_unsupported"
 	ReasonUpgradeRequired                 RefusalReason = "upgrade_required"
 	ReasonNoFocusedInput                  RefusalReason = "no_focused_input"

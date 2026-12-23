@@ -42,6 +42,9 @@ FIXTURES = cast(
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("REVYL_API_KEY", "test-token")
+    monkeypatch.chdir(tmp_path)
+    for ci in ("GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI"):
+        monkeypatch.delenv(ci, raising=False)
 
 
 @pytest.mark.parametrize("name", ["device-contract.json", "computer-contract.json"])
@@ -150,8 +153,6 @@ class FakeRevyl:
             ("GET", PROXY + "screenshot"): Reply(body=png()),
             ("POST", PROXY + "launch"): Reply(body={"success": True}),
             ("POST", APP + "/builds/external"): Reply(body={"id": BUILD_ID}),
-            ("GET", APP): Reply(body={"platform": "web", "default_branch_id": "default-branch"}),
-            ("GET", APP + "/builds"): Reply(body={"items": [{"id": BUILD_ID}]}),
         }
         if (request.method, path) in routes:
             return routes[request.method, path]
@@ -246,24 +247,29 @@ def test_mobile_start_and_launch(fake: FakeRevyl, platform: Platform, source: st
     assert session.viewer_url == "https://viewer.test/sessions/" + SESSION_ID
 
 
-@pytest.mark.parametrize("source", ["url", "build", "branch", "default"])
+@pytest.mark.parametrize("source", ["url", "build", "default"])
 def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
     session = fake.open(
         Target(
             platform="web",
             app_id=APP_ID,
             url="https://example.test/store" if source == "url" else None,
-            branch="feature/a b" if source in ("url", "branch") else None,
+            branch="feature/a b" if source == "url" else None,
             build_id=BUILD_ID if source == "build" else None,
             viewport=Viewport(1280, 800, 2),
             sign_in=SignIn("/login", "test-login", "shopper"),
             idle_timeout_seconds=120,
         )
     )
+    picked = {
+        "url": {"build_id": BUILD_ID},
+        "build": {"build_id": BUILD_ID},
+        "default": {},
+    }[source]
     assert fake.calls("POST", START)[0].body == {
         "platform": "web",
         "app_id": APP_ID,
-        "build_id": BUILD_ID,
+        **picked,
         "session_id": session.id,
         "idle_timeout_seconds": 120,
         "web": {
@@ -273,26 +279,16 @@ def test_web_build_resolution(fake: FakeRevyl, source: str) -> None:
     }
     registered = fake.calls("POST", APP + "/builds/external")
     assert [r.body for r in registered] == (
-        [{"url": "https://example.test/store", "branch_name": "feature/a b"}]
+        [
+            {
+                "url": "https://example.test/store",
+                "branch": "feature/a b",
+                "branch_source": "explicit_branch",
+            }
+        ]
         if source == "url"
         else []
     )
-    builds = fake.calls("GET", APP + "/builds")
-    if source in ("branch", "default"):
-        assert builds[0].query == {
-            "artifact_kinds": ["web_external", "web_bundle"],
-            "include_jobs": ["false"],
-            "page": ["1"],
-            "page_size": ["1"],
-            **(
-                {"branch_name": ["feature/a b"]}
-                if source == "branch"
-                else {"branch_id": ["default-branch"]}
-            ),
-        }
-    else:
-        assert not builds
-    assert len(fake.calls("GET", APP)) == (source == "default")
     assert not fake.calls("POST", PROXY + "launch")
     assert session.instruction("Open the cart").passed
 
@@ -836,15 +832,6 @@ def test_malformed_start_response_is_redacted(fake: FakeRevyl, payload: bytes) -
     assert caught.value.code in ("API_ERROR", "SESSION_START_FAILED")
     assert "secret-token" not in str(caught.value)
     assert len(fake.calls("POST", START)) == 1
-
-
-@pytest.mark.parametrize("items", [[], None, [{"id": ""}]])
-def test_web_missing_build_never_starts(fake: FakeRevyl, items: Json) -> None:
-    fake.handler = lambda r: Reply(body={"items": items}) if r.path == APP + "/builds" else None
-    with pytest.raises(VerifyError) as caught:
-        fake.open(Target(platform="web", app_id=APP_ID))
-    assert caught.value.code == "SESSION_START_FAILED"
-    assert not fake.calls("POST", START)
 
 
 def test_context_exception_and_interpreter_exit_cleanup(fake: FakeRevyl) -> None:

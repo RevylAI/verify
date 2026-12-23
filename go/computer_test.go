@@ -282,7 +282,7 @@ func TestComputerScreenshotRetryCancellation(t *testing.T) {
 func newComputerFake(t *testing.T, handler func(*fakeRevyl, http.ResponseWriter, *http.Request, map[string]any) bool) *fakeRevyl {
 	t.Helper()
 	f := newFake(t)
-	data, err := os.ReadFile("testdata/computer-contract.json")
+	data, err := os.ReadFile(filepath.Join(testdata, "computer-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

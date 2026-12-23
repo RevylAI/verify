@@ -25,6 +25,7 @@ from ._agent import (
     check_key,
 )
 from ._cleanup import track, untrack
+from ._git_branch import SessionGit
 from ._models import (
     ComputerInferenceReadiness,
     ComputerProcess,
@@ -533,7 +534,10 @@ class ComputerSession(Session):
         expires_at: datetime | None = None,
         profile: SessionProfilePlan | None = None,
         computer_inference: bool = False,
+        find_session_git: Callable[[], SessionGit] | None = None,
     ) -> ComputerSession:
+        """Starts the computer. A Mac's branch reaches Revyl through the profile plan, so
+        find_session_git is unused here."""
         if (
             target.platform not in {"mac", "linux"}
             or computer_session_id is not None

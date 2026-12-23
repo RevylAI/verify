@@ -151,9 +151,15 @@ func Open(ctx context.Context, target Target, options ...OpenOption) (*Session, 
 		return nil, err
 	}
 	cwd, _ := os.Getwd()
-	profile, err := planSessionProfile(opt.Profile, target.Platform, cwd)
+	findSessionGit := sync.OnceValue(func() sessionGit {
+		return readSessionGit(ctx, checkoutDirectory(cwd), target.Branch, target.URL != "")
+	})
+	profile, err := planSessionProfile(opt.Profile, target.Platform, cwd, findSessionGit)
 	if err != nil {
 		return nil, err
+	}
+	if target.Platform == Mac && target.Branch != "" && profile == nil {
+		return nil, failure(ErrInvalidArgument, "open(): Branch on a Mac computer picks the branch its session profile's setup reads from Git, and this Open runs no session profile. Pass Profile, set session.default_profile in .revyl/config.yaml, or leave out Branch.")
 	}
 	if ctx.Err() != nil {
 		return nil, contextError(ctx)
@@ -162,18 +168,41 @@ func Open(ctx context.Context, target Target, options ...OpenOption) (*Session, 
 	if err != nil {
 		return nil, err
 	}
-	s, err := openStart(ctx, c, viewer, target, opt, agent, profile)
+	s, err := openStart(ctx, c, viewer, target, opt, agent, profile, findSessionGit)
 	if err == nil || profile == nil || !profile.implicit || !isLegacyProfileRefusal(err) {
 		return s, err
 	}
 	if opt.Log != nil {
 		opt.Log("Skipping default session profile " + profile.name + ": Revyl doesn't run session profiles for API starts yet. Pass Profile: \"none\" to silence this.")
 	}
-	return openStart(ctx, c, viewer, target, opt, agent, nil)
+	return openStart(ctx, c, viewer, target, opt, agent, nil, findSessionGit)
+}
+
+type branchRequestDestination uint8
+
+const (
+	sessionStartRequest branchRequestDestination = iota
+	webURLRegistrationRequest
+)
+
+func (b *sessionBranch) addBranchFields(request map[string]any, destination branchRequestDestination) {
+	// Why: packages/verify/docs/web.md#what-it-opens: a detected branch on a URL build risks a 409.
+	if b == nil || (destination == webURLRegistrationRequest && b.detected) {
+		return
+	}
+	branchSource, legacyBranchField := "explicit_branch", "branch_name"
+	if b.detected {
+		branchSource, legacyBranchField = "git_branch", "git_branch_name"
+	}
+	request["branch"] = b.name
+	request["branch_source"] = branchSource
+	if destination == sessionStartRequest {
+		request[legacyBranchField] = b.name
+	}
 }
 
 // openStart starts one session within the target's start timeout. Each call generates new session IDs.
-func openStart(callerCtx context.Context, c *client, viewer string, target Target, opt OpenOptions, agent *agent, profile *sessionProfilePlan) (*Session, error) {
+func openStart(callerCtx context.Context, c *client, viewer string, target Target, opt OpenOptions, agent *agent, profile *sessionProfilePlan, findSessionGit func() sessionGit) (*Session, error) {
 	ctx, cancel := context.WithTimeout(callerCtx, target.StartTimeout)
 	defer cancel()
 	if target.Platform.computer() {
@@ -181,20 +210,31 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 	}
 	request := map[string]any{"platform": target.Platform, "idle_timeout_seconds": target.IdleTimeoutSeconds}
 	var id string
+	var git sessionGit
+	if target.BuildID == "" && (target.AppID != "" || target.URL != "") {
+		git = findSessionGit()
+	}
 	if target.Platform == Web {
 		appID, err := c.webAppID(ctx, target, opt.Log)
 		if err != nil {
 			return nil, err
 		}
-		build, err := c.webBuild(ctx, target, appID)
-		if err != nil {
-			return nil, err
+		build := target.BuildID
+		if target.URL != "" {
+			if build, err = c.registerWebURLBuild(ctx, appID, target.URL, git); err != nil {
+				return nil, err
+			}
 		}
 		id, err = newUUID()
 		if err != nil {
 			return nil, failure(ErrAPI, "Could not generate a session ID.")
 		}
-		request["session_id"], request["app_id"], request["build_id"] = id, appID, build
+		request["session_id"], request["app_id"] = id, appID
+		if build != "" {
+			request["build_id"] = build
+		} else {
+			git.branch.addBranchFields(request, sessionStartRequest)
+		}
 		web := map[string]any{}
 		if target.Viewport != nil {
 			web["viewport"] = target.Viewport
@@ -205,6 +245,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		request["web"] = web
 	} else {
 		request["is_simulation"] = true
+		git.branch.addBranchFields(request, sessionStartRequest)
 		for key, value := range map[string]string{"app_id": target.AppID, "build_id": target.BuildID, "app_url": target.ArtifactURL, "device_model": target.DeviceModel, "os_version": target.OSVersion} {
 			if value != "" {
 				request[key] = value
@@ -216,6 +257,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 		SessionID      string          `json:"session_id"`
 		RunID          string          `json:"workflow_run_id"`
 		SessionProfile json.RawMessage `json:"session_profile"`
+		startResponseBranch
 	}
 	r, err := withRepositoryRetry(ctx, func() (response, error) {
 		r, err := c.send(ctx, http.MethodPost, "/api/v1/execution/start_device", request, false, 2*time.Minute, false)
@@ -227,7 +269,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 				return r, refusal
 			}
 		}
-		if refusal := startRefusal(r); refusal != nil && target.Platform != Web {
+		if refusal := startRefusal(r, target, git.branch); refusal != nil {
 			return r, refusal
 		}
 		return r, httpError(r)
@@ -247,6 +289,9 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 	}
 	s.viewer = viewer + "/sessions/" + url.PathEscape(s.id)
 	s.logStarting()
+	if detectedBranch, ok := request["git_branch_name"].(string); ok && start.BranchOutcome == "fell_back" {
+		s.logBranchFallback(detectedBranch, start.startResponseBranch)
+	}
 	err = s.startProfile(start.SessionProfile)
 	if err == nil {
 		err = s.ready(ctx, target)
@@ -440,57 +485,59 @@ func lowerHost(host string) string {
 	return strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
 }
 
-func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, error) {
-	if t.BuildID != "" {
-		return t.BuildID, nil
+func (c *client) registerWebURLBuild(ctx context.Context, appID, rawURL string, git sessionGit) (string, error) {
+	// Why: RevylAI/verify#110, Changes, URL registration: checkout metadata.git risks a 409.
+	body := map[string]any{"url": rawURL}
+	git.branch.addBranchFields(body, webURLRegistrationRequest)
+	if git.repositoryDefaultBranch != "" {
+		body["repository_default_branch"] = git.repositoryDefaultBranch
 	}
-	path := "/api/v1/apps/" + url.PathEscape(appID)
-	if t.URL != "" {
-		body := map[string]string{"url": t.URL}
-		if t.Branch != "" {
-			body["branch_name"] = t.Branch
-		}
-		var build struct {
-			ID string `json:"id"`
-		}
-		if err := c.json(ctx, "POST", path+"/builds/external", body, true, 30*time.Second, &build); err != nil {
-			return "", err
-		}
-		if build.ID == "" {
-			return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
-		}
-		return build.ID, nil
+	if git.commitSHA != "" {
+		body["commit_sha"] = git.commitSHA
 	}
-	q := url.Values{"artifact_kinds": {"web_external", "web_bundle"}, "include_jobs": {"false"}, "page": {"1"}, "page_size": {"1"}}
-	if t.Branch != "" {
-		q.Set("branch_name", t.Branch)
-	} else {
-		var app struct {
-			Platform string `json:"platform"`
-			BranchID string `json:"default_branch_id"`
-		}
-		if err := c.json(ctx, "GET", path, nil, true, 30*time.Second, &app); err != nil {
-			return "", err
-		}
-		if app.Platform != "" && strings.ToLower(app.Platform) != "web" {
-			return "", failure(ErrConfigInvalid, "Revyl app is not a web app.")
-		}
-		if app.BranchID != "" {
-			q.Set("branch_id", app.BranchID)
-		}
+	var build struct {
+		ID string `json:"id"`
 	}
-	var builds struct {
-		Items []struct {
-			ID string `json:"id"`
-		} `json:"items"`
-	}
-	if err := c.json(ctx, "GET", path+"/builds?"+q.Encode(), nil, true, 30*time.Second, &builds); err != nil {
+	if err := c.json(ctx, "POST", "/api/v1/apps/"+url.PathEscape(appID)+"/builds/external", body, true, 30*time.Second, &build); err != nil {
 		return "", err
 	}
-	if len(builds.Items) == 0 || builds.Items[0].ID == "" {
-		return "", failure(ErrSessionStartFailed, "Revyl app has no web build. Set URL or create a web build first.")
+	if build.ID == "" {
+		return "", failure(ErrAPI, "Revyl registered the app URL without a build ID.")
 	}
-	return builds.Items[0].ID, nil
+	return build.ID, nil
+}
+
+type startResponseBranch struct {
+	BranchName    string `json:"branch_name"`
+	BranchOutcome string `json:"branch_outcome"`
+	BuildVersion  string `json:"build_version"`
+}
+
+func (s *Session) logBranchFallback(detectedBranch string, start startResponseBranch) {
+	branchName := start.BranchName
+	if branchName == "" {
+		branchName = "the default branch"
+	}
+	buildVersionSuffix := ""
+	if start.BuildVersion != "" {
+		buildVersionSuffix = " " + start.BuildVersion
+	}
+	s.logLine(fmt.Sprintf("No build on %s yet: using %s's build%s.", detectedBranch, branchName, buildVersionSuffix))
+}
+
+type deviceSessionDetail struct {
+	Status         string          `json:"status"`
+	RunID          string          `json:"workflow_run_id"`
+	ErrorMessage   *string         `json:"error_message"`
+	SessionProfile json.RawMessage `json:"session_profile"`
+}
+
+func (s *Session) fetchDeviceSessionDetail(ctx context.Context) (*deviceSessionDetail, error) {
+	var detail deviceSessionDetail
+	if err := s.client.fetchDeviceSession(ctx, s.id, &detail); err != nil {
+		return nil, err
+	}
+	return &detail, nil
 }
 
 const readySlowPause = 2 * time.Second
@@ -513,13 +560,8 @@ func readyPause(waited time.Duration) time.Duration {
 func (s *Session) ready(ctx context.Context, target Target) error {
 	if target.Platform == Web {
 		for {
-			var detail struct {
-				Status         string          `json:"status"`
-				RunID          string          `json:"workflow_run_id"`
-				ErrorMessage   *string         `json:"error_message"`
-				SessionProfile json.RawMessage `json:"session_profile"`
-			}
-			if err := s.client.json(ctx, "GET", "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, &detail); err != nil {
+			detail, err := s.fetchDeviceSessionDetail(ctx)
+			if err != nil {
 				return err
 			}
 			profile := reportedSessionProfile(detail.SessionProfile)
@@ -575,11 +617,7 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 		if connection.Status == "cancelled" || connection.Status == "stopped" || connection.Status == "failed" {
 			reason := connection.Message
 			if s.id != "" {
-				var detail struct {
-					ErrorMessage   *string         `json:"error_message"`
-					SessionProfile json.RawMessage `json:"session_profile"`
-				}
-				if s.client.json(ctx, "GET", "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, &detail) == nil {
+				if detail, err := s.fetchDeviceSessionDetail(ctx); err == nil {
 					if profile := reportedSessionProfile(detail.SessionProfile); s.profile != nil && s.profile.name != "" && profile != nil && profile.status == "failed" {
 						return profileFailedError(profile, s.profile, s.viewer)
 					}
@@ -799,12 +837,8 @@ func (s *Session) waitForProfile(ctx context.Context) error {
 	}
 	waitingSince := time.Now()
 	for {
-		var detail struct {
-			Status         string          `json:"status"`
-			ErrorMessage   *string         `json:"error_message"`
-			SessionProfile json.RawMessage `json:"session_profile"`
-		}
-		if err := s.client.json(ctx, "GET", "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, &detail); err != nil {
+		detail, err := s.fetchDeviceSessionDetail(ctx)
+		if err != nil {
 			return err
 		}
 		profile := reportedSessionProfile(detail.SessionProfile)

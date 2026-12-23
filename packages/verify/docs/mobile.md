@@ -11,10 +11,24 @@ An `ios` or `android` target opens your app on a Revyl cloud simulator or emulat
 
 ## Choosing the app
 
-- `app.appId` installs the app's newest build in Revyl. Upload builds with the Revyl CLI (`revyl build upload`) or from your CI.
+- `app.appId` installs the default build of the app's [branch](#branches): its latest, or the one you pinned. Upload builds with the Revyl CLI (`revyl build upload`) or from your CI.
 - `app.buildId` pins one build, so every session runs the same binary.
 - `app.artifactUrl` installs from an HTTPS URL.
 - `app.bundleId` launches an app that is already on the device, such as Settings, instead of installing one.
+
+## Branches
+
+`app.branch`, with `appId`, is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
+
+- **Left out,** Verify detects your checkout's Git branch, including the branch a matching GitHub Actions, GitLab CI or Buildkite job built. When that branch has no build yet, Revyl installs the app's default branch's default build instead, and Verify says so: `[verify] ios: No build on feature/cart yet: using main's build 4.2.0.` If detection is off for the app or no branch is detected, Revyl uses the app's default branch.
+- **Named,** as in `app: { appId, branch: 'release/4.3' }`, the session installs that branch's default build. When it has none, `open()` throws `NOT_FOUND` and starts no session rather than installing another branch's build.
+
+```bash
+# Upload an Android build to the named branch. For iOS, use a simulator build such as ./App.app.zip.
+revyl build upload --file ./app.apk \
+                   --app "$APP_ID" \
+                   --branch release/4.3
+```
 
 ## Devices
 
@@ -52,7 +66,7 @@ For Android Settings (`bundleId: 'com.android.settings'`), instruct the agent to
 
 ## Exact actions
 
-**Early access.** Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v0.3.0. `doubleTap`, `longPress`, `drag`, `typeFocused`, `goHome`, and Web keys and modifiers in `pressKey`, are new in TypeScript 0.5.0, Python 0.3.0 and Go v0.4.0. The [Python](https://github.com/RevylAI/verify/blob/v0.9.5/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.9.5/go/README.md#exact-actions) READMEs show them with each language's names. When you know exactly what to press, skip the agent. Exact actions run on the device as given, with no model, and mix freely with `instruction()` and `validation()` in one script:
+**Early access.** Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v0.3.0. `doubleTap`, `longPress`, `drag`, `typeFocused`, `goHome`, and Web keys and modifiers in `pressKey`, are new in TypeScript 0.5.0, Python 0.3.0 and Go v0.4.0. The [Python](https://github.com/RevylAI/verify/blob/v0.10.0/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.10.0/go/README.md#exact-actions) READMEs show them with each language's names. When you know exactly what to press, skip the agent. Exact actions run on the device as given, with no model, and mix freely with `instruction()` and `validation()` in one script:
 
 ```ts
 import { open } from '@revyl/verify';

@@ -86,7 +86,7 @@ In CI, keep the key in a secret manager rather than in source, command arguments
 The generated iOS and Android targets open Settings. To test your own app, replace `bundleId` in `verify.config.ts` with `appId: '<your Revyl app id>'`, copied from the app's page in Revyl, or with the `bundleId` of an app already on the device. Mac targets need no app id.
 
 - **Web:** set `app.url` to a public HTTPS URL; Revyl's cloud browser cannot reach `localhost`. Add `appId` only to pin a Revyl web app (see [web.md](web.md#pin-a-web-app-optional)).
-- **iOS and Android:** upload a build to the app in Revyl, for example with `revyl build upload`; each session installs the newest one. See [mobile.md](mobile.md).
+- **iOS and Android:** [upload a build](mobile.md#branches) to the app in Revyl. With `appId`, a session installs the selected branch's pinned build, or its latest if unpinned.
 - **Mac:** computers are available to organizations on a current paid Revyl plan. `instruction()` is unavailable there; `validation()` and `extract()` work on a Mac opened with `inference: true`. See [computers.md](computers.md#availability-and-errors).
 
 ## Run the script

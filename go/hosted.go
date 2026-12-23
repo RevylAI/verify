@@ -358,15 +358,8 @@ func (s *Session) deviceReport(ctx context.Context) (map[string]any, error) {
 		}
 	}
 	read := func(ctx context.Context) (map[string]any, error) {
-		r, err := s.client.send(ctx, http.MethodGet, "/api/v1/execution/device-sessions/"+url.PathEscape(s.id), nil, true, 30*time.Second, false)
-		if err != nil {
-			return nil, err
-		}
-		if r.status < 200 || r.status >= 300 {
-			return nil, httpError(r)
-		}
 		var report map[string]any
-		if err := decode(r, &report); err != nil {
+		if err := s.client.fetchDeviceSession(ctx, s.id, &report); err != nil {
 			return nil, err
 		}
 		return report, nil
