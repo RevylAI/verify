@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import yaml
 
-from ._git_branch import detect_git_branch
+from ._git_branch import SessionGit, find_revyl_config_file
 from ._models import UUID_PATTERN, Platform
 from ._transport import Json, RefusalReason, Response, SessionProfileOutcome, VerifyError
 
@@ -74,8 +74,14 @@ _ConfigLoader.add_implicit_resolver(
 
 
 def plan_session_profile(
-    profile: object, platform: Platform, cwd: str
+    profile: object,
+    platform: Platform,
+    cwd: str,
+    find_session_git: Callable[[], SessionGit],
 ) -> SessionProfilePlan | None:
+    """The session profile open() sends: an explicit name, or the project's
+    session.default_profile when profile is None. None when nothing is sent. The profile requests
+    the named or detected Git branch even when the build belongs to another branch."""
     if profile is not None and (
         not isinstance(profile, str) or (profile != _NONE and not _PROFILE_NAME.fullmatch(profile))
     ):
@@ -94,7 +100,7 @@ def plan_session_profile(
             "open(): session profiles run on web, iOS, Android and Mac sessions, "
             f"not {platform}. Leave out profile.",
         )
-    config_path = _find_config(cwd)
+    config_path = find_revyl_config_file(cwd)
     if config_path is None:
         if profile is None:
             return None
@@ -154,9 +160,9 @@ def plan_session_profile(
     project_root = os.path.dirname(os.path.dirname(config_path))
     files = _checkout_files(name, script, requires_checkout is True, project_root, config_path)
     source: dict[str, Json] = {"project_id": project_id}
-    branch = detect_git_branch(project_root)
-    if branch:
-        source["git_branch_name"] = branch
+    branch = find_session_git().branch
+    if branch is not None:
+        source["git_branch_name"] = branch.name
     return SessionProfilePlan(
         name,
         config_path,
@@ -167,18 +173,6 @@ def plan_session_profile(
         },
         implicit=profile is None,
     )
-
-
-def _find_config(cwd: str) -> str | None:
-    current = os.path.abspath(cwd)
-    while True:
-        candidate = os.path.join(current, ".revyl", "config.yaml")
-        if os.path.exists(candidate):
-            return candidate
-        parent = os.path.dirname(current)
-        if parent == current:
-            return None
-        current = parent
 
 
 def _read_config(config_path: str) -> tuple[dict[Any, Any], dict[Any, Any]]:
@@ -427,6 +421,12 @@ _REFUSALS: dict[str, tuple[str, Callable[[SessionProfilePlan], str]]] = {
         "API_ERROR",
         lambda plan: (
             "Revyl couldn't read the repository after 3 attempts. Try again in a few minutes."
+        ),
+    ),
+    "repository_branch_not_found": (
+        "CONFIG_INVALID",
+        lambda plan: (
+            "The branch is the target's branch when it names one, else your checkout's Git branch."
         ),
     ),
 }

@@ -5,7 +5,6 @@ import { VERSION } from '../version.js';
 import { profileRefusalError, type SessionProfilePlan } from '../session-profile.js';
 import type {
   AppResponse,
-  BuildPage,
   BuildResponse,
   DeviceSessionDetail,
   DeviceSessionStopResponse,
@@ -88,11 +87,11 @@ export class RevylClient {
     return parseJson<T>(response, `${method} ${path}`);
   }
 
-  async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan): Promise<StartDeviceResponse> {
+  async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan, targetName: string = request.platform): Promise<StartDeviceResponse> {
     const path = '/api/v1/execution/start_device';
     const response = await this.send('POST', path, { body: request, retry: false, timeoutMs: 120_000, signal });
     if (response.status < 200 || response.status >= 300) {
-      throw (profile && profileRefusalError(response, profile, request.platform)) || (request.platform !== 'web' && mobileStartRefusal(response)) || apiError('POST', path, response);
+      throw (profile && profileRefusalError(response, profile, request.platform)) || startRefusal(response, request, targetName) || apiError('POST', path, response);
     }
     return parseJson<StartDeviceResponse>(response, `POST ${path}`);
   }
@@ -148,27 +147,13 @@ export class RevylClient {
     throw apiError('POST', path, response);
   }
 
+  /** Registers a URL build on the named branch or the app's default branch. */
   registerWebUrlBuild(
     appId: string,
-    request: { url: string; branch_name?: string },
+    request: { url: string; repository_default_branch?: string; commit_sha?: string } & Pick<StartDeviceRequest, 'branch' | 'branch_source'>,
     signal?: AbortSignal,
   ): Promise<BuildResponse> {
     return this.json('POST', `/api/v1/apps/${encodeURIComponent(appId)}/builds/external`, { body: request, retry: true, signal });
-  }
-
-  async latestWebBuild(appId: string, branch: { branchId?: string; branchName?: string }, signal?: AbortSignal): Promise<BuildResponse | undefined> {
-    const page = await this.json<BuildPage>('GET', `/api/v1/apps/${encodeURIComponent(appId)}/builds`, {
-      query: {
-        artifact_kinds: ['web_external', 'web_bundle'],
-        branch_id: branch.branchId,
-        branch_name: branch.branchName,
-        include_jobs: 'false',
-        page: '1',
-        page_size: '1',
-      },
-      signal,
-    });
-    return page.items[0];
   }
 
   whoAmI(signal?: AbortSignal): Promise<WhoAmI> {
@@ -356,14 +341,42 @@ export function responseRefusalReason(response: RawResponse): RefusalReason | un
   return responseKnownDetail(response, REFUSAL_REASONS);
 }
 
-function mobileStartRefusal(response: RawResponse): VerifyError | undefined {
+function startRefusal(response: RawResponse, request: StartDeviceRequest, targetName: string): VerifyError | undefined {
   if (![400, 404, 422].includes(response.status) || edgeBlockedError(response)) return undefined;
-  let detail: unknown;
+  let body: { code?: unknown; detail?: unknown } | null;
   try {
-    detail = (JSON.parse(new TextDecoder().decode(response.body)) as { detail?: unknown } | null)?.detail;
+    body = JSON.parse(new TextDecoder().decode(response.body));
   } catch {
     return undefined;
   }
+  const detail = body?.detail;
+  const web = request.platform === 'web';
+  if (request.app_id && !request.build_id) {
+    const nested = detail && typeof detail === 'object' ? detail as { error?: unknown; message?: unknown } : undefined;
+    const code = typeof nested?.error === 'string' ? nested.error : body?.code;
+    const reason = typeof detail === 'string' ? detail : typeof nested?.message === 'string' ? nested.message : '';
+    const legacySelection = !code || code === 'invalid_request' || code === 'not_found' || code === 'web_build_selection_invalid';
+    const status = { httpStatus: response.status };
+    if (legacySelection && reason.startsWith('Branch "') && reason.endsWith('" is pinned to an unavailable build; pin another build or unpin the branch')) {
+      return new VerifyError('INVALID_ARGUMENT', `Revyl app ${request.app_id} has an unavailable pinned build. Pin another build or unpin the branch.`, status);
+    }
+    const branch = request.branch;
+    if (branch && request.branch_source === 'explicit_branch') {
+      if (code === 'branch_not_found' || code === 'branch_has_no_build') {
+        const remedy = web
+          ? 'Register a deployed HTTPS URL with app: { url, appId, branch }'
+          : `Upload a build with revyl build upload --file ${request.platform === 'ios' ? './App.app.zip' : './app.apk'} --app ${request.app_id} --branch='${branch.replaceAll("'", "'\\''")}'`;
+        return new VerifyError('NOT_FOUND', `Branch "${branch}" has no build of Revyl app ${request.app_id}, so no session was started. ${remedy}, or leave out branch.`, status);
+      }
+    }
+    if (web && (code === 'branch_has_no_build' || code === 'web_build_not_found')) {
+      return new VerifyError('SESSION_START_FAILED', `Target ${targetName}: Revyl app ${request.app_id} has no web build${branch ? ` on ${branch} or the app's default branch` : ''}. Set app.url to a deployed HTTPS URL.`, status);
+    }
+    if (web && code === 'web_app_not_found') {
+      return new VerifyError('CONFIG_INVALID', `Target ${targetName}: Revyl has no web app ${request.app_id} in this API key's organization. Check app.appId: it must be a Web app's id.`, status);
+    }
+  }
+  if (web) return undefined;
   if (typeof detail !== 'string' || /^[a-z0-9_]*$/.test(detail.trim()) || (response.status === 404 && detail.trim().toLowerCase() === 'not found')) return undefined;
   const message = detail.trim().slice(0, 500);
   const fix = response.status === 404

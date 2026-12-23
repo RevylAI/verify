@@ -32,6 +32,16 @@ export interface StartDeviceRequest {
   session_profile_source?: SessionProfileFields['session_profile_source'];
   session_profile_files?: SessionProfileFields['session_profile_files'];
   inference?: 'local';
+  /**
+   * The branch, by name: Revyl runs its default build. A named one (explicit_branch) fails when it has none; a detected
+   * Git branch (git_branch) falls back to the default branch's default build.
+   */
+  branch?: string;
+  branch_source?: 'explicit_branch' | 'git_branch';
+  /** The named branch again, for a backend that reads only this older field. */
+  branch_name?: string;
+  /** The detected Git branch again, for a backend that reads only this older field. */
+  git_branch_name?: string;
 }
 
 export interface StartDeviceResponse {
@@ -42,6 +52,11 @@ export interface StartDeviceResponse {
   error?: string | null;
   message?: string | null;
   trace_id?: string | null;
+  /** The branch whose build ran: on a fallback, the default branch. */
+  branch_name?: string | null;
+  /** used, or fell_back when the detected Git branch had no build and the default branch's ran. */
+  branch_outcome?: string | null;
+  build_version?: string | null;
 }
 
 export type SessionStatus =
@@ -96,7 +111,6 @@ export interface AppResponse {
   id: string;
   name?: string | null;
   platform?: string | null;
-  default_branch_id?: string | null;
 }
 
 export interface BuildResponse {
@@ -104,10 +118,6 @@ export interface BuildResponse {
   app_id?: string | null;
   artifact_kind?: string | null;
   version?: string | null;
-}
-
-export interface BuildPage {
-  items: BuildResponse[];
 }
 
 export interface WhoAmI {
