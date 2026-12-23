@@ -55,8 +55,10 @@ const PRIVACY_NOTICE = `Before you sign in with ChatGPT, what goes where:
   OpenAI         Gets your sign-in, and for each step on a chatgpt/ model the step's text, a short log of
                  its actions and screenshots of the browser or device, including any password or personal
                  data in the text or on the screen.
-  Revyl          Hosts and records the browser or device, so it gets the screen, the actions and the text
-                 typed there, plus the model's name and that it runs on a ChatGPT plan.
+  Revyl          Hosts and records the browser or device, so it gets the screen and each action the model
+                 takes: the text it types, passwords included, the URLs it opens and, by default, its
+                 descriptions of the elements to find on the screen. It also gets the model's name and
+                 that it runs on a ChatGPT plan.
 
 Scripts and coding agents you run on this computer, scheduled ones too, can use your plan until you sign
 out. Sign in only on a computer you control, and only for your own requests.
