@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as verifySignature, type JsonWebKey } from 'node:crypto';
-import { link, mkdir, open, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { link, mkdir, open, readFile, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,6 +11,7 @@ export const CHATGPT_API_ROOT = 'https://api.openai.com/v1';
 export const CHATGPT_PLAN_SCOPE = 'chatgpt.tokens.use.direct';
 export const MANAGE_USAGE_URL = 'https://chatgpt.com/settings/usage';
 export const CHATGPT_ALLOW_CI_VARIABLE = 'REVYL_CHATGPT_ALLOW_CI';
+export const DEFAULT_ACCOUNT = 'default';
 
 const AUTHORIZE_URL = `${CHATGPT_ISSUER}/api/accounts/authorize`;
 const TOKEN_URL = `${CHATGPT_ISSUER}/api/accounts/oauth/token`;
@@ -18,9 +19,11 @@ const REVOKE_URL = `${CHATGPT_ISSUER}/api/accounts/oauth/revoke`;
 const JWKS_URL = `${CHATGPT_ISSUER}/.well-known/jwks.json`;
 const SCOPES = ['openid', 'profile', 'email', 'offline_access', 'resource.invoke', CHATGPT_PLAN_SCOPE];
 const AGENT_NAME = 'Revyl Verify';
-const AUTH_FILE = 'chatgpt-auth.json';
+const ACTIVE_FILE = 'chatgpt-active.json';
 const HOST_FILE = 'chatgpt-host.json';
 const LOCK_FILE = '.chatgpt-auth.lock';
+const ACCOUNT_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const ACCOUNT_FILE = /^chatgpt-auth(?:\.([a-z0-9][a-z0-9-]{0,31}))?\.json$/;
 const CALLBACK_PATH = '/auth/callback';
 const PREFERRED_PORT = 1455;
 const SIGN_IN_TIMEOUT_MS = 600_000;
@@ -55,37 +58,72 @@ export interface ChatGPTAuthEnvironment {
   now?: () => number;
 }
 
-const signInCommand = 'npx @revyl/verify chatgpt login';
-
-export function chatgptAuthPath(home?: string): string {
-  return join(privateStateDirectory(home), AUTH_FILE);
+/** A saved account an adapter or command works on: its name on this computer and the client ChatGPT issued for it. */
+export interface ChatGPTAccount {
+  name: string;
+  clientId: string;
 }
 
-/** Terms: one person's ChatGPT plan may only serve that person's own requests, so shared CI runners are refused unless the user opts in. */
+export interface SavedChatGPTAccount {
+  name: string;
+  active: boolean;
+  /** Missing when the account's file can't be read. */
+  record?: ChatGPTAuthRecord;
+}
+
+const accountOption = (name: string) => (name === DEFAULT_ACCOUNT ? '' : ` --account ${name}`);
+
+export function signInCommand(name: string = DEFAULT_ACCOUNT): string {
+  return `npx @revyl/verify chatgpt login${accountOption(name)}`;
+}
+
+function forgetCommand(name: string): string {
+  return `npx @revyl/verify chatgpt logout --forget${accountOption(name)}`;
+}
+
+/** The first account keeps the original chatgpt-auth.json; every other one has its own chatgpt-auth.<name>.json. */
+function accountFile(name: string): string {
+  return name === DEFAULT_ACCOUNT ? 'chatgpt-auth.json' : `chatgpt-auth.${name}.json`;
+}
+
+export function chatgptAuthPath(name: string, home?: string): string {
+  return join(privateStateDirectory(home), accountFile(name));
+}
+
+export function checkAccountName(name: string): string {
+  if (!ACCOUNT_NAME.test(name)) throw new VerifyError('INVALID_ARGUMENT', "A ChatGPT account name is 1 to 32 lowercase letters, digits and hyphens, such as 'work'.");
+  return name;
+}
+
+/**
+ * Terms: a plan may serve only its owner's requests, from a runtime only they control, with tokens never kept in a managed
+ * environment. So GitHub-hosted runners are always refused, and other CI unless the user authorizes it.
+ */
 export function assertChatGPTAllowedHere(env: NodeJS.ProcessEnv = process.env): void {
   const ci = env.CI?.trim().toLowerCase();
   if (!ci || ci === 'false' || ci === '0') return;
-  if (env[CHATGPT_ALLOW_CI_VARIABLE]?.trim() === '1') return;
+  const hosted = env.RUNNER_ENVIRONMENT === 'github-hosted';
+  if (!hosted && env[CHATGPT_ALLOW_CI_VARIABLE]?.trim() === '1') return;
   throw new VerifyError(
     'MODEL_KEY_MISSING',
-    `ChatGPT plan models don't run in CI: OpenAI's terms let your plan serve only your own requests, and a shared runner serves other people's changes. Use a model with an API key here, or leave model out to use Revyl's agent. If this runner is yours alone, set ${CHATGPT_ALLOW_CI_VARIABLE}=1.`,
+    `ChatGPT plan models don't run in CI: OpenAI's terms let your plan serve only your own requests, from a computer only you control. Use a model with an API key here, or leave model out to use Revyl's agent.${hosted ? ' A GitHub-hosted runner can never use a ChatGPT plan.' : ` If this is your own computer, only you can start its runs, and you want them to use your plan, set ${CHATGPT_ALLOW_CI_VARIABLE}=1.`}`,
   );
 }
 
-export async function readChatGPTAuth(env: ChatGPTAuthEnvironment = {}): Promise<ChatGPTAuthRecord | undefined> {
-  const path = chatgptAuthPath(env.home);
+export async function readChatGPTAuth(env: ChatGPTAuthEnvironment = {}, name: string = DEFAULT_ACCOUNT): Promise<ChatGPTAuthRecord | undefined> {
+  const path = chatgptAuthPath(name, env.home);
   let raw: string;
   try {
     raw = await readFile(path, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw new VerifyError('MODEL_KEY_MISSING', `Could not read ${path}. Check ~/.revyl permissions, or run ${signInCommand}.`);
+    throw new VerifyError('MODEL_KEY_MISSING', `Could not read ${path}. Check ~/.revyl permissions, or run ${signInCommand(name)}.`);
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new VerifyError('MODEL_KEY_MISSING', `${path} is not valid JSON. Run npx @revyl/verify chatgpt logout --forget, then ${signInCommand}.`);
+    throw new VerifyError('MODEL_KEY_MISSING', `${path} is not valid JSON. Run ${forgetCommand(name)}, then ${signInCommand(name)}.`);
   }
   const record = parsed as Partial<ChatGPTAuthRecord> | null;
   const optionalStrings = ['subject', 'email', 'id_token', 'access_token', 'refresh_token', 'token_type', 'expires_at', 'saved_at'] as const;
@@ -95,13 +133,79 @@ export async function readChatGPTAuth(env: ChatGPTAuthEnvironment = {}): Promise
     || optionalStrings.some((key) => record[key] !== undefined && typeof record[key] !== 'string')
     || (record.scopes !== undefined && (!Array.isArray(record.scopes) || !record.scopes.every((scope) => typeof scope === 'string')))
   ) {
-    throw new VerifyError('MODEL_KEY_MISSING', `${path} is not a ChatGPT sign-in Verify wrote. Run npx @revyl/verify chatgpt logout --forget, then ${signInCommand}.`);
+    throw new VerifyError('MODEL_KEY_MISSING', `${path} is not a ChatGPT sign-in Verify wrote. Run ${forgetCommand(name)}, then ${signInCommand(name)}.`);
   }
   return record as ChatGPTAuthRecord;
 }
 
-async function saveChatGPTAuth(record: ChatGPTAuthRecord, env: ChatGPTAuthEnvironment): Promise<void> {
-  await writePrivateState(AUTH_FILE, record, { home: env.home, failure: () => new VerifyError('MODEL_KEY_MISSING', 'Could not save the ChatGPT sign-in. Use a writable, owner-only ~/.revyl directory.') });
+async function saveChatGPTAuth(record: ChatGPTAuthRecord, env: ChatGPTAuthEnvironment, name: string): Promise<void> {
+  await writePrivateState(accountFile(name), record, { home: env.home, failure: () => new VerifyError('MODEL_KEY_MISSING', 'Could not save the ChatGPT sign-in. Use a writable, owner-only ~/.revyl directory.') });
+}
+
+/** The name of the account steps use. Without a saved choice it is the default account. */
+export async function activeAccountName(env: ChatGPTAuthEnvironment = {}): Promise<string> {
+  const path = join(privateStateDirectory(env.home), ACTIVE_FILE);
+  try {
+    const stored: unknown = JSON.parse(await readFile(path, 'utf8'));
+    const name = stored && typeof stored === 'object' ? (stored as { active?: unknown }).active : undefined;
+    if (typeof name === 'string' && ACCOUNT_NAME.test(name)) return name;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return DEFAULT_ACCOUNT;
+  }
+  throw new VerifyError('MODEL_KEY_MISSING', `Could not read the active ChatGPT account from ${path}. Choose it again with npx @revyl/verify chatgpt use <account>, or sign in with npx @revyl/verify chatgpt login --account <account>.`);
+}
+
+async function saveActiveAccount(name: string, env: ChatGPTAuthEnvironment): Promise<void> {
+  await writePrivateState(ACTIVE_FILE, { active: name }, { home: env.home, failure: () => new VerifyError('MODEL_KEY_MISSING', 'Could not save the active ChatGPT account. Use a writable, owner-only ~/.revyl directory.') });
+}
+
+/** Every account saved on this computer, the default one first. */
+export async function savedChatGPTAccounts(env: ChatGPTAuthEnvironment = {}): Promise<SavedChatGPTAccount[]> {
+  const active = await activeAccountName(env).catch(() => undefined);
+  const names = await savedAccountNames(env);
+  return Promise.all(names.map(async (name) => {
+    const record = await readChatGPTAuth(env, name).catch(() => undefined);
+    return { name, active: name === active, ...(record ? { record } : {}) };
+  }));
+}
+
+async function savedAccountNames(env: ChatGPTAuthEnvironment): Promise<string[]> {
+  let files: string[];
+  try {
+    files = await readdir(privateStateDirectory(env.home));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new VerifyError('MODEL_KEY_MISSING', 'Could not read ~/.revyl. Check its permissions.');
+  }
+  return files
+    .map((file) => ACCOUNT_FILE.exec(file))
+    .filter((match) => match !== null)
+    .map((match) => match[1] ?? DEFAULT_ACCOUNT)
+    .sort((a, b) => (a === DEFAULT_ACCOUNT ? -1 : b === DEFAULT_ACCOUNT ? 1 : a.localeCompare(b)));
+}
+
+async function savedAccount(name: string, env: ChatGPTAuthEnvironment): Promise<ChatGPTAccount> {
+  const record = await readChatGPTAuth(env, name);
+  if (record) return { name, clientId: record.client_id };
+  const others = await savedAccountNames(env);
+  if (others.length === 0) throw new VerifyError('MODEL_KEY_MISSING', `ChatGPT plan models need a ChatGPT sign-in on this computer. Run ${signInCommand()} in a terminal.`);
+  throw new VerifyError('MODEL_KEY_MISSING', `No ChatGPT account '${name}' is saved on this computer. Saved: ${others.join(', ')}. Choose one with npx @revyl/verify chatgpt use <account>, or add '${name}' with npx @revyl/verify chatgpt login --account ${name}.`);
+}
+
+/** The account a new adapter works on. An adapter keeps it, so switching accounts never moves a running session to another plan. */
+export async function activeChatGPTAccount(env: ChatGPTAuthEnvironment = {}): Promise<ChatGPTAccount> {
+  return savedAccount(await activeAccountName(env), env);
+}
+
+/** Makes a saved account the active one, once its sign-in proves usable. */
+export async function useChatGPTAccount(name: string, env: ChatGPTAuthEnvironment = {}): Promise<ChatGPTAuthRecord> {
+  const account = await savedAccount(name, env);
+  await chatgptAccessToken(env, { account });
+  return withRefreshLock(env, async () => {
+    const record = usableRecord(await readChatGPTAuth(env, name), account);
+    await saveActiveAccount(name, env);
+    return record;
+  });
 }
 
 export function planUsageEnabled(record: ChatGPTAuthRecord | undefined): boolean {
@@ -124,19 +228,22 @@ async function agentHostId(env: ChatGPTAuthEnvironment): Promise<string> {
 }
 
 export interface SignInOptions {
+  /** The saved account to sign in to again, or the name to save a new one under. */
+  account: string;
   /** Asks ChatGPT to show the consent screen again, to grant plan usage after declining it. */
   consent?: boolean;
-  /** Where the sign-in link and progress go. */
+  /** Where the sign-in link and progress go. The link never carries the account's ID token or email. */
   print: (line: string) => void;
   openBrowser: (url: string) => void;
   env?: ChatGPTAuthEnvironment;
 }
 
-/** Runs the loopback OAuth flow with PKCE, registering a client on first use, and saves the verified account and tokens. */
+/** Runs the loopback OAuth flow with PKCE, registering a client for a new account, saves the verified account and tokens, and makes it active. */
 export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPTAuthRecord> {
   const env = options.env ?? {};
-  const existing = await readChatGPTAuth(env);
-  const hostId = await agentHostId(env);
+  const name = checkAccountName(options.account);
+  const existing = await readChatGPTAuth(env, name);
+  const hostId = await withRefreshLock(env, () => agentHostId(env));
   const state = randomBytes(32).toString('base64url');
   const nonce = randomBytes(32).toString('base64url');
   const verifier = randomBytes(64).toString('base64url');
@@ -166,9 +273,12 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
       ...(options.consent ? { prompt: 'consent' } : {}),
     };
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-    const callback = waitForCallback(server, state, signal);
-    options.print(`Continue with ChatGPT in your browser. If it didn't open, open this link:\n${url.href}\nWaiting for you to sign in (Ctrl+C to cancel)...`);
-    options.openBrowser(url.href);
+    const link = url.href;
+    if (existing?.email) url.searchParams.set('login_hint', existing.email);
+    if (existing?.id_token) url.searchParams.set('id_token_hint', existing.id_token);
+    const callback = waitForCallback(server, state, signal, name);
+    options.print(`Continue with ChatGPT in your browser. If it didn't open, open this link:\n${link}\nWaiting for you to sign in (Ctrl+C to cancel)...`);
+    options.openBrowser(url.href === link ? link : redirectOnce(server, port, url.href));
     const result = await callback;
     let clientId: string;
     if (existing) {
@@ -178,17 +288,23 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
       if (!result.clientId || result.clientId === 'dynamic_agent_client') throw new VerifyError('AUTH_REJECTED', 'ChatGPT did not finish registering Verify (no client id came back). Run the sign-in again.');
       clientId = result.clientId;
       await withRefreshLock(env, async () => {
-        if (!(await readChatGPTAuth(env))) await saveChatGPTAuth({ issuer: CHATGPT_ISSUER, client_id: clientId }, env);
+        for (const other of await savedChatGPTAccounts(env)) {
+          if (other.name !== name && other.record?.client_id === clientId) throw new VerifyError('AUTH_REJECTED', `This ChatGPT account is already saved as '${other.name}'. Use it with npx @revyl/verify chatgpt use ${other.name}, or sign in again and pick another account in the browser.`);
+        }
+        if (!(await readChatGPTAuth(env, name))) await saveChatGPTAuth({ issuer: CHATGPT_ISSUER, client_id: clientId }, env, name);
       });
     }
     const signingKeys = await fetchSigningKeys(env);
-    const tokens = await tokenRequest({ grant_type: 'authorization_code', client_id: clientId, code: result.code, code_verifier: verifier, redirect_uri: redirectUri, resource: CHATGPT_API_ROOT }, env);
+    const tokens = await tokenRequest({ grant_type: 'authorization_code', client_id: clientId, code: result.code, code_verifier: verifier, redirect_uri: redirectUri, resource: CHATGPT_API_ROOT }, env).catch((error: unknown) => {
+      if (error instanceof TokenEndpointError) throw new VerifyError('AUTH_REJECTED', `${error.message}, so Verify did not finish the sign-in. Run ${signInCommand(name)} again.`);
+      throw error;
+    });
     if (!tokens.id_token) throw new VerifyError('AUTH_REJECTED', 'ChatGPT returned no ID token, so Verify could not confirm the account. Run the sign-in again.');
-    const claims = verifyIdToken(tokens.id_token, clientId, nonce, signingKeys, env);
+    const claims = verifyIdToken(tokens.id_token, clientId, nonce, signingKeys, env, name);
     return await withRefreshLock(env, async () => {
-      const current = await readChatGPTAuth(env);
-      if (current?.subject && current.subject !== claims.sub) {
-        throw new VerifyError('AUTH_REJECTED', 'You signed in to a different ChatGPT account than the one registered on this computer, so Verify kept the existing sign-in. To switch accounts, run npx @revyl/verify chatgpt logout --forget first.');
+      const current = await readChatGPTAuth(env, name);
+      if (current?.subject && (current.subject !== claims.sub || current.client_id !== clientId)) {
+        throw new VerifyError('AUTH_REJECTED', `You signed in to a different ChatGPT account than the one saved as '${name}', so Verify kept that sign-in. To add this account as well, save it under another name: npx @revyl/verify chatgpt login --account <name>.`);
       }
       const record: ChatGPTAuthRecord = {
         issuer: CHATGPT_ISSUER,
@@ -199,11 +315,13 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
         id_token: tokens.id_token,
         ...(current?.plan_notice_shown ? { plan_notice_shown: true } : {}),
       };
-      await saveChatGPTAuth(record, env);
+      await saveChatGPTAuth(record, env, name);
+      const active = await activeAccountName(env).catch(() => undefined);
+      if (planUsageEnabled(record) || !active || !(await savedAccountNames(env)).includes(active)) await saveActiveAccount(name, env);
       return record;
     });
   } catch (error) {
-    if (signal.aborted && !(error instanceof VerifyError)) throw new VerifyError('MODEL_KEY_MISSING', `ChatGPT sign-in was cancelled or timed out. Run ${signInCommand} again.`);
+    if (signal.aborted && !(error instanceof VerifyError)) throw new VerifyError('MODEL_KEY_MISSING', `ChatGPT sign-in was cancelled or timed out. Run ${signInCommand(name)} again.`);
     throw error;
   } finally {
     process.removeListener('SIGINT', cancel);
@@ -211,6 +329,21 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
     server.closeAllConnections();
     server.close();
   }
+}
+
+/**
+ * A one-use loopback link that redirects to the authorization URL. The ID token hint in that URL then never appears in the
+ * browser command's arguments, which other users of the computer can read, and can't exceed Windows' limit on a launched URL.
+ */
+function redirectOnce(server: Server, port: number, location: string): string {
+  const path = `/start/${randomBytes(32).toString('base64url')}`;
+  let used = false;
+  server.prependListener('request', (request, response) => {
+    if (used || request.method !== 'GET' || request.url !== path) return;
+    used = true;
+    response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).end();
+  });
+  return `http://127.0.0.1:${port}${path}`;
 }
 
 async function listenOnLoopback(server: Server): Promise<number> {
@@ -233,11 +366,12 @@ async function listenOnLoopback(server: Server): Promise<number> {
 
 const PAGE = (message: string) => `<!doctype html><meta charset="utf-8"><title>Revyl Verify</title><body style="font-family:system-ui;margin:4rem"><p>${message}</p></body>`;
 
-function waitForCallback(server: Server, state: string, signal: AbortSignal): Promise<{ code: string; clientId?: string; scope?: string }> {
+function waitForCallback(server: Server, state: string, signal: AbortSignal, name: string): Promise<{ code: string; clientId?: string; scope?: string }> {
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(new VerifyError('MODEL_KEY_MISSING', `ChatGPT sign-in was cancelled or timed out. Run ${signInCommand} again.`));
+    const onAbort = () => reject(new VerifyError('MODEL_KEY_MISSING', `ChatGPT sign-in was cancelled or timed out. Run ${signInCommand(name)} again.`));
     signal.addEventListener('abort', onAbort, { once: true });
     server.on('request', (request, response) => {
+      if (response.writableEnded) return;
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');
       if (request.method !== 'GET' || url.pathname !== CALLBACK_PATH) {
         response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
@@ -263,13 +397,13 @@ function waitForCallback(server: Server, state: string, signal: AbortSignal): Pr
         const declined = error === 'access_denied';
         finish(200, declined ? 'Sign-in cancelled. You can close this tab.' : 'Sign-in failed. Return to your terminal.', () => reject(new VerifyError(
           declined ? 'MODEL_KEY_MISSING' : 'AUTH_REJECTED',
-          declined ? `ChatGPT sign-in was declined. Run ${signInCommand} to try again.` : `ChatGPT sign-in failed (${error.replace(/[^a-z_]/gi, '').slice(0, 60)}). Run ${signInCommand} again.`,
+          declined ? `ChatGPT sign-in was declined. Run ${signInCommand(name)} to try again.` : `ChatGPT sign-in failed (${error.replace(/[^a-z_]/gi, '').slice(0, 60)}). Run ${signInCommand(name)} again.`,
         )));
         return;
       }
       const code = url.searchParams.get('code');
       if (!code) {
-        finish(400, 'Sign-in failed. Return to your terminal.', () => reject(new VerifyError('AUTH_REJECTED', `ChatGPT returned no authorization code. Run ${signInCommand} again.`)));
+        finish(400, 'Sign-in failed. Return to your terminal.', () => reject(new VerifyError('AUTH_REJECTED', `ChatGPT returned no authorization code. Run ${signInCommand(name)} again.`)));
         return;
       }
       const clientId = url.searchParams.get('client_id') ?? undefined;
@@ -354,8 +488,8 @@ async function fetchSigningKeys(env: ChatGPTAuthEnvironment): Promise<SigningKey
   }
 }
 
-function verifyIdToken(idToken: string, clientId: string, nonce: string | undefined, keys: SigningKey[], env: ChatGPTAuthEnvironment): IdTokenClaims {
-  const invalid = (why: string) => new VerifyError('AUTH_REJECTED', `ChatGPT's ID token failed validation (${why}), so Verify did not save the sign-in. Run ${signInCommand} again.`);
+function verifyIdToken(idToken: string, clientId: string, nonce: string | undefined, keys: SigningKey[], env: ChatGPTAuthEnvironment, name: string): IdTokenClaims {
+  const invalid = (why: string) => new VerifyError('AUTH_REJECTED', `ChatGPT's ID token failed validation (${why}), so Verify did not save the sign-in. Run ${signInCommand(name)} again.`);
   const parts = idToken.split('.');
   if (parts.length !== 3) throw invalid('malformed');
   const [encodedHeader, encodedPayload, encodedSignature] = parts as [string, string, string];
@@ -388,50 +522,56 @@ function verifyIdToken(idToken: string, clientId: string, nonce: string | undefi
  * Returns a usable access token for ChatGPT plan inference, refreshing it near expiry.
  * Refreshes are serialized across processes with a lock file, since each refresh rotates the refresh token.
  */
-export async function chatgptAccessToken(env: ChatGPTAuthEnvironment = {}, options: { forceRefresh?: boolean } = {}): Promise<{ token: string; record: ChatGPTAuthRecord }> {
+export async function chatgptAccessToken(env: ChatGPTAuthEnvironment = {}, options: { account?: ChatGPTAccount; forceRefresh?: boolean } = {}): Promise<{ token: string; record: ChatGPTAuthRecord }> {
+  const account = options.account ?? await activeChatGPTAccount(env);
+  const { name } = account;
   const now = () => env.now?.() ?? Date.now();
   const fresh = (record: ChatGPTAuthRecord | undefined, rejected?: string) =>
     record?.access_token && record.access_token !== rejected && record.expires_at && Date.parse(record.expires_at) - REFRESH_MARGIN_MS > now();
-  const initial = usableRecord(await readChatGPTAuth(env));
+  const initial = usableRecord(await readChatGPTAuth(env, name), account);
   if (!options.forceRefresh && fresh(initial)) return { token: initial.access_token!, record: initial };
   const rejected = options.forceRefresh ? initial.access_token : undefined;
   return withRefreshLock(env, async () => {
-    const current = usableRecord(await readChatGPTAuth(env));
+    const current = usableRecord(await readChatGPTAuth(env, name), account);
     if (fresh(current, rejected)) return { token: current.access_token!, record: current };
-    if (!current.refresh_token) throw signInAgain('has no refresh token');
+    if (!current.refresh_token) throw signInAgain(name, 'has no refresh token');
     const signingKeys = await fetchSigningKeys(env);
     let tokens: TokenResponse;
     try {
       tokens = await tokenRequest({ grant_type: 'refresh_token', client_id: current.client_id, refresh_token: current.refresh_token, resource: CHATGPT_API_ROOT }, env);
     } catch (error) {
       if (error instanceof TokenEndpointError && (UNUSABLE_REFRESH_CODES.has(error.code ?? '') || error.status === 401)) {
-        await saveChatGPTAuth(withoutTokens(current), env);
-        throw signInAgain(`was revoked or expired (${error.code ?? `HTTP ${error.status}`})`);
+        const { access_token: _access, refresh_token: _refresh, expires_at: _expires, token_type: _type, ...kept } = current;
+        await saveChatGPTAuth(kept, env, name);
+        throw signInAgain(name, `was revoked or expired (${error.code ?? `HTTP ${error.status}`})`);
       }
-      if (error instanceof TokenEndpointError) throw new VerifyError('MODEL_ERROR', `${error.message}. Your ChatGPT sign-in is kept; try again later${error.code === 'invalid_client' ? `, or run npx @revyl/verify chatgpt logout --forget and ${signInCommand}` : ''}.`);
+      if (error instanceof TokenEndpointError) throw new VerifyError('MODEL_ERROR', `${error.message}. Your ChatGPT sign-in is kept; try again later${error.code === 'invalid_client' ? `, or run ${forgetCommand(name)} and ${signInCommand(name)}` : ''}.`);
       throw error;
     }
     if (tokens.id_token) {
-      const claims = verifyIdToken(tokens.id_token, current.client_id, undefined, signingKeys, env);
-      if (current.subject && claims.sub !== current.subject) throw new VerifyError('AUTH_REJECTED', `ChatGPT refreshed the sign-in for a different account, so Verify did not use it. Run ${signInCommand} again.`);
+      const claims = verifyIdToken(tokens.id_token, current.client_id, undefined, signingKeys, env, name);
+      if (current.subject && claims.sub !== current.subject) throw new VerifyError('AUTH_REJECTED', `ChatGPT refreshed the sign-in for a different account, so Verify did not use it. Run ${signInCommand(name)} again.`);
     }
     const record: ChatGPTAuthRecord = { ...current, ...tokenFields(tokens, env, current.scopes), ...(tokens.id_token ? { id_token: tokens.id_token } : {}) };
-    await saveChatGPTAuth(record, env);
-    return { token: record.access_token!, record: usableRecord(record) };
+    await saveChatGPTAuth(record, env, name);
+    return { token: record.access_token!, record: usableRecord(record, account) };
   });
 }
 
-function usableRecord(record: ChatGPTAuthRecord | undefined): ChatGPTAuthRecord {
-  if (!record) throw new VerifyError('MODEL_KEY_MISSING', `ChatGPT plan models need a ChatGPT sign-in on this computer. Run ${signInCommand} in a terminal.`);
-  if (!record.access_token && !record.refresh_token) throw signInAgain('is signed out');
+function usableRecord(record: ChatGPTAuthRecord | undefined, account: ChatGPTAccount): ChatGPTAuthRecord {
+  const { name } = account;
+  if (record?.client_id !== account.clientId) throw signInAgain(name, 'was removed from this computer, or replaced, while it was in use');
+  if (!record.access_token && !record.refresh_token) throw signInAgain(name, 'is signed out');
   if (!record.scopes?.includes(CHATGPT_PLAN_SCOPE)) {
-    throw new VerifyError('MODEL_KEY_MISSING', `Your ChatGPT sign-in doesn't allow using your ChatGPT plan (the ${CHATGPT_PLAN_SCOPE} permission wasn't granted). Run ${signInCommand} --consent and allow plan usage, or use a model with an API key.`);
+    throw new VerifyError('MODEL_KEY_MISSING', `Your ChatGPT sign-in${named(name)} doesn't allow using your ChatGPT plan (the ${CHATGPT_PLAN_SCOPE} permission wasn't granted). Run ${signInCommand(name)} --consent and allow plan usage, or use a model with an API key.`);
   }
   return record;
 }
 
-function signInAgain(why: string): VerifyError {
-  return new VerifyError('MODEL_KEY_MISSING', `Your ChatGPT sign-in ${why}. Run ${signInCommand} again.`);
+const named = (name: string) => (name === DEFAULT_ACCOUNT ? '' : ` '${name}'`);
+
+function signInAgain(name: string, why: string): VerifyError {
+  return new VerifyError('MODEL_KEY_MISSING', `Your ChatGPT sign-in${named(name)} ${why}. Run ${signInCommand(name)} again.`);
 }
 
 function withoutTokens(record: ChatGPTAuthRecord): ChatGPTAuthRecord {
@@ -490,20 +630,19 @@ async function reclaimStaleLock(path: string, staleHolder: string): Promise<void
 
 export type SignOutOutcome = 'revoked' | 'unconfirmed' | 'not-signed-in';
 
-/** Revokes the refresh token at OpenAI, then clears the tokens locally. forget also removes the client registration. */
-export async function signOutOfChatGPT(options: { forget?: boolean; env?: ChatGPTAuthEnvironment } = {}): Promise<SignOutOutcome> {
-  const env = options.env ?? {};
-  let record: ChatGPTAuthRecord | undefined;
+/** Revokes the refresh token at OpenAI, then clears one account's tokens locally. forget also removes its registration. The active account never changes. */
+export async function signOutOfChatGPT(options: { account: string; forget?: boolean; env?: ChatGPTAuthEnvironment }): Promise<SignOutOutcome> {
+  const { account: name, env = {} } = options;
   try {
-    record = await readChatGPTAuth(env);
+    if (!(await readChatGPTAuth(env, name))) return 'not-signed-in';
   } catch (error) {
     if (!options.forget) throw error;
-    await rm(chatgptAuthPath(env.home), { force: true });
+    await rm(chatgptAuthPath(name, env.home), { force: true });
     return 'unconfirmed';
   }
-  if (!record) return 'not-signed-in';
   return withRefreshLock(env, async () => {
-    const current = (await readChatGPTAuth(env)) ?? record;
+    const current = await readChatGPTAuth(env, name);
+    if (!current) return 'not-signed-in';
     let outcome: SignOutOutcome = current.refresh_token ? 'unconfirmed' : 'not-signed-in';
     if (current.refresh_token) {
       const fetchImpl = env.fetch ?? fetch;
@@ -522,16 +661,16 @@ export async function signOutOfChatGPT(options: { forget?: boolean; env?: ChatGP
         } catch {}
       }
     }
-    if (options.forget) await rm(chatgptAuthPath(env.home), { force: true });
-    else await saveChatGPTAuth(withoutTokens(current), env);
+    if (options.forget) await rm(chatgptAuthPath(name, env.home), { force: true });
+    else await saveChatGPTAuth(withoutTokens(current), env, name);
     return outcome;
   });
 }
 
-export async function markPlanNoticeShown(env: ChatGPTAuthEnvironment = {}): Promise<void> {
+export async function markPlanNoticeShown(env: ChatGPTAuthEnvironment, name: string): Promise<void> {
   await withRefreshLock(env, async () => {
-    const record = await readChatGPTAuth(env);
-    if (record && !record.plan_notice_shown) await saveChatGPTAuth({ ...record, plan_notice_shown: true }, env);
+    const record = await readChatGPTAuth(env, name);
+    if (record && !record.plan_notice_shown) await saveChatGPTAuth({ ...record, plan_notice_shown: true }, env, name);
   });
 }
 

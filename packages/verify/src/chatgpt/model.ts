@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { VerifyError, errorMessage } from '../errors.js';
 import type { ModelAdapter, ModelReply, ModelToolCall } from '../agent/model.js';
-import { CHATGPT_API_ROOT, MANAGE_USAGE_URL, assertChatGPTAllowedHere, chatgptAccessToken, markPlanNoticeShown, type ChatGPTAuthEnvironment } from './auth.js';
+import { CHATGPT_API_ROOT, MANAGE_USAGE_URL, activeChatGPTAccount, assertChatGPTAllowedHere, chatgptAccessToken, markPlanNoticeShown, type ChatGPTAccount, type ChatGPTAuthEnvironment } from './auth.js';
 
 export interface ChatGPTOptions {
   /** A model slug from your ChatGPT account's model list, such as 'gpt-6.2-sol'. npx @revyl/verify chatgpt status lists them. */
@@ -51,7 +51,8 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
 
 /**
  * A model on your ChatGPT plan through OpenAI's Responses API, after npx @revyl/verify chatgpt login.
- * Tokens go only to auth.openai.com and api.openai.com, never to Revyl.
+ * It runs on the account that is active when it is first used and stays on that one. Tokens go only to auth.openai.com and
+ * api.openai.com, never to Revyl.
  */
 export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {}): ModelAdapter {
   assertChatGPTAllowedHere();
@@ -61,15 +62,20 @@ export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {
   if (!Number.isInteger(retries) || retries < 0 || retries > 5) throw new VerifyError('INVALID_ARGUMENT', 'maxRetries must be an integer from 0 to 5.');
   if (options.reasoningEffort !== undefined && !['minimal', 'low', 'medium', 'high'].includes(options.reasoningEffort)) throw new VerifyError('INVALID_ARGUMENT', "chatgpt() reasoningEffort must be 'minimal', 'low', 'medium' or 'high'.");
   const name = `chatgpt/${model}`;
+  let resolved: Promise<ChatGPTAccount> | undefined;
+  const account = () => (resolved ??= activeChatGPTAccount(env).catch((error: unknown) => {
+    resolved = undefined;
+    throw error;
+  }));
   let modelChecked: Promise<void> | undefined;
-  const checkListed = () => (modelChecked ??= checkModel(model, env).catch((error: unknown) => {
+  const checkListed = () => (modelChecked ??= account().then((pinned) => checkModel(model, env, pinned)).catch((error: unknown) => {
     modelChecked = undefined;
     throw error;
   }));
   const adapter: ModelAdapter = {
     name,
     async complete(turn, signal) {
-      await showPlanNotice(env);
+      await showPlanNotice(env, await account());
       await untilAborted(checkListed(), signal);
       const body = {
         model,
@@ -94,21 +100,22 @@ export function chatgpt(options: ChatGPTOptions, env: ChatGPTAuthEnvironment = {
         store: false,
         stream: true,
       };
-      return send(name, body, retries, env, signal);
+      return send(name, body, retries, env, await account(), signal);
     },
   };
   chatgptAdapters.set(adapter, async () => {
-    await chatgptAccessToken(env);
+    await chatgptAccessToken(env, { account: await account() });
     await checkListed();
   });
   return adapter;
 }
 
-/** The models the signed-in ChatGPT account may use, in the server's order, from GET /v1/models. */
-export async function listChatGPTModels(env: ChatGPTAuthEnvironment = {}): Promise<ChatGPTModel[]> {
+/** The models a saved ChatGPT account, by default the active one, may use, in the server's order, from GET /v1/models. */
+export async function listChatGPTModels(env: ChatGPTAuthEnvironment = {}, account?: ChatGPTAccount): Promise<ChatGPTModel[]> {
   const fetchImpl = env.fetch ?? fetch;
+  const pinned = account ?? await activeChatGPTAccount(env);
   for (let refreshed = false; ; refreshed = true) {
-    const { token } = await chatgptAccessToken(env, { forceRefresh: refreshed });
+    const { token } = await chatgptAccessToken(env, { account: pinned, forceRefresh: refreshed });
     let response: Response;
     let text: string;
     try {
@@ -130,36 +137,36 @@ export async function listChatGPTModels(env: ChatGPTAuthEnvironment = {}): Promi
   }
 }
 
-async function checkModel(model: string, env: ChatGPTAuthEnvironment): Promise<void> {
-  const models = await listChatGPTModels(env);
+async function checkModel(model: string, env: ChatGPTAuthEnvironment, account: ChatGPTAccount): Promise<void> {
+  const models = await listChatGPTModels(env, account);
   if (models.some((entry) => entry.slug === model)) return;
   const available = models.slice(0, 12).map((entry) => `chatgpt/${entry.slug}`).join(', ');
   throw new VerifyError('INVALID_ARGUMENT', `'${model}' is not in your ChatGPT account's model list${available ? `. Pick one of ${available}` : ''}. npx @revyl/verify chatgpt status lists them.`);
 }
 
-async function showPlanNotice(env: ChatGPTAuthEnvironment): Promise<void> {
+async function showPlanNotice(env: ChatGPTAuthEnvironment, account: ChatGPTAccount): Promise<void> {
   if (noticeShownThisProcess) return;
   noticeShownThisProcess = true;
-  const { record } = await chatgptAccessToken(env);
+  const { record } = await chatgptAccessToken(env, { account });
   if (record.plan_notice_shown) return;
   process.stderr.write(planNotice());
-  await markPlanNoticeShown(env);
+  await markPlanNoticeShown(env, account.name);
 }
 
 export function planNotice(): string {
   return [
     "You're using your ChatGPT plan.",
-    'Steps on chatgpt/ models count toward your ChatGPT plan usage, not Revyl credits; Revyl still bills device time.',
+    "Model calls on chatgpt/ models count toward your ChatGPT plan, and Revyl doesn't charge for them. Revyl's own usage is separate: device time and, by default, finding elements on the screen.",
     `Manage usage: ${MANAGE_USAGE_URL}`,
     '',
   ].join('\n');
 }
 
-async function send(name: string, body: unknown, retries: number, env: ChatGPTAuthEnvironment, signal: AbortSignal): Promise<ModelReply> {
+async function send(name: string, body: unknown, retries: number, env: ChatGPTAuthEnvironment, account: ChatGPTAccount, signal: AbortSignal): Promise<ModelReply> {
   const fetchImpl = env.fetch ?? fetch;
   let refreshed = false;
   for (let attempt = 0; ; attempt += 1) {
-    const { token } = await chatgptAccessToken(env, { forceRefresh: refreshed });
+    const { token } = await chatgptAccessToken(env, { account, forceRefresh: refreshed });
     let response: Response;
     try {
       response = await fetchImpl(`${CHATGPT_API_ROOT}/responses`, {
