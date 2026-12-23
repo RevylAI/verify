@@ -41,7 +41,6 @@ export interface ChatGPTAuthRecord {
   client_id: string;
   subject?: string;
   email?: string;
-  id_token?: string;
   access_token?: string;
   refresh_token?: string;
   token_type?: string;
@@ -126,7 +125,7 @@ export async function readChatGPTAuth(env: ChatGPTAuthEnvironment = {}, name: st
     throw new VerifyError('MODEL_KEY_MISSING', `${path} is not valid JSON. Run ${forgetCommand(name)}, then ${signInCommand(name)}.`);
   }
   const record = parsed as Partial<ChatGPTAuthRecord> | null;
-  const optionalStrings = ['subject', 'email', 'id_token', 'access_token', 'refresh_token', 'token_type', 'expires_at', 'saved_at'] as const;
+  const optionalStrings = ['subject', 'email', 'access_token', 'refresh_token', 'token_type', 'expires_at', 'saved_at'] as const;
   if (
     !record || typeof record !== 'object' || Array.isArray(record)
     || record.issuer !== CHATGPT_ISSUER || typeof record.client_id !== 'string' || !record.client_id || record.client_id === 'dynamic_agent_client'
@@ -135,7 +134,8 @@ export async function readChatGPTAuth(env: ChatGPTAuthEnvironment = {}, name: st
   ) {
     throw new VerifyError('MODEL_KEY_MISSING', `${path} is not a ChatGPT sign-in Verify wrote. Run ${forgetCommand(name)}, then ${signInCommand(name)}.`);
   }
-  return record as ChatGPTAuthRecord;
+  const { id_token: _unused, ...kept } = record as ChatGPTAuthRecord & { id_token?: unknown };
+  return kept;
 }
 
 async function saveChatGPTAuth(record: ChatGPTAuthRecord, env: ChatGPTAuthEnvironment, name: string): Promise<void> {
@@ -232,13 +232,16 @@ export interface SignInOptions {
   account: string;
   /** Asks ChatGPT to show the consent screen again, to grant plan usage after declining it. */
   consent?: boolean;
-  /** Where the sign-in link and progress go. The link never carries the account's ID token or email. */
+  /** Where the sign-in link and progress go. */
   print: (line: string) => void;
   openBrowser: (url: string) => void;
   env?: ChatGPTAuthEnvironment;
 }
 
-/** Runs the loopback OAuth flow with PKCE, registering a client for a new account, saves the verified account and tokens, and makes it active. */
+/**
+ * Runs the loopback OAuth flow with PKCE, registering a client for a new account, saves the verified account and tokens, and makes it active.
+ * The sign-in link carries no id_token_hint or login_hint: other users of the computer can read it in the browser command's arguments.
+ */
 export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPTAuthRecord> {
   const env = options.env ?? {};
   const name = checkAccountName(options.account);
@@ -273,12 +276,10 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
       ...(options.consent ? { prompt: 'consent' } : {}),
     };
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-    const link = url.href;
-    if (existing?.email) url.searchParams.set('login_hint', existing.email);
-    if (existing?.id_token) url.searchParams.set('id_token_hint', existing.id_token);
     const callback = waitForCallback(server, state, signal, name);
-    options.print(`Continue with ChatGPT in your browser. If it didn't open, open this link:\n${link}\nWaiting for you to sign in (Ctrl+C to cancel)...`);
-    options.openBrowser(url.href === link ? link : redirectOnce(server, port, url.href));
+    const saved = existing?.subject ? ` and pick the account saved as '${name}'${existing.email ? ` (${maskedEmail(existing.email)})` : ''}` : '';
+    options.print(`Continue with ChatGPT in your browser${saved}. If it didn't open, open this link:\n${url.href}\nWaiting for you to sign in (Ctrl+C to cancel)...`);
+    options.openBrowser(url.href);
     const result = await callback;
     let clientId: string;
     if (existing) {
@@ -312,7 +313,6 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
         subject: claims.sub,
         ...(typeof claims.email === 'string' ? { email: claims.email } : {}),
         ...tokenFields(tokens, env, result.scope ? result.scope.split(' ').sort() : undefined),
-        id_token: tokens.id_token,
         ...(current?.plan_notice_shown ? { plan_notice_shown: true } : {}),
       };
       await saveChatGPTAuth(record, env, name);
@@ -329,21 +329,6 @@ export async function signInWithChatGPT(options: SignInOptions): Promise<ChatGPT
     server.closeAllConnections();
     server.close();
   }
-}
-
-/**
- * A one-use loopback link that redirects to the authorization URL. The ID token hint in that URL then never appears in the
- * browser command's arguments, which other users of the computer can read, and can't exceed Windows' limit on a launched URL.
- */
-function redirectOnce(server: Server, port: number, location: string): string {
-  const path = `/start/${randomBytes(32).toString('base64url')}`;
-  let used = false;
-  server.prependListener('request', (request, response) => {
-    if (used || request.method !== 'GET' || request.url !== path) return;
-    used = true;
-    response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).end();
-  });
-  return `http://127.0.0.1:${port}${path}`;
 }
 
 async function listenOnLoopback(server: Server): Promise<number> {
@@ -371,7 +356,6 @@ function waitForCallback(server: Server, state: string, signal: AbortSignal, nam
     const onAbort = () => reject(new VerifyError('MODEL_KEY_MISSING', `ChatGPT sign-in was cancelled or timed out. Run ${signInCommand(name)} again.`));
     signal.addEventListener('abort', onAbort, { once: true });
     server.on('request', (request, response) => {
-      if (response.writableEnded) return;
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');
       if (request.method !== 'GET' || url.pathname !== CALLBACK_PATH) {
         response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
@@ -541,8 +525,7 @@ export async function chatgptAccessToken(env: ChatGPTAuthEnvironment = {}, optio
       tokens = await tokenRequest({ grant_type: 'refresh_token', client_id: current.client_id, refresh_token: current.refresh_token, resource: CHATGPT_API_ROOT }, env);
     } catch (error) {
       if (error instanceof TokenEndpointError && (UNUSABLE_REFRESH_CODES.has(error.code ?? '') || error.status === 401)) {
-        const { access_token: _access, refresh_token: _refresh, expires_at: _expires, token_type: _type, ...kept } = current;
-        await saveChatGPTAuth(kept, env, name);
+        await saveChatGPTAuth(withoutTokens(current), env, name);
         throw signInAgain(name, `was revoked or expired (${error.code ?? `HTTP ${error.status}`})`);
       }
       if (error instanceof TokenEndpointError) throw new VerifyError('MODEL_ERROR', `${error.message}. Your ChatGPT sign-in is kept; try again later${error.code === 'invalid_client' ? `, or run ${forgetCommand(name)} and ${signInCommand(name)}` : ''}.`);
@@ -552,7 +535,7 @@ export async function chatgptAccessToken(env: ChatGPTAuthEnvironment = {}, optio
       const claims = verifyIdToken(tokens.id_token, current.client_id, undefined, signingKeys, env, name);
       if (current.subject && claims.sub !== current.subject) throw new VerifyError('AUTH_REJECTED', `ChatGPT refreshed the sign-in for a different account, so Verify did not use it. Run ${signInCommand(name)} again.`);
     }
-    const record: ChatGPTAuthRecord = { ...current, ...tokenFields(tokens, env, current.scopes), ...(tokens.id_token ? { id_token: tokens.id_token } : {}) };
+    const record: ChatGPTAuthRecord = { ...current, ...tokenFields(tokens, env, current.scopes) };
     await saveChatGPTAuth(record, env, name);
     return { token: record.access_token!, record: usableRecord(record, account) };
   });
@@ -575,7 +558,7 @@ function signInAgain(name: string, why: string): VerifyError {
 }
 
 function withoutTokens(record: ChatGPTAuthRecord): ChatGPTAuthRecord {
-  const { access_token: _access, refresh_token: _refresh, id_token: _id, expires_at: _expires, token_type: _type, ...kept } = record;
+  const { access_token: _access, refresh_token: _refresh, expires_at: _expires, token_type: _type, ...kept } = record;
   return kept;
 }
 

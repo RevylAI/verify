@@ -49,8 +49,9 @@ always on GitHub-hosted runners. Manage usage: ${MANAGE_USAGE_URL}
 
 const PRIVACY_NOTICE = `Before you sign in with ChatGPT, what goes where:
 
-  This computer  Your ChatGPT name, email, profile picture link, account ID and sign-in tokens are saved
-                 in ~/.revyl, readable only by you. Revyl never receives them.
+  This computer  Receives your ChatGPT name, email, profile picture link and account ID, and saves the
+                 email, account ID and sign-in tokens in ~/.revyl, readable only by you. Revyl never
+                 receives any of them.
   OpenAI         Gets your sign-in, and for each step on a chatgpt/ model the step's text, a short log of
                  its actions and screenshots of the browser or device, including any password or personal
                  data in the text or on the screen.

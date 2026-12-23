@@ -74,13 +74,13 @@ npx @revyl/verify chatgpt status                 # lists them; * marks the activ
 
 - The first account is `default`. A name is yours to choose, stays the same, and tells accounts apart even when they share an email. Each has its own registration with OpenAI and its own tokens.
 - `chatgpt/` models use the active account. A session opened with a `chatgpt/` model keeps the account it started with, so switching never moves it to another plan. A step with its own `chatgpt/` model uses the account active when the step starts.
-- Signing in again to a saved name must be the same ChatGPT account; otherwise Verify keeps the saved one and says so.
+- Signing in again to a saved name shows OpenAI's account picker. Pick the same ChatGPT account; otherwise Verify keeps the saved one and says so.
 - Signing out of the active account stops `chatgpt/` models. Verify never picks another account for you.
 - Accounts are for keeping your own work apart. OpenAI's [terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) don't allow rotating accounts to get around usage limits, or using someone else's plan.
 
 ## What goes where
 
-- **On your computer.** Your ChatGPT name, email, profile picture link and account ID, and your sign-in tokens, are saved in `~/.revyl/chatgpt-auth.json`, or `chatgpt-auth.<name>.json` for a named account, next to an opaque host id. The files are owner-only (`0600` in a `0700` directory); on Windows they get your profile folder's default permissions. The tokens go only to `auth.openai.com` and `api.openai.com`, and are replaced with `[redacted]` in errors.
+- **On your computer.** OpenAI sends Verify your ChatGPT name, email, profile picture link and account ID. Verify saves only the email, the account ID and your sign-in tokens, in `~/.revyl/chatgpt-auth.json`, or `chatgpt-auth.<name>.json` for a named account, next to an opaque host id. The files are owner-only (`0600` in a `0700` directory); on Windows they get your profile folder's default permissions. The tokens go only to `auth.openai.com` and `api.openai.com`, and are replaced with `[redacted]` in errors.
 - **To OpenAI.** Each turn sends the step's text, a short action log and one screenshot. A password or personal data in the step's text or on the screen goes with it, so use test accounts and test data. Verify sets `store: false`, so the response isn't saved for later retrieval; what else OpenAI keeps is up to its [privacy policy](https://openai.com/policies/privacy-policy/) and your ChatGPT settings.
 - **To Revyl.** What it gets for any [own-model](own-model.md#what-goes-where) step: the browser or device it hosts and records, the actions, the text typed there and the model's name, plus that the steps run on a ChatGPT plan (`chatgpt_plan`), for usage analytics. It never gets your tokens, your ChatGPT identity or the model's output. Revyl's [privacy policy](https://www.revyl.com/privacy) covers it.
 - **Stopping.** `chatgpt logout` revokes the session and removes the tokens. To disconnect Verify altogether, use ChatGPT settings → Security and login → Sign in with ChatGPT.
