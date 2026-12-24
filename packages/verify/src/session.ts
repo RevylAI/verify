@@ -1219,6 +1219,7 @@ export class DeviceSession implements Session {
 
   private async waitForProfile(deadline: number): Promise<void> {
     if (!this.id) throw profileNotReportedError(this.platform, this.viewerUrl);
+    const waitingSince = Date.now();
     for (;;) {
       this.readySignal?.throwIfAborted();
       const detail = await this.client.getDeviceSession(this.id, this.readySignal);
@@ -1227,7 +1228,7 @@ export class DeviceSession implements Session {
         throw new VerifyError('SESSION_START_FAILED', `The ${this.target} session ended before session profile ${this.options.profile?.name} finished (${detail.status}): ${sentence(withoutAppHost(detail.error_message ?? 'no reason given', this.appUrl))} See ${this.viewerUrl}`);
       }
       if (this.profileDone(profile, detail.status === 'running')) return;
-      await waitBeforeDeadline(deadline, `Session profile ${this.options.profile?.name} did not finish before the ${this.target} session's start timeout. See ${this.viewerUrl}`);
+      await waitBeforeDeadline(deadline, `Session profile ${this.options.profile?.name} did not finish before the ${this.target} session's start timeout. See ${this.viewerUrl}`, readyPauseMs(waitingSince));
     }
   }
 
@@ -1257,6 +1258,7 @@ export class DeviceSession implements Session {
   }
 
   private async waitForDeviceReady(deadline: number): Promise<void> {
+    let waitingSince = Date.now();
     for (;;) {
       this.readySignal?.throwIfAborted();
       const connection = await this.client.getWorkerConnection(this.workflowRunId, this.readySignal);
@@ -1270,14 +1272,15 @@ export class DeviceSession implements Session {
           `The ${this.target} device did not start (${connection.status}): ${sentence(reason)}${this.id ? ` See ${this.viewerUrl}` : ''}`,
         );
       }
-      await waitBeforeDeadline(deadline, `The ${this.target} device was not assigned in time.`);
+      await waitBeforeDeadline(deadline, `The ${this.target} device was not assigned in time.`, readyPauseMs(waitingSince));
     }
     const connectDeadline = Math.min(deadline, Date.now() + DEVICE_CONNECT_TIMEOUT_MS);
+    waitingSince = Date.now();
     for (;;) {
       const response = await this.client.worker(this.workflowRunId, 'health', { method: 'GET', retry: true, signal: this.readySignal });
       if (response.status === 200 && parseJson<WorkerHealth>(response, 'health').device_connected) return;
       if (response.status !== 200 && response.status !== 503) throw this.workerError('GET', 'health', response);
-      await waitBeforeDeadline(connectDeadline, `The ${this.target} device did not connect in time.`);
+      await waitBeforeDeadline(connectDeadline, `The ${this.target} device did not connect in time.`, response.status === 200 ? readyPauseMs(waitingSince) : POLL_INTERVAL_MS);
     }
   }
 }
@@ -1352,10 +1355,19 @@ async function resolveWebBuildId(
   return latest.id;
 }
 
-async function waitBeforeDeadline(deadline: number, timeoutMessage: string): Promise<void> {
+async function waitBeforeDeadline(deadline: number, timeoutMessage: string, pauseMs = POLL_INTERVAL_MS): Promise<void> {
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw new VerifyError('TIMEOUT', timeoutMessage);
-  await delay(Math.min(POLL_INTERVAL_MS, remaining));
+  await delay(Math.min(pauseMs, remaining));
+}
+
+/** How long to wait before reading a starting device again: short while a warm device comes up, then longer, so a slow or queued start isn't read often. */
+function readyPauseMs(waitingSince: number): number {
+  const waited = Date.now() - waitingSince;
+  if (waited < 5_000) return 100;
+  if (waited < 30_000) return 250;
+  if (waited < 60_000) return 500;
+  return POLL_INTERVAL_MS;
 }
 
 function webSessionLabel(targetName: string): string {
