@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import type { BuildGitMetadata } from './api/types.js';
 import { findRevylConfigFile, isBuildBranchName, isMapping } from './config.js';
 
 /** The branch the target names or Verify detects, not necessarily the branch whose build runs. */
@@ -12,7 +13,7 @@ export interface SessionBranch {
 export interface SessionGit {
   branch?: SessionBranch;
   repositoryDefaultBranch?: string;
-  commitSha?: string;
+  buildGitMetadata?: BuildGitMetadata;
 }
 
 const GIT_TIMEOUT_MS = 5_000;
@@ -46,8 +47,7 @@ export async function readSessionGit(directory: string, namedBranch: string | un
     if (detected?.name) session.branch = { name: detected.name, detected: true };
   }
   if (!needIdentity) return session;
-  // Why: packages/verify/docs/web.md#what-it-opens: URL builds reject SHA-256 commit IDs.
-  if (checkout?.head.length === 40) session.commitSha = checkout.head;
+  if (checkout?.head) session.buildGitMetadata = { commit: checkout.head, remote: checkout.remote || undefined };
   if (isBuildBranchName(ci.repositoryDefaultBranch)) {
     session.repositoryDefaultBranch = ci.repositoryDefaultBranch;
   } else if (checkout) {
@@ -63,6 +63,7 @@ interface Checkout {
   branch: string;
   head: string;
   repository: string;
+  remote: string;
   parents: string[];
 }
 
@@ -95,7 +96,7 @@ function runGit(dir: string, deadline: number, args: string[]): Promise<{ ok: bo
 async function readCheckout(git: (...args: string[]) => Promise<{ ok: boolean; stdout: Buffer }>, needIdentity: boolean): Promise<Checkout | undefined> {
   const inside = await git('rev-parse', '--is-inside-work-tree');
   if (!inside.ok || inside.stdout.toString('utf8').trim() !== 'true') return undefined;
-  const checkout: Checkout = { branch: '', head: '', repository: '', parents: [] };
+  const checkout: Checkout = { branch: '', head: '', repository: '', remote: '', parents: [] };
   const ref = await git('symbolic-ref', '--quiet', 'HEAD');
   const heads = Buffer.from('refs/heads/');
   if (ref.ok && ref.stdout.subarray(0, heads.length).equals(heads)) {
@@ -112,7 +113,11 @@ async function readCheckout(git: (...args: string[]) => Promise<{ ok: boolean; s
   const commit = head.stdout.toString('utf8').trim();
   if (head.ok && isFullCommitSha(commit)) checkout.head = commit.toLowerCase();
   const origin = await git('remote', 'get-url', 'origin');
-  if (origin.ok) checkout.repository = normalizeRepository(origin.stdout.toString('utf8'));
+  if (origin.ok) {
+    const remote = origin.stdout.toString('utf8').trim();
+    checkout.repository = normalizeRepository(remote);
+    checkout.remote = remote.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/, '$1').split(/[?#]/, 1)[0] ?? '';
+  }
   if (checkout.head && env('GITHUB_ACTIONS') === 'true' && env('GITHUB_REF').startsWith('refs/pull/')) {
     for (const line of (await git('cat-file', '-p', checkout.head)).stdout.toString('utf8').split('\n')) {
       if (line === '') break;
