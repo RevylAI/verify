@@ -14,6 +14,7 @@ Mac computers are available to organizations on a current paid Revyl plan. See c
 - [Computers](computers.md#availability-and-errors): Mac availability, commands and files, the screen (clicks, typing and keys), validation() and extract() on a Mac opened with inference, app sessions inside a Mac (iOS by bundleId, such as com.apple.Preferences, or appId and buildId; device model and OS version; launchApp), the workspace path ($HOME is the workspace; file calls take workspace-relative paths), persistent computers, expiry, capacity errors, recording metadata, and confirmed release
 - [Verify working end to end](end-to-end.md): live verification scope, observed outcomes, and limits of the evidence
 - [CI and test runners](ci.md): GitHub Actions, node:test, Vitest, Jest, Playwright Test
+- [Use your ChatGPT plan](chatgpt.md): npx @revyl/verify chatgpt login|use|logout|status, then model: 'chatgpt/<model>'; several saved accounts, one active; tokens stay on this computer; what OpenAI and Revyl each get and charge; CHATGPT_USAGE_LIMIT; refused in CI
 - [Use your own model](own-model.md): run instructions and validations on Claude, GPT, Gemini, a local model or any OpenAI-compatible endpoint; extract() is refused with your own model; providers, limits, privacy and troubleshooting
 - [Errors](errors.md): every error code and what to do about it
 - [For coding agents](agents.md): the workflow and rules for agents using Verify, and the coordinate rule for exact actions

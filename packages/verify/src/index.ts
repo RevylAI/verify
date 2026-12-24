@@ -15,4 +15,6 @@ export { localAgent } from './agent/loop.js';
 export type { Grounding, Key, KeyModifier, LocalAgent, LocalAgentOptions, Location, ModelRun, ModelTurn, Point, SwipeDirection, Target } from './agent/loop.js';
 export type { CustomModel, ModelOption } from './agent/providers.js';
 export { anthropic, openaiCompatible } from './agent/model.js';
+export { chatgpt } from './chatgpt/model.js';
+export type { ChatGPTOptions } from './chatgpt/model.js';
 export type { AnthropicOptions, JsonSchema, ModelAdapter, ModelReply, ModelRequest, ModelTool, ModelToolCall, ModelUsage, OpenAICompatibleOptions } from './agent/model.js';

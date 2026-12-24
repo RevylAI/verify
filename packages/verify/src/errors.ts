@@ -27,6 +27,7 @@ export type VerifyErrorCode =
   | 'ACCESS_DENIED'
   | 'MODEL_ERROR'
   | 'MODEL_KEY_MISSING'
+  | 'CHATGPT_USAGE_LIMIT'
   | 'SESSION_PROFILE_FAILED'
   | 'TIMEOUT';
 

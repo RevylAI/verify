@@ -75,6 +75,7 @@ The string is `'provider/model'`. Everything after the first slash is the provid
 | `cerebras/` | `CEREBRAS_API_KEY` | `https://api.cerebras.ai/v1` | Run live on iOS and Web with `qwen-3.8-27b` |
 | `xai/` | `XAI_API_KEY` | `https://api.x.ai/v1` | Request shape checked; not yet run live |
 | `ollama/` | none | `http://localhost:11434/v1` | Request shape checked; not yet run live |
+| `chatgpt/` | none: `npx @revyl/verify chatgpt login` | OpenAI's Responses API on your ChatGPT plan | Run live on Web with `gpt-6.1-terra` (TypeScript only). See [Use your ChatGPT plan](chatgpt.md) |
 
 `anthropic/` and `openai/` also read `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`, as the vendors' own SDKs do; see [behind a proxy or gateway](#behind-a-proxy-or-gateway).
 
@@ -171,7 +172,7 @@ const session = await open('ios', { agent }); // or session.instruction(text, { 
 
 **Revyl sees** what it always sees for a session it hosts: the device and its screen. On top of that it receives each device action (taps, long presses, drags, typed text, swipes, key presses, URLs), the element descriptions your model writes, such as "General row" (not with `grounding: 'model'`), and the model's name, such as `anthropic/claude-sonnet-5-5`, for the session report.
 
-**Revyl does not receive** the step text, the prompts, your model's output or reasoning, or your key. Keys go only to the provider's endpoint, are never logged, and are replaced with `[redacted]` in error messages, as are custom header values. A custom endpoint's address is never sent to Revyl.
+**Revyl does not receive** the step text, the prompts, your model's reasoning or the rest of its output, or your key. Keys go only to the provider's endpoint, are never logged, and are replaced with `[redacted]` in error messages, as are custom header values. A custom endpoint's address is never sent to Revyl.
 
 ## Limits
 
