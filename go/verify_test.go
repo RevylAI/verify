@@ -45,11 +45,17 @@ type fakeRevyl struct {
 	handler  func(http.ResponseWriter, *http.Request, map[string]any) bool
 }
 
+var testdata, _ = filepath.Abs("testdata")
+
 func newFake(t *testing.T) *fakeRevyl {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("REVYL_API_KEY", "test-token")
-	data, err := os.ReadFile("testdata/device-contract.json")
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("BUILDKITE", "")
+	t.Setenv("GITLAB_CI", "")
+	t.Chdir(t.TempDir())
+	data, err := os.ReadFile(filepath.Join(testdata, "device-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +113,6 @@ func (f *fakeRevyl) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		f.reply(w, "stop")
 	case r.Method == "POST" && r.URL.Path == "/api/v1/apps/"+appID+"/builds/external":
 		writeJSON(w, 200, map[string]any{"id": buildID})
-	case r.Method == "GET" && r.URL.Path == "/api/v1/apps/"+appID:
-		writeJSON(w, 200, map[string]any{"id": appID, "platform": "web", "default_branch_id": "default-branch"})
-	case r.Method == "GET" && r.URL.Path == "/api/v1/apps/"+appID+"/builds":
-		writeJSON(w, 200, map[string]any{"items": []any{map[string]any{"id": buildID}}})
 	default:
 		f.t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		writeJSON(w, 599, map[string]any{"detail": "unmatched fake route"})
@@ -246,37 +248,20 @@ func TestWebRequests(t *testing.T) {
 				t.Fatal("web start count is not one")
 			}
 			body := calls[0].Body
-			if body["platform"] != "web" || body["app_id"] != appID || body["build_id"] != buildID || body["session_id"] != s.ID() || s.ID() == "" || body["idle_timeout_seconds"] != float64(120) {
+			picked := map[string]any{"url": buildID, "build": buildID}[source]
+			if body["platform"] != "web" || body["app_id"] != appID || body["build_id"] != picked || body["session_id"] != s.ID() || s.ID() == "" || body["idle_timeout_seconds"] != float64(120) {
 				t.Fatalf("incorrect web start: %#v", body)
 			}
 			if _, ok := body["is_simulation"]; ok {
 				t.Fatal("web request contains mobile simulation field")
 			}
 			registered := f.calls("POST", "/api/v1/apps/"+appID+"/builds/external")
-			builds := f.calls("GET", "/api/v1/apps/"+appID+"/builds")
 			if source == "url" {
-				if len(registered) != 1 || !reflect.DeepEqual(registered[0].Body, map[string]any{"url": target.URL, "branch_name": "preview"}) {
+				if len(registered) != 1 || !reflect.DeepEqual(registered[0].Body, map[string]any{"url": target.URL, "branch": "preview", "branch_source": "explicit_branch"}) {
 					t.Fatal("incorrect external-build registration")
 				}
 			} else if len(registered) != 0 {
 				t.Fatal("unexpected external-build registration")
-			}
-			if source == "branch" || source == "default-branch" {
-				if len(builds) != 1 {
-					t.Fatal("missing latest-build lookup")
-				}
-				q := builds[0].Query
-				if !reflect.DeepEqual(q["artifact_kinds"], []string{"web_external", "web_bundle"}) || q["include_jobs"][0] != "false" || q["page_size"][0] != "1" {
-					t.Fatalf("incorrect build query: %#v", q)
-				}
-				if source == "branch" && q["branch_name"][0] != "preview" {
-					t.Fatal("missing named branch")
-				}
-				if source == "default-branch" && q["branch_id"][0] != "default-branch" {
-					t.Fatal("missing default branch")
-				}
-			} else if len(builds) != 0 {
-				t.Fatal("unexpected build lookup")
 			}
 		})
 	}

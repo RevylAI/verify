@@ -24,7 +24,7 @@ Later opens of the same origin reuse that app, and in the same process they make
 
 ## Pin a Web app (optional)
 
-Add `app.appId` to use one particular Revyl web app, such as the one Verify printed, or one your team already has. `buildId` and `branch` belong to an app, so they need `appId` too, and a Web session inside a cloud Mac (`computer.open()`) still takes `app: { appId, buildId }` of an existing build. To create a web app yourself:
+Add `app.appId` to use one particular Revyl web app, such as the one Verify printed, or one your team already has. `buildId` belongs to an app, so it needs `appId` too, as does `branch` without `url`; and a Web session inside a cloud Mac (`computer.open()`) still takes `app: { appId, buildId }` of an existing build. To create a web app yourself:
 
 1. **In the dashboard:** open [app.revyl.ai](https://app.revyl.ai), click **Create app**, keep **Web** selected, and enter your site's public HTTPS URL. Copy the app id from the app's page.
 2. **Or with the [Revyl CLI](https://github.com/RevylAI/revyl-cli#install):** `revyl app create --name "My Web App" --platform web` prints the app id.
@@ -37,10 +37,19 @@ npx @revyl/verify init --platform web --app-id <app-id> --url https://example.co
 
 ## What it opens
 
-- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`; on `app.branch` when set) and opens it. Revyl keeps one build per app and URL, so opening the same URL again reuses that build; the build holds the full URL. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
+- With `app.url`, each `open()` registers the URL as a build of the Revyl web app (the one for the URL's origin, or `app.appId`) and opens that exact build. Revyl keeps one build per app, URL and SHA-1 commit. Without a SHA-1, the app and URL identify the build. Registering it again on the same [branch](#branches) reuses it; trying to register it on another branch can return HTTP 409. The URL must be public HTTPS; Revyl's browser cannot reach `localhost` or a private network. A URL without its scheme, such as `example.com`, throws `INVALID_ARGUMENT` saying to add `https://`, with the corrected URL; Verify doesn't add it for you, so the URL you pass is the URL Revyl opens.
 - The first page has 20 seconds to answer, or `open()` throws `SESSION_START_FAILED` with `Couldn't open the app URL: the site didn't respond within 20 seconds`. A development server that builds a page on its first request can be slower than that, so request the URL yourself until it answers quickly, such as with `curl -sS -o /dev/null --max-time 300 <url>`, then open it; or point Verify at a production build.
 - With `app.appId` and `app.buildId`, it opens that exact build.
-- With `app.appId` alone, it opens the newest web build of the app, on `app.branch` when set and otherwise on the app's default branch.
+- With `app.appId` alone, it opens the default build of the [branch](#branches): its latest web build, or the one you pinned.
+
+## Branches
+
+`branch` is your Git branch, or a name you choose for a line of builds without Git. Each branch of a Revyl app has a default build: its latest, or the one you pinned.
+
+- **`app: { appId }` alone:** Verify detects your checkout's Git branch, including the branch a matching GitHub Actions, GitLab CI or Buildkite job built, and opens its default build. If the branch has no build, Verify reports the fallback: `[verify] web: No build on feature/cart yet: using main's build 2026.12.12.` With no branch detected, Revyl uses the app's default branch.
+- **`url` without `branch`:** Revyl registers the URL on the app's default branch, even when Verify detects a Git branch.
+- **Detection off:** unless you name a branch, both URL registrations and sessions use the app's default branch.
+- **Named,** as in `app: { url, branch: 'checkout-redesign' }`, the URL's build lands on that branch, even when Git has no such branch. `app: { appId, branch }` opens that branch's default build, and when it has none, `open()` throws `NOT_FOUND` and starts no session rather than opening another branch's build.
 
 ## Signing in
 
@@ -64,7 +73,7 @@ Revyl runs one step at a time on a session. A step sent while another is still r
 
 ## Exact actions
 
-**Early access.** Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v0.3.0. `doubleTap`, `longPress`, `drag`, `typeFocused`, `goHome`, and Web keys and modifiers in `pressKey`, are new in TypeScript 0.5.0, Python 0.3.0 and Go v0.4.0. The [Python](https://github.com/RevylAI/verify/blob/v0.9.5/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.9.5/go/README.md#exact-actions) READMEs show them with each language's names. When you know exactly what to click, skip the agent. Exact actions run in the browser as given, with no model, and mix freely with `instruction()` and `validation()`:
+**Early access.** Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v0.3.0. `doubleTap`, `longPress`, `drag`, `typeFocused`, `goHome`, and Web keys and modifiers in `pressKey`, are new in TypeScript 0.5.0, Python 0.3.0 and Go v0.4.0. The [Python](https://github.com/RevylAI/verify/blob/v0.10.0/python/README.md#exact-actions) and [Go](https://github.com/RevylAI/verify/blob/v0.10.0/go/README.md#exact-actions) READMEs show them with each language's names. When you know exactly what to click, skip the agent. Exact actions run in the browser as given, with no model, and mix freely with `instruction()` and `validation()`:
 
 ```ts
 import { open } from '@revyl/verify';

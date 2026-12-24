@@ -8,6 +8,7 @@ import math
 import os
 import queue
 import re
+import shlex
 import socket
 import ssl
 import threading
@@ -60,6 +61,7 @@ RefusalReason = Literal[
     "repository_connection_missing",
     "project_not_found",
     "repository_unavailable",
+    "repository_branch_not_found",
     "lifetime_unsupported",
     "upgrade_required",
     "no_focused_input",
@@ -442,12 +444,73 @@ def mac_upgrade_message(response: Response) -> str | None:
     return f"{_MAC_UPGRADE_REFUSAL} Add a card in Revyl's billing settings to unlock them."
 
 
-def start_refusal(response: Response) -> VerifyError | None:
+def start_refusal(response: Response, request: dict[str, Json]) -> VerifyError | None:
     if response.status not in (400, 404, 422) or edge_blocked_error(response) is not None:
         return None
     try:
-        detail = obj(response.json()).get("detail")
+        body = obj(response.json())
     except VerifyError:
+        return None
+    detail = body.get("detail")
+    web = request.get("platform") == "web"
+    app_id = request.get("app_id")
+    if app_id and not request.get("build_id"):
+        nested = detail if isinstance(detail, dict) else {}
+        code = nested.get("error") or body.get("code")
+        reason = detail if isinstance(detail, str) else nested.get("message")
+        legacy_selection = code in (
+            None,
+            "invalid_request",
+            "not_found",
+            "web_build_selection_invalid",
+        )
+        if (
+            legacy_selection
+            and isinstance(reason, str)
+            and reason.startswith('Branch "')
+            and reason.endswith(
+                '" is pinned to an unavailable build; pin another build or unpin the branch'
+            )
+        ):
+            return VerifyError(
+                "INVALID_ARGUMENT",
+                f"Revyl app {app_id} has an unavailable pinned build. "
+                "Pin another build or unpin the branch.",
+                http_status=response.status,
+            )
+        branch = request.get("branch")
+        if isinstance(branch, str) and request.get("branch_source") == "explicit_branch":
+            if code in ("branch_not_found", "branch_has_no_build"):
+                artifact = "./App.app.zip" if request.get("platform") == "ios" else "./app.apk"
+                remedy = (
+                    'Register a deployed HTTPS URL with Target(platform="web", url=..., '
+                    "app_id=..., branch=...)"
+                    if web
+                    else f"Upload a build with revyl build upload --file {artifact} "
+                    f"--app {app_id} --branch={shlex.quote(branch)}"
+                )
+                return VerifyError(
+                    "NOT_FOUND",
+                    f'Branch "{branch}" has no build of Revyl app {app_id}, '
+                    f"so no session was started. {remedy}, or leave out branch.",
+                    http_status=response.status,
+                )
+        if web and code in ("branch_has_no_build", "web_build_not_found"):
+            return VerifyError(
+                "SESSION_START_FAILED",
+                f"Revyl app {app_id} has no web build"
+                + (f" on {branch} or the app's default branch" if branch else "")
+                + ". Set url to a deployed HTTPS URL.",
+                http_status=response.status,
+            )
+        if web and code == "web_app_not_found":
+            return VerifyError(
+                "CONFIG_INVALID",
+                f"Revyl has no web app {app_id} in this API key's organization. Check app_id: it "
+                "must be a Web app's id.",
+                http_status=response.status,
+            )
+    if web:
         return None
     if not isinstance(detail, str) or re.fullmatch(r"[a-z0-9_]*", detail.strip()):
         return None
@@ -657,7 +720,7 @@ class Client:
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json",
-            "User-Agent": "revyl-verify/0.7.5 python",
+            "User-Agent": "revyl-verify/0.8.0 python",
             "X-Revyl-Client": "verify",
         }
         if worker:

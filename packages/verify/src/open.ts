@@ -7,6 +7,7 @@ import { DeviceSession, type OpenedSession } from './session.js';
 import { ComputerSession } from './computer-session.js';
 import type { LocalAgent } from './agent/loop.js';
 import { chooseAgent, type ModelOption } from './agent/providers.js';
+import { checkoutDirectory, readSessionGit, type SessionGit } from './git-branch.js';
 import { isLegacyProfileRefusal, planSessionProfile, type SessionProfilePlan } from './session-profile.js';
 
 export interface OpenOptions {
@@ -65,10 +66,11 @@ export async function currentComputer(options: AttachOptions = {}): Promise<Comp
  * Pass a target name from verify.config.ts, such as open('web'), or a target object.
  */
 export async function open(target: string | TargetConfig, options: OpenOptions = {}): Promise<OpenedSession> {
+  const cwd = process.cwd();
   let resolved: ResolvedTarget | undefined;
   let stepTimeout = DEFAULT_STEP_TIMEOUT_MS;
   if (typeof target === 'string') {
-    const config = await loadConfig(process.cwd(), options.config);
+    const config = await loadConfig(cwd, options.config);
     resolved = config.targets[target];
     if (!resolved) {
       throw new VerifyError(
@@ -84,7 +86,14 @@ export async function open(target: string | TargetConfig, options: OpenOptions =
   if (agent && (resolved.platform === 'mac' || resolved.platform === 'linux')) {
     throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', 'Your own model runs steps on browsers and devices, not on computers.');
   }
-  const profile = await planSessionProfile(options.profile, resolved.platform, process.cwd());
+  const namedBranch = resolved.platform === 'mac' || resolved.platform === 'linux' ? resolved.branch : resolved.app.branch;
+  const needIdentity = resolved.platform === 'web' && !!resolved.app.url;
+  let sessionGit: Promise<SessionGit> | undefined;
+  const findSessionGit = () => sessionGit ??= readSessionGit(checkoutDirectory(cwd), namedBranch, needIdentity);
+  const profile = await planSessionProfile(options.profile, resolved.platform, cwd, async () => (await findSessionGit()).branch);
+  if (resolved.platform === 'mac' && namedBranch !== undefined && !profile) {
+    throw new VerifyError('INVALID_ARGUMENT', "open(): branch on a Mac computer picks the branch its session profile's setup reads from Git, and this open() runs no session profile. Pass profile, set session.default_profile in .revyl/config.yaml, or leave out branch.");
+  }
   const credentials = await credentialsForUse(options);
   const log = options.log === false ? undefined : (options.log ?? ((line: string) => void process.stderr.write(`[verify] ${line}\n`)));
   const client = new RevylClient({ token: credentials.token, backendUrl: options.backendUrl });
@@ -92,7 +101,7 @@ export async function open(target: string | TargetConfig, options: OpenOptions =
   const start = (plan: SessionProfilePlan | undefined): Promise<OpenedSession> =>
     chosen.platform === 'mac' || chosen.platform === 'linux'
       ? ComputerSession.start(client, chosen, { stepTimeout, log, appUrl: options.appUrl, ...(plan ? { profile: plan } : {}) })
-      : DeviceSession.start(client, chosen, { stepTimeout, log, appUrl: options.appUrl, ...(agent ? { agent } : {}), ...(plan ? { profile: plan } : {}) });
+      : DeviceSession.start(client, chosen, { stepTimeout, log, appUrl: options.appUrl, findSessionGit, ...(agent ? { agent } : {}), ...(plan ? { profile: plan } : {}) });
   try {
     return await start(profile);
   } catch (error) {
