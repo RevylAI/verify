@@ -493,6 +493,23 @@ func (c *client) webBuild(ctx context.Context, t Target, appID string) (string, 
 	return builds.Items[0].ID, nil
 }
 
+const readySlowPause = 2 * time.Second
+
+// readyPause is how long to wait before reading a starting device again: short while a warm device comes up,
+// then longer, so a slow or queued start isn't read often.
+func readyPause(waited time.Duration) time.Duration {
+	switch {
+	case waited < 5*time.Second:
+		return 100 * time.Millisecond
+	case waited < 30*time.Second:
+		return 250 * time.Millisecond
+	case waited < time.Minute:
+		return 500 * time.Millisecond
+	default:
+		return readySlowPause
+	}
+}
+
 func (s *Session) ready(ctx context.Context, target Target) error {
 	if target.Platform == Web {
 		for {
@@ -542,6 +559,7 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 			}
 		}
 	}
+	waitingSince := time.Now()
 	for {
 		var connection struct {
 			Status  string  `json:"status"`
@@ -576,13 +594,15 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 			}
 			return failure(ErrSessionStartFailed, message)
 		}
-		if err := pause(ctx, 2*time.Second); err != nil {
+		if err := pause(ctx, readyPause(time.Since(waitingSince))); err != nil {
 			return err
 		}
 	}
 	connectCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	waitingSince = time.Now()
 	for {
+		wait := readySlowPause
 		r, err := s.client.send(connectCtx, "GET", s.workerPath("health"), nil, true, 30*time.Second, true)
 		if err != nil {
 			return err
@@ -597,10 +617,11 @@ func (s *Session) ready(ctx context.Context, target Target) error {
 			if health.Connected {
 				break
 			}
+			wait = readyPause(time.Since(waitingSince))
 		} else if r.status != 503 {
 			return s.workerError("GET", "health", r)
 		}
-		if err := pause(connectCtx, 2*time.Second); err != nil {
+		if err := pause(connectCtx, wait); err != nil {
 			return err
 		}
 	}
@@ -776,6 +797,7 @@ func (s *Session) waitForProfile(ctx context.Context) error {
 	if s.id == "" {
 		return profileNotReportedError(s.platform, s.viewer)
 	}
+	waitingSince := time.Now()
 	for {
 		var detail struct {
 			Status         string          `json:"status"`
@@ -792,7 +814,7 @@ func (s *Session) waitForProfile(ctx context.Context) error {
 		if done, err := s.profileDone(profile, detail.Status == "running"); done || err != nil {
 			return err
 		}
-		if err := pause(ctx, 2*time.Second); err != nil {
+		if err := pause(ctx, readyPause(time.Since(waitingSince))); err != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return &Error{Code: ErrTimeout, Message: fmt.Sprintf("Session profile %s did not finish before the %s session's start timeout. See %s", s.profile.name, s.platform, s.viewer), Cause: ctx.Err()}
 			}

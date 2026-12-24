@@ -90,6 +90,7 @@ from ._transport import (
 
 _FINAL_STATUSES: tuple[str, ...] = ("completed", "failed", "cancelled", "timeout")
 _REPORT_SETTLE_SECONDS: float = 5.0
+_READY_SLOW_PAUSE_SECONDS: float = 2.0
 
 _PAGE_DIRECTION: dict[SwipeDirection, SwipeDirection] = {
     "up": "down",
@@ -120,6 +121,19 @@ _WEB_TARGET_ERRORS = {
     "password_field_required",
     "password_focus_changed",
 }
+
+
+def _ready_pause(waiting_since: float) -> float:
+    """How long to wait before reading a starting device again: short while a warm device comes
+    up, then longer, so a slow or queued start isn't read often."""
+    waited = time.monotonic() - waiting_since
+    if waited < 5:
+        return 0.1
+    if waited < 30:
+        return 0.25
+    if waited < 60:
+        return 0.5
+    return _READY_SLOW_PAUSE_SECONDS
 
 
 def _live_step_not_found(response: Response) -> bool:
@@ -558,6 +572,7 @@ class Session:
         name = self._profile.name if self._profile is not None else None
         if not self.id:
             raise profile_not_reported_error(self.platform, self.viewer_url)
+        waiting_since = time.monotonic()
         while True:
             detail = self._device_session(deadline)
             profile = reported_session_profile(detail)
@@ -577,7 +592,7 @@ class Session:
                     f"Session profile {name} did not finish before the {self.platform} "
                     f"session's start timeout. See {self.viewer_url}",
                 )
-            deadline.pause(2)
+            deadline.pause(_ready_pause(waiting_since))
 
     def _ready(self, target: Target, deadline: Deadline) -> None:
         named = self._profile is not None and self._profile.name is not None
@@ -608,6 +623,7 @@ class Session:
                     elif response.status not in (409, 503):
                         raise self._worker_error("GET", response)
                 deadline.pause(2)
+        waiting_since = time.monotonic()
         while True:
             connection = self._client.json(
                 "GET",
@@ -643,8 +659,9 @@ class Session:
                     )
                     + (f" See {self.viewer_url}" if self.id else ""),
                 )
-            deadline.pause(2)
+            deadline.pause(_ready_pause(waiting_since))
         connected = deadline.cap(90)
+        waiting_since = time.monotonic()
         while True:
             response = self._client.request(
                 "GET", self._path("health"), deadline=connected, retry=True, worker=True
@@ -652,9 +669,11 @@ class Session:
             if response.status == 200:
                 if obj(response.json()).get("device_connected") is True:
                     break
-            elif response.status != 503:
+                connected.pause(_ready_pause(waiting_since))
+            elif response.status == 503:
+                connected.pause(_READY_SLOW_PAUSE_SECONDS)
+            else:
                 raise self._worker_error("GET", response)
-            connected.pause(2)
         if named:
             self._wait_for_profile(deadline)
         if target.bundle_id:
