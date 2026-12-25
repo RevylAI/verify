@@ -44,7 +44,7 @@ export interface PersistentOpenOptions extends PersistentOptions {
 }
 
 export interface SaveSnapshotOptions extends PersistentOptions {
-  /** How long saveSnapshot() waits for the disk to be ready to snapshot, in ms from 1000 to 3600000. Defaults to 900000 (15 minutes). A disk is ready about 5-6 minutes after close() returns. */
+  /** How long saveSnapshot() waits for the snapshot to be ready, in ms from 1000 to 3600000. Defaults to 900000 (15 minutes). A disk is ready about 5-6 minutes after close() returns. */
   waitTimeout?: number;
 }
 
@@ -63,11 +63,15 @@ export interface PersistentComputer {
   savedDiskExpiresAt?: Date;
 }
 
+export type ComputerSnapshotState = 'saving' | 'ready' | 'failed';
+
 export interface ComputerSnapshot {
   id: string;
   name: string;
   /** The persistent computer whose disk it saved. */
   computerId: string;
+  /** 'ready' once a computer can be created from it, 'saving' while Revyl is still storing it, 'failed' when it couldn't be stored. saveSnapshot() returns only a ready one. */
+  state: ComputerSnapshotState;
   savedAt: Date;
   /** When the save stops being usable, if it has an end. */
   expiresAt?: Date;
@@ -250,7 +254,8 @@ export async function openPersistent(name: string, options: PersistentOpenOption
  * openPersistent(otherName, { fromSnapshot }) can start a new computer from. The computer must be stopped: close()
  * its session first, or saveSnapshot() throws SESSION_BUSY. A disk is ready to snapshot about 5-6 minutes after
  * close() returns, once it is copied off its Mac; saveSnapshot() waits for that (and for a stop still in progress)
- * up to waitTimeout, then throws TIMEOUT. Snapshot names follow the computer-name rule and are unique in your
+ * up to waitTimeout, then throws TIMEOUT. In organizations with running computer snapshots it also takes a running
+ * computer, which keeps running, and waits until that snapshot is stored. A snapshot Revyl can't store throws API_ERROR. Snapshot names follow the computer-name rule and are unique in your
  * organization: a name already used for a different save throws INVALID_ARGUMENT, while calling it again for the
  * same computer and save returns the snapshot it already saved. A snapshot lasts until you delete it.
  *
@@ -266,22 +271,37 @@ export async function saveSnapshot(computer: string, snapshot: string, options: 
   const { client, log } = await connect(options);
   const say = (line: string) => log?.(`${computer}: ${line}`);
   const signal = AbortSignal.timeout(timeout);
+  let storing = false;
+  const untilReady = async (saved: ComputerSnapshot): Promise<ComputerSnapshot> => {
+    if (saved.state === 'saving') say(`waiting for snapshot ${snapshot} to be stored`);
+    storing = saved.state === 'saving';
+    while (saved.state === 'saving') {
+      await delay(5_000, undefined, { signal });
+      saved = toSnapshot(json(await call(client, 'GET', `${BASE}/snapshots/${saved.id}`, { signal, notFound: `Snapshot ${snapshot} was deleted while it was being stored.` })));
+    }
+    if (saved.state === 'failed') throw new VerifyError('API_ERROR', `Revyl couldn't store snapshot ${snapshot} (snapshot_failed). The computer isn't affected; call saveSnapshot() again to save a new one under the same name.`);
+    say(`saved snapshot ${snapshot}`);
+    return saved;
+  };
+  const namedSnapshot = async (): Promise<ComputerSnapshot | undefined> => {
+    const response = await call(client, 'GET', `${BASE}/snapshots/${encodeURIComponent(snapshot)}`, { signal, accept: ['inaccessible'] });
+    return response.status === 200 ? toSnapshot(json(response)) : undefined;
+  };
   try {
     const found = await findComputer(client, computer, signal);
     if (!found.status) throw computerNotFound(computer);
+    const earlier = await namedSnapshot();
+    if (earlier?.computerId === found.id && earlier.state === 'saving') return await untilReady(earlier);
     let waiting = false;
     for (;;) {
-      const response = await call(client, 'POST', `${BASE}/${found.id}/snapshots`, { body: { name: snapshot }, signal, retry: true, notFound: computerNotFound(computer).message, accept: ['computer_not_stopped', 'saved_disk_not_durable', 'snapshot_name_taken'] });
-      if (response.status < 300) {
-        say(`saved snapshot ${snapshot}`);
-        return toSnapshot(json(response));
-      }
+      const response = await call(client, 'POST', `${BASE}/${found.id}/snapshots`, { body: { name: snapshot }, signal, retry: true, notFound: computerNotFound(computer).message, accept: ['computer_not_stopped', 'saved_disk_not_durable', 'snapshot_name_taken', 'snapshot_saving'] });
+      if (response.status < 300) return await untilReady(toSnapshot(json(response)));
       const detail = responseDetail(response);
       const status = await readStatus(client, found.id, signal);
-      if (detail === 'snapshot_name_taken') {
-        const existing = await call(client, 'GET', `${BASE}/snapshots/${encodeURIComponent(snapshot)}`, { signal, accept: ['inaccessible'] });
-        const saved = existing.status === 200 ? toSnapshot(json(existing)) : undefined;
-        if (saved && saved.computerId === found.id && saved.savedAt.getTime() === status?.savedAt?.getTime()) return saved;
+      if (detail === 'snapshot_name_taken' || detail === 'snapshot_saving') {
+        const saved = await namedSnapshot();
+        if (saved && saved.computerId === found.id && (saved.state === 'saving' || saved.savedAt.getTime() === status?.savedAt?.getTime())) return await untilReady(saved);
+        if (detail === 'snapshot_saving') throw new VerifyError('SESSION_BUSY', `Another snapshot of ${computer} is still being stored (snapshot_saving). Call saveSnapshot() again once listSnapshots() shows it ready.`, { httpStatus: response.status });
         throw new VerifyError('INVALID_ARGUMENT', `Your organization already has a snapshot named ${snapshot} (snapshot_name_taken). Pick another name, or delete the old one with deleteSnapshot('${snapshot}') first.`, { httpStatus: response.status });
       }
       if (detail === 'computer_not_stopped' && (status?.state === 'running' || status?.state === 'starting')) {
@@ -293,6 +313,7 @@ export async function saveSnapshot(computer: string, snapshot: string, options: 
     }
   } catch (error) {
     if (!signal.aborted) throw error;
+    if (storing) throw new VerifyError('TIMEOUT', `Snapshot ${snapshot} of ${computer} was not stored within ${timeout} ms. Revyl keeps storing it: listSnapshots() shows when its state is ready. Pass a larger waitTimeout to wait longer.`, { cause: error });
     throw new VerifyError('TIMEOUT', `${computer}'s disk was not ready to snapshot within ${timeout} ms, so nothing was saved. Call saveSnapshot() again to keep waiting, or pass a larger waitTimeout.`, { cause: error });
   }
 }
@@ -435,6 +456,11 @@ const REFUSALS: Record<string, [VerifyErrorCode, string, RefusalReason?]> = {
   computer_not_persistent: ['INVALID_ARGUMENT', "This ID names a computer that isn't persistent (computer_not_persistent). Pass a name, or an ID from listPersistent()."],
   inference_not_enabled: ['NOT_AVAILABLE_ON_PLATFORM', "Local inference needs a paid Revyl plan, so this API key's organization can't use it (inference_not_enabled). Upgrade the organization's plan, or leave out inference.", 'inference_not_enabled'],
   inference_unavailable: ['NOT_AVAILABLE_ON_PLATFORM', "No Mac with its own vision model is up to take this computer right now (inference_unavailable), so nothing was started. Try again later; to start an existing computer without the model this once, pass withoutInference: true.", 'inference_unavailable'],
+  snapshot_saving: ['SESSION_BUSY', 'A snapshot is still being stored (snapshot_saving). Try again once listSnapshots() shows its state is ready.'],
+  snapshot_failed: ['SESSION_START_FAILED', "This snapshot couldn't be stored, so it can't start a computer (snapshot_failed). Save it again under the same name with saveSnapshot()."],
+  snapshot_unavailable: ['SESSION_BUSY', "Revyl couldn't copy this running computer's disk just now, so no snapshot was saved (snapshot_unavailable). The computer keeps running; call saveSnapshot() again shortly."],
+  snapshot_unsupported: ['SESSION_BUSY', "This computer's Mac can't snapshot it while it runs yet (snapshot_unsupported). close() its session first (that keeps the disk), then call saveSnapshot() again."],
+  snapshot_forbidden: ['AUTH_REJECTED', "Only the person who started a running computer, or an organization admin, can snapshot it while it runs or start a computer from that snapshot (snapshot_forbidden). Use that person's or an admin's API key, or close() the computer's session first and then call saveSnapshot()."],
   run_conflict: ['SESSION_BUSY', "The computer's last run hasn't finished stopping (run_conflict). Its disk is kept; try again in a few minutes."],
 };
 
@@ -465,9 +491,11 @@ function toComputer(raw: unknown): PersistentComputer {
 function toSnapshot(raw: unknown): ComputerSnapshot {
   const record = raw as Record<string, unknown> | null;
   if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !UUID.test(record.id) || typeof record.name !== 'string' || typeof record.computer_id !== 'string' || !UUID.test(record.computer_id)) throw invalidResponse();
+  const state = record.state ?? 'ready';
+  if (state !== 'saving' && state !== 'ready' && state !== 'failed') throw invalidResponse();
   const expiresAt = record.expires_at == null ? undefined : date(record.expires_at);
   const savedDiskExpiresAt = record.saved_disk_expires_at == null ? undefined : date(record.saved_disk_expires_at);
-  return { id: record.id.toLowerCase(), name: record.name, computerId: record.computer_id.toLowerCase(), savedAt: date(record.saved_at), ...(expiresAt ? { expiresAt } : {}), ...(savedDiskExpiresAt ? { savedDiskExpiresAt } : {}) };
+  return { id: record.id.toLowerCase(), name: record.name, computerId: record.computer_id.toLowerCase(), state, savedAt: date(record.saved_at), ...(expiresAt ? { expiresAt } : {}), ...(savedDiskExpiresAt ? { savedDiskExpiresAt } : {}) };
 }
 
 function date(value: unknown): Date {
