@@ -200,7 +200,7 @@ A wait that runs out throws `TIMEOUT`, and the two differ. `openPersistent()` st
 import { deletePersistent, deleteSnapshot, listPersistent, listSnapshots } from '@revyl/verify';
 
 console.log(await listPersistent());              // [{ id, state, savedAt?, savedOffHost, createdAt, savedDiskExpiresAt? }]
-console.log(await listSnapshots());               // [{ id, name, computerId, state, failureReason?, savedAt, expiresAt?, savedDiskExpiresAt? }]
+console.log(await listSnapshots());               // [{ id, name, computerId, state, savedAt, expiresAt?, savedDiskExpiresAt? }]
 await deletePersistent('ios-dev');                // a running one stops first, saving its disk; then the computer and its disk go for good
 await deleteSnapshot('ios-dev-base');             // computers already started from it keep their disks
 ```

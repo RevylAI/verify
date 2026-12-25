@@ -93,9 +93,6 @@ class ComputerSnapshot:
     state: ComputerSnapshotState = "ready"
     """"ready" once a computer can be created from it, "saving" while Revyl is still storing it,
     "failed" when it couldn't be stored. save_snapshot() returns only a ready one."""
-    failure_reason: str | None = None
-    """Why a failed snapshot couldn't be stored, when Revyl reports it, such as "copy_lost",
-    "store_timeout" or "save_superseded"."""
 
 
 class PersistentComputerSession(ComputerSession):
@@ -464,7 +461,11 @@ def save_snapshot(
                 ).json()
             )
         if saved.state == "failed":
-            raise _snapshot_not_stored(snapshot, saved.failure_reason)
+            raise VerifyError(
+                "API_ERROR",
+                f"Revyl couldn't store snapshot {snapshot} (snapshot_failed). The computer isn't "
+                "affected; call save_snapshot() again to save a new one under the same name.",
+            )
         say(f"saved snapshot {snapshot}")
         return saved
 
@@ -1030,7 +1031,6 @@ def _to_snapshot(raw: Json) -> ComputerSnapshot:
     state = record.get("state", "ready")
     if state not in ("saving", "ready", "failed"):
         raise _invalid()
-    failure_reason = record.get("failure_reason")
     expires_at = record.get("expires_at")
     saved_disk_expires_at = record.get("saved_disk_expires_at")
     return ComputerSnapshot(
@@ -1043,21 +1043,6 @@ def _to_snapshot(raw: Json) -> ComputerSnapshot:
         if saved_disk_expires_at is None
         else timestamp(saved_disk_expires_at),
         state=cast(ComputerSnapshotState, state),
-        failure_reason=failure_reason if isinstance(failure_reason, str) else None,
-    )
-
-
-def _snapshot_not_stored(name: str, reason: str | None) -> VerifyError:
-    why = {
-        "copy_lost": ": its Mac no longer had the copy of the disk, for example because it ran "
-        "low on space",
-        "store_timeout": " in time",
-        "save_superseded": ": the computer was started and saved again first",
-    }.get(reason or "", "")
-    return VerifyError(
-        "API_ERROR",
-        f"Revyl couldn't store snapshot {name}{why} ({reason or 'snapshot_failed'}). The computer "
-        "isn't affected; call save_snapshot() again to save a new one under the same name.",
     )
 
 

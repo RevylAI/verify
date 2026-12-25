@@ -72,8 +72,6 @@ export interface ComputerSnapshot {
   computerId: string;
   /** 'ready' once a computer can be created from it, 'saving' while Revyl is still storing it, 'failed' when it couldn't be stored. saveSnapshot() returns only a ready one. */
   state: ComputerSnapshotState;
-  /** Why a failed snapshot couldn't be stored, when Revyl reports it, such as 'copy_lost', 'store_timeout' or 'save_superseded'. */
-  failureReason?: string;
   savedAt: Date;
   /** When the save stops being usable, if it has an end. */
   expiresAt?: Date;
@@ -281,7 +279,7 @@ export async function saveSnapshot(computer: string, snapshot: string, options: 
       await delay(5_000, undefined, { signal });
       saved = toSnapshot(json(await call(client, 'GET', `${BASE}/snapshots/${saved.id}`, { signal, notFound: `Snapshot ${snapshot} was deleted while it was being stored.` })));
     }
-    if (saved.state === 'failed') throw snapshotNotStored(snapshot, saved.failureReason);
+    if (saved.state === 'failed') throw new VerifyError('API_ERROR', `Revyl couldn't store snapshot ${snapshot} (snapshot_failed). The computer isn't affected; call saveSnapshot() again to save a new one under the same name.`);
     say(`saved snapshot ${snapshot}`);
     return saved;
   };
@@ -469,11 +467,6 @@ function computerNotFound(reference: string): VerifyError {
   return new VerifyError('NOT_FOUND', `There is no persistent computer ${UUID.test(reference) ? 'with the ID' : 'named'} ${reference}. listPersistent() shows your organization's persistent computers; openPersistent() with a name creates one.`);
 }
 
-function snapshotNotStored(name: string, reason: string | undefined): VerifyError {
-  const why = { copy_lost: ": its Mac no longer had the copy of the disk, for example because it ran low on space", store_timeout: ' in time', save_superseded: ': the computer was started and saved again first' }[reason ?? ''] ?? '';
-  return new VerifyError('API_ERROR', `Revyl couldn't store snapshot ${name}${why} (${reason ?? 'snapshot_failed'}). The computer isn't affected; call saveSnapshot() again to save a new one under the same name.`);
-}
-
 function checkComputerReference(value: unknown, call: string): asserts value is string {
   if (typeof value !== 'string' || !(NAME.test(value) || UUID.test(value))) throw new VerifyError('INVALID_ARGUMENT', `${call} takes a computer name of ${NAME_RULE}, or an ID from listPersistent().`);
 }
@@ -497,7 +490,7 @@ function toSnapshot(raw: unknown): ComputerSnapshot {
   if (state !== 'saving' && state !== 'ready' && state !== 'failed') throw invalidResponse();
   const expiresAt = record.expires_at == null ? undefined : date(record.expires_at);
   const savedDiskExpiresAt = record.saved_disk_expires_at == null ? undefined : date(record.saved_disk_expires_at);
-  return { id: record.id.toLowerCase(), name: record.name, computerId: record.computer_id.toLowerCase(), state, ...(typeof record.failure_reason === 'string' ? { failureReason: record.failure_reason } : {}), savedAt: date(record.saved_at), ...(expiresAt ? { expiresAt } : {}), ...(savedDiskExpiresAt ? { savedDiskExpiresAt } : {}) };
+  return { id: record.id.toLowerCase(), name: record.name, computerId: record.computer_id.toLowerCase(), state, savedAt: date(record.saved_at), ...(expiresAt ? { expiresAt } : {}), ...(savedDiskExpiresAt ? { savedDiskExpiresAt } : {}) };
 }
 
 function date(value: unknown): Date {

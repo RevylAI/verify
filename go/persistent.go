@@ -149,9 +149,6 @@ type ComputerSnapshot struct {
 	// State is "ready" once a computer can be created from it, "saving" while Revyl is still storing it, and "failed"
 	// when it couldn't be stored. SaveSnapshot returns only a ready one.
 	State string
-	// FailureReason is why a failed snapshot couldn't be stored, when Revyl reports it, such as "copy_lost",
-	// "store_timeout" or "save_superseded".
-	FailureReason string
 }
 
 // OpenPersistent opens the persistent computer with this name, a Mac unless OS is "linux", creating it if it doesn't exist, starting it if it is
@@ -540,7 +537,7 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 			}
 		}
 		if saved.State == "failed" {
-			return ComputerSnapshot{}, snapshotNotStored(snapshot, saved.FailureReason)
+			return ComputerSnapshot{}, failure(ErrAPI, fmt.Sprintf("Revyl couldn't store snapshot %s (snapshot_failed). The computer isn't affected; call SaveSnapshot again to save a new one under the same name.", snapshot))
 		}
 		say("saved snapshot " + snapshot)
 		return saved, nil
@@ -606,18 +603,6 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 		return ComputerSnapshot{}, timeoutOr(ctx, err, fmt.Sprintf("%s's disk was not ready to snapshot within %s, so nothing was saved. Call SaveSnapshot again to keep waiting, or pass a larger WaitTimeout.", computer, timeout))
 	}
 	return result, nil
-}
-
-func snapshotNotStored(name, reason string) error {
-	why := map[string]string{
-		"copy_lost":       ": its Mac no longer had the copy of the disk, for example because it ran low on space",
-		"store_timeout":   " in time",
-		"save_superseded": ": the computer was started and saved again first",
-	}[reason]
-	if reason == "" {
-		reason = "snapshot_failed"
-	}
-	return failure(ErrAPI, fmt.Sprintf("Revyl couldn't store snapshot %s%s (%s). The computer isn't affected; call SaveSnapshot again to save a new one under the same name.", name, why, reason))
 }
 
 func deletePersistent(ctx context.Context, computer string, options PersistentOptions) error {
@@ -952,12 +937,11 @@ func decodeSnapshot(raw []byte) (ComputerSnapshot, error) {
 		ExpiresAt          *time.Time `json:"expires_at"`
 		SavedDiskExpiresAt *time.Time `json:"saved_disk_expires_at"`
 		State              string     `json:"state"`
-		FailureReason      string     `json:"failure_reason"`
 	}
 	if json.Unmarshal(raw, &snapshot) != nil || !uuidPattern.MatchString(snapshot.ID) || !uuidPattern.MatchString(snapshot.ComputerID) || snapshot.Name == "" || snapshot.SavedAt.IsZero() {
 		return ComputerSnapshot{}, invalidPersistentResponse()
 	}
-	result := ComputerSnapshot{ID: strings.ToLower(snapshot.ID), Name: snapshot.Name, ComputerID: strings.ToLower(snapshot.ComputerID), SavedAt: snapshot.SavedAt, State: snapshot.State, FailureReason: snapshot.FailureReason}
+	result := ComputerSnapshot{ID: strings.ToLower(snapshot.ID), Name: snapshot.Name, ComputerID: strings.ToLower(snapshot.ComputerID), SavedAt: snapshot.SavedAt, State: snapshot.State}
 	switch result.State {
 	case "":
 		result.State = "ready"
