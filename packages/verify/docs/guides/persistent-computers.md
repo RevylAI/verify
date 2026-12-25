@@ -222,6 +222,7 @@ Deleting a computer keeps its snapshots, and deleting a snapshot keeps the compu
 | The snapshot is still being stored | `SESSION_BUSY` (`snapshot_saving`) | Try again once it is `ready` |
 | The snapshot couldn't be stored | `API_ERROR` from `saveSnapshot()`, `SESSION_START_FAILED` (`snapshot_failed`) from `openPersistent()` | Save it again under the same name |
 | A running computer's disk can't be copied | `SESSION_BUSY` (`snapshot_unavailable`, `snapshot_unsupported`) | Try again shortly, or `close()` it first |
+| Someone else started the running computer, or the one a snapshot was taken of | `AUTH_REJECTED` (`snapshot_forbidden`) | Use that person's or an admin's API key, or `close()` the computer first and snapshot it stopped |
 | The snapshot name is taken | `INVALID_ARGUMENT` | Pick another name or delete the old snapshot |
 | The Mac holding a save is offline and the save isn't copied yet | `SESSION_START_FAILED` (`saved_disk_unavailable`) | Try again later; the disk is kept |
 | A save has reached its end | `SESSION_START_FAILED` (`saved_disk_expired`, `snapshot_expired`) | Delete the computer and create a new one, or save a new snapshot |

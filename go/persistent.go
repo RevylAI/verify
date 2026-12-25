@@ -45,6 +45,7 @@ var persistentRefusals = map[string]struct {
 	"snapshot_failed":                  {ErrSessionStartFailed, "This snapshot couldn't be stored, so it can't start a computer (snapshot_failed). Save it again under the same name with SaveSnapshot."},
 	"snapshot_unavailable":             {ErrSessionBusy, "Revyl couldn't copy this running computer's disk just now, so no snapshot was saved (snapshot_unavailable). The computer keeps running; call SaveSnapshot again shortly."},
 	"snapshot_unsupported":             {ErrSessionBusy, "This computer's Mac can't snapshot it while it runs yet (snapshot_unsupported). Close its session first (that keeps the disk), then call SaveSnapshot again."},
+	"snapshot_forbidden":               {ErrAuthRejected, "Only the person who started a running computer, or an organization admin, can snapshot it while it runs or start a computer from that snapshot (snapshot_forbidden). Use that person's or an admin's API key, or Close the computer's session first and then call SaveSnapshot."},
 	"run_conflict":                     {ErrSessionBusy, "The computer's last run hasn't finished stopping (run_conflict). Its disk is kept; try again in a few minutes."},
 }
 
