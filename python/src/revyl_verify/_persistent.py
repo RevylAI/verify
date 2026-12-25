@@ -469,10 +469,23 @@ def save_snapshot(
         say(f"saved snapshot {snapshot}")
         return saved
 
+    def named_snapshot() -> ComputerSnapshot | None:
+        response = _call(
+            client,
+            "GET",
+            f"{_BASE}/snapshots/{quote(snapshot, safe='')}",
+            deadline,
+            accept=("inaccessible",),
+        )
+        return _to_snapshot(response.json()) if response.status == 200 else None
+
     try:
         computer_id, status = _find(client, computer, deadline)
         if status is None:
             raise _computer_not_found(computer)
+        earlier = named_snapshot()
+        if earlier and earlier.computer_id == computer_id and earlier.state == "saving":
+            return until_ready(earlier)
         waiting = False
         while True:
             response = _call(
@@ -495,14 +508,7 @@ def save_snapshot(
             detail = _detail(response)
             status = _read_status(client, computer_id, deadline)
             if detail in ("snapshot_name_taken", "snapshot_saving"):
-                existing = _call(
-                    client,
-                    "GET",
-                    f"{_BASE}/snapshots/{quote(snapshot, safe='')}",
-                    deadline,
-                    accept=("inaccessible",),
-                )
-                saved = _to_snapshot(existing.json()) if existing.status == 200 else None
+                saved = named_snapshot()
                 if (
                     saved
                     and status

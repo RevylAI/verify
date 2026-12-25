@@ -550,6 +550,18 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 		if status == nil {
 			return ComputerSnapshot{}, computerNotFound(computer)
 		}
+		named := func() (response, error) {
+			return persistentCall(ctx, c, "GET", persistentBase+"/snapshots/"+url.PathEscape(snapshot), nil, false, "", "inaccessible")
+		}
+		earlier, err := named()
+		if err != nil {
+			return ComputerSnapshot{}, err
+		}
+		if earlier.status == 200 {
+			if saved, err := decodeSnapshot(earlier.body); err == nil && saved.ComputerID == id && saved.State == "saving" {
+				return untilReady(earlier.body)
+			}
+		}
 		waiting := false
 		for {
 			r, err := persistentCall(ctx, c, "POST", persistentBase+"/"+id+"/snapshots", map[string]any{"name": snapshot}, true, computerNotFound(computer).(*Error).Message, "computer_not_stopped", "saved_disk_not_durable", "snapshot_name_taken", "snapshot_saving")
@@ -565,7 +577,7 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 				return ComputerSnapshot{}, err
 			}
 			if detail == "snapshot_name_taken" || detail == "snapshot_saving" {
-				existing, err := persistentCall(ctx, c, "GET", persistentBase+"/snapshots/"+url.PathEscape(snapshot), nil, false, "", "inaccessible")
+				existing, err := named()
 				if err != nil {
 					return ComputerSnapshot{}, err
 				}

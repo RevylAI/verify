@@ -283,9 +283,15 @@ export async function saveSnapshot(computer: string, snapshot: string, options: 
     say(`saved snapshot ${snapshot}`);
     return saved;
   };
+  const namedSnapshot = async (): Promise<ComputerSnapshot | undefined> => {
+    const response = await call(client, 'GET', `${BASE}/snapshots/${encodeURIComponent(snapshot)}`, { signal, accept: ['inaccessible'] });
+    return response.status === 200 ? toSnapshot(json(response)) : undefined;
+  };
   try {
     const found = await findComputer(client, computer, signal);
     if (!found.status) throw computerNotFound(computer);
+    const earlier = await namedSnapshot();
+    if (earlier?.computerId === found.id && earlier.state === 'saving') return await untilReady(earlier);
     let waiting = false;
     for (;;) {
       const response = await call(client, 'POST', `${BASE}/${found.id}/snapshots`, { body: { name: snapshot }, signal, retry: true, notFound: computerNotFound(computer).message, accept: ['computer_not_stopped', 'saved_disk_not_durable', 'snapshot_name_taken', 'snapshot_saving'] });
@@ -293,8 +299,7 @@ export async function saveSnapshot(computer: string, snapshot: string, options: 
       const detail = responseDetail(response);
       const status = await readStatus(client, found.id, signal);
       if (detail === 'snapshot_name_taken' || detail === 'snapshot_saving') {
-        const existing = await call(client, 'GET', `${BASE}/snapshots/${encodeURIComponent(snapshot)}`, { signal, accept: ['inaccessible'] });
-        const saved = existing.status === 200 ? toSnapshot(json(existing)) : undefined;
+        const saved = await namedSnapshot();
         if (saved && saved.computerId === found.id && (saved.state === 'saving' || saved.savedAt.getTime() === status?.savedAt?.getTime())) return await untilReady(saved);
         if (detail === 'snapshot_saving') throw new VerifyError('SESSION_BUSY', `Another snapshot of ${computer} is still being stored (snapshot_saving). Call saveSnapshot() again once listSnapshots() shows it ready.`, { httpStatus: response.status });
         throw new VerifyError('INVALID_ARGUMENT', `Your organization already has a snapshot named ${snapshot} (snapshot_name_taken). Pick another name, or delete the old one with deleteSnapshot('${snapshot}') first.`, { httpStatus: response.status });
