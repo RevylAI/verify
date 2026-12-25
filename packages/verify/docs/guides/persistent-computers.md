@@ -110,7 +110,7 @@ try {
 ```
 
 - `Promise.allSettled` waits for every open, so when one copy fails, for example with `COMPUTER_LIMIT`, the copies that did open are still closed and deleted.
-- `saveSnapshot()` needs a stopped computer: close it first, or it throws `SESSION_BUSY`. It waits until the save is copied off its Mac, up to `waitTimeout` (15 minutes by default), then throws `TIMEOUT`; calling it again keeps waiting. Snapshot names are unique in your organization.
+- `saveSnapshot()` needs a stopped computer: close it first, or it throws `SESSION_BUSY`. It waits until the save is copied off its Mac, up to `waitTimeout` (15 minutes by default), then throws `TIMEOUT`; calling it again keeps waiting. In organizations with running computer snapshots it also takes a running computer, which keeps running, and waits until that snapshot is stored. Snapshot names are unique in your organization.
 - `fromSnapshot` is used only when the call creates the computer. If a computer with that name already exists, it opens as it is; check `created`.
 - A copy usually starts on a different Mac than the one that saved the disk, so it restores the disk first and can take several minutes. `openPersistent()` waits up to `startTimeout`, 15 minutes by default.
 - Each copy takes one of your organization's computer slots while it runs, so more shards than slots throw `COMPUTER_LIMIT`.
@@ -200,7 +200,7 @@ A wait that runs out throws `TIMEOUT`, and the two differ. `openPersistent()` st
 import { deletePersistent, deleteSnapshot, listPersistent, listSnapshots } from '@revyl/verify';
 
 console.log(await listPersistent());              // [{ id, state, savedAt?, savedOffHost, createdAt, savedDiskExpiresAt? }]
-console.log(await listSnapshots());               // [{ id, name, computerId, savedAt, expiresAt?, savedDiskExpiresAt? }]
+console.log(await listSnapshots());               // [{ id, name, computerId, state, failureReason?, savedAt, expiresAt?, savedDiskExpiresAt? }]
 await deletePersistent('ios-dev');                // a running one stops first, saving its disk; then the computer and its disk go for good
 await deleteSnapshot('ios-dev-base');             // computers already started from it keep their disks
 ```
@@ -216,8 +216,12 @@ Deleting a computer keeps its snapshots, and deleting a snapshot keeps the compu
 | Your organization isn't on a paid Revyl plan | `NOT_AVAILABLE_ON_PLATFORM`, reason `persistent_computers_not_enabled` | Upgrade the organization's plan |
 | The computer's last run hasn't finished saving | `SESSION_BUSY` (`run_conflict`) | Try again in a few minutes; the disk is kept |
 | `openPersistent()` on a computer another run has starting or running | `SESSION_BUSY` | Wait for that run to close it, use another name, or open a copy; the message names `attach()` calls for working next to that run or stopping a computer a killed script left running |
-| `saveSnapshot()` on a running computer | `SESSION_BUSY` | `close()` it first |
+| `saveSnapshot()` on a running computer, unless your organization has running computer snapshots | `SESSION_BUSY` | `close()` it first |
 | The save isn't copied off its Mac within `waitTimeout` | `TIMEOUT` | Call `saveSnapshot()` again |
+| The snapshot isn't stored within `waitTimeout` | `TIMEOUT` | Revyl keeps storing it; `listSnapshots()` shows when its `state` is `ready` |
+| The snapshot is still being stored | `SESSION_BUSY` (`snapshot_saving`) | Try again once it is `ready` |
+| The snapshot couldn't be stored | `API_ERROR` from `saveSnapshot()`, `SESSION_START_FAILED` (`snapshot_failed`) from `openPersistent()` | Save it again under the same name |
+| A running computer's disk can't be copied | `SESSION_BUSY` (`snapshot_unavailable`, `snapshot_unsupported`) | Try again shortly, or `close()` it first |
 | The snapshot name is taken | `INVALID_ARGUMENT` | Pick another name or delete the old snapshot |
 | The Mac holding a save is offline and the save isn't copied yet | `SESSION_START_FAILED` (`saved_disk_unavailable`) | Try again later; the disk is kept |
 | A save has reached its end | `SESSION_START_FAILED` (`saved_disk_expired`, `snapshot_expired`) | Delete the computer and create a new one, or save a new snapshot |

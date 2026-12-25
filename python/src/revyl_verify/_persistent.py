@@ -57,6 +57,7 @@ _RESTART_GRACE_SECONDS = 5.0
 _STATES = ("starting", "running", "stopping", "stopped")
 
 PersistentComputerState = Literal["starting", "running", "stopping", "stopped"]
+ComputerSnapshotState = Literal["saving", "ready", "failed"]
 Log = Callable[[str], None] | Literal[False] | None
 
 
@@ -89,6 +90,12 @@ class ComputerSnapshot:
     saved_disk_expires_at: datetime | None = None
     """When a computer can no longer be created from it, if Revyl reports an end; after it,
     open_persistent() with from_snapshot raises SESSION_START_FAILED (snapshot_expired)."""
+    state: ComputerSnapshotState = "ready"
+    """"ready" once a computer can be created from it, "saving" while Revyl is still storing it,
+    "failed" when it couldn't be stored. save_snapshot() returns only a ready one."""
+    failure_reason: str | None = None
+    """Why a failed snapshot couldn't be stored, when Revyl reports it, such as "copy_lost",
+    "store_timeout" or "save_superseded"."""
 
 
 class PersistentComputerSession(ComputerSession):
@@ -408,10 +415,12 @@ def save_snapshot(
     must be stopped: close() its session first, or save_snapshot() raises SESSION_BUSY. A disk
     is ready to snapshot about 5-6 minutes after close() returns, once it is copied off its Mac;
     save_snapshot() waits for that (and for a stop still in progress) up to wait_timeout seconds
-    (1-3600, default 900), then raises TIMEOUT. Snapshot names follow the computer-name rule and
-    are unique in your organization: a name already used for a different save raises
-    INVALID_ARGUMENT, while calling it again for the same computer and save returns the snapshot
-    it already saved. A snapshot lasts until you delete it.
+    (1-3600, default 900), then raises TIMEOUT. In organizations with running computer snapshots
+    it also takes a running computer, which keeps running, and waits until that snapshot is
+    stored. A snapshot Revyl can't store raises API_ERROR. Snapshot names follow the
+    computer-name rule and are unique in your organization: a name already used for a different
+    save raises INVALID_ARGUMENT, while calling it again for the same computer and save returns the
+    snapshot it already saved. A snapshot lasts until you delete it.
 
     Example::
 
@@ -436,6 +445,29 @@ def save_snapshot(
         if progress:
             progress(f"{computer}: {line}")
 
+    storing = False
+
+    def until_ready(saved: ComputerSnapshot) -> ComputerSnapshot:
+        nonlocal storing
+        storing = saved.state == "saving"
+        if storing:
+            say(f"waiting for snapshot {snapshot} to be stored")
+        while saved.state == "saving":
+            deadline.pause(5)
+            saved = _to_snapshot(
+                _call(
+                    client,
+                    "GET",
+                    f"{_BASE}/snapshots/{saved.id}",
+                    deadline,
+                    not_found=f"Snapshot {snapshot} was deleted while it was being stored.",
+                ).json()
+            )
+        if saved.state == "failed":
+            raise _snapshot_not_stored(snapshot, saved.failure_reason)
+        say(f"saved snapshot {snapshot}")
+        return saved
+
     try:
         computer_id, status = _find(client, computer, deadline)
         if status is None:
@@ -450,14 +482,18 @@ def save_snapshot(
                 {"name": snapshot},
                 retry=True,
                 not_found=_computer_not_found(computer).message,
-                accept=("computer_not_stopped", "saved_disk_not_durable", "snapshot_name_taken"),
+                accept=(
+                    "computer_not_stopped",
+                    "saved_disk_not_durable",
+                    "snapshot_name_taken",
+                    "snapshot_saving",
+                ),
             )
             if response.status < 300:
-                say(f"saved snapshot {snapshot}")
-                return _to_snapshot(response.json())
+                return until_ready(_to_snapshot(response.json()))
             detail = _detail(response)
             status = _read_status(client, computer_id, deadline)
-            if detail == "snapshot_name_taken":
+            if detail in ("snapshot_name_taken", "snapshot_saving"):
                 existing = _call(
                     client,
                     "GET",
@@ -470,9 +506,17 @@ def save_snapshot(
                     saved
                     and status
                     and saved.computer_id == computer_id
-                    and saved.saved_at == status.saved_at
+                    and (saved.state == "saving" or saved.saved_at == status.saved_at)
                 ):
-                    return saved
+                    return until_ready(saved)
+                if detail == "snapshot_saving":
+                    raise VerifyError(
+                        "SESSION_BUSY",
+                        f"Another snapshot of {computer} is still being stored "
+                        "(snapshot_saving). Call save_snapshot() again once list_snapshots() "
+                        "shows it ready.",
+                        http_status=response.status,
+                    )
                 raise VerifyError(
                     "INVALID_ARGUMENT",
                     f"Your organization already has a snapshot named {snapshot} "
@@ -502,6 +546,13 @@ def save_snapshot(
             deadline.pause(15)
     except VerifyError as error:
         if error.code == "TIMEOUT" and deadline.expired():
+            if storing:
+                raise VerifyError(
+                    "TIMEOUT",
+                    f"Snapshot {snapshot} of {computer} was not stored within {wait_timeout} "
+                    "seconds. Revyl keeps storing it: list_snapshots() shows when its state is "
+                    "ready. Pass a larger wait_timeout to wait longer.",
+                ) from error
             raise VerifyError(
                 "TIMEOUT",
                 f"{computer}'s disk was not ready to snapshot within {wait_timeout} seconds, so "
@@ -821,6 +872,26 @@ _REFUSALS: dict[str, tuple[str, str]] = {
         "(snapshot_expired). Save a new "
         "snapshot of a recently stopped computer.",
     ),
+    "snapshot_saving": (
+        "SESSION_BUSY",
+        "A snapshot is still being stored (snapshot_saving). Try again once list_snapshots() "
+        "shows its state is ready.",
+    ),
+    "snapshot_failed": (
+        "SESSION_START_FAILED",
+        "This snapshot couldn't be stored, so it can't start a computer (snapshot_failed). Save "
+        "it again under the same name with save_snapshot().",
+    ),
+    "snapshot_unavailable": (
+        "SESSION_BUSY",
+        "Revyl couldn't copy this running computer's disk just now, so no snapshot was saved "
+        "(snapshot_unavailable). The computer keeps running; call save_snapshot() again shortly.",
+    ),
+    "snapshot_unsupported": (
+        "SESSION_BUSY",
+        "This computer's Mac can't snapshot it while it runs yet (snapshot_unsupported). close() "
+        "its session first (that keeps the disk), then call save_snapshot() again.",
+    ),
     "computer_not_persistent": (
         "INVALID_ARGUMENT",
         "This ID names a computer that isn't persistent (computer_not_persistent). Pass a name, or "
@@ -949,6 +1020,10 @@ def _to_snapshot(raw: Json) -> ComputerSnapshot:
         or not _UUID.fullmatch(computer_id)
     ):
         raise _invalid()
+    state = record.get("state", "ready")
+    if state not in ("saving", "ready", "failed"):
+        raise _invalid()
+    failure_reason = record.get("failure_reason")
     expires_at = record.get("expires_at")
     saved_disk_expires_at = record.get("saved_disk_expires_at")
     return ComputerSnapshot(
@@ -960,6 +1035,22 @@ def _to_snapshot(raw: Json) -> ComputerSnapshot:
         saved_disk_expires_at=None
         if saved_disk_expires_at is None
         else timestamp(saved_disk_expires_at),
+        state=cast(ComputerSnapshotState, state),
+        failure_reason=failure_reason if isinstance(failure_reason, str) else None,
+    )
+
+
+def _snapshot_not_stored(name: str, reason: str | None) -> VerifyError:
+    why = {
+        "copy_lost": ": its Mac no longer had the copy of the disk, for example because it ran "
+        "low on space",
+        "store_timeout": " in time",
+        "save_superseded": ": the computer was started and saved again first",
+    }.get(reason or "", "")
+    return VerifyError(
+        "API_ERROR",
+        f"Revyl couldn't store snapshot {name}{why} ({reason or 'snapshot_failed'}). The computer "
+        "isn't affected; call save_snapshot() again to save a new one under the same name.",
     )
 
 

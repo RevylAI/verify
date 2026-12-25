@@ -469,9 +469,9 @@ import { openPersistent, saveSnapshot, listPersistent, listSnapshots, deletePers
 | Call | Result |
 | --- | --- |
 | `openPersistent(name, { os?, fromSnapshot?, inference?, withoutInference?, timeoutMs?, startTimeout?, log? }?)` | A running Mac, or a Linux computer when it was created with `os: 'linux'` (since 0.9.5), with every computer method, plus `name` and `created`. Creates the computer the first time and boots a stopped one from its disk. One that another run has starting or running throws `SESSION_BUSY`, since either run's `close()` would stop it under the other. `close()` stops it and keeps its disk |
-| `saveSnapshot(computer, name, { waitTimeout? }?)` | A `ComputerSnapshot` of a stopped computer's disk, once the save is copied off its Mac |
+| `saveSnapshot(computer, name, { waitTimeout? }?)` | A ready `ComputerSnapshot` of a stopped computer's disk, once the save is copied off its Mac. In organizations with running computer snapshots it also takes a running computer, which keeps running, and waits until that snapshot is stored. |
 | `listPersistent()` | `{ id, state, savedAt?, savedOffHost, createdAt, savedDiskExpiresAt? }[]` |
-| `listSnapshots()` | `{ id, name, computerId, savedAt, expiresAt?, savedDiskExpiresAt? }[]` |
+| `listSnapshots()` | `{ id, name, computerId, state, failureReason?, savedAt, expiresAt?, savedDiskExpiresAt? }[]`; `state` (since 0.9.5) is `ready`, `saving` or `failed` |
 | `deletePersistent(computer)` | Stops a running computer, which saves its disk, then deletes the computer and its disk for good; its snapshots stay |
 | `deleteSnapshot(snapshot)` | Deletes the snapshot; computers made from it keep their disks |
 

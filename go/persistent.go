@@ -41,6 +41,10 @@ var persistentRefusals = map[string]struct {
 	"computer_not_persistent":          {ErrInvalidArgument, "This ID names a computer that isn't persistent (computer_not_persistent). Pass a name, or an ID from ListPersistent."},
 	"inference_not_enabled":            {ErrNotAvailableOnPlatform, "Local inference needs a paid Revyl plan, so this API key's organization can't use it (inference_not_enabled). Upgrade the organization's plan, or leave out Inference."},
 	"inference_unavailable":            {ErrNotAvailableOnPlatform, "No Mac with its own vision model is up to take this computer right now (inference_unavailable), so nothing was started. Try again later; to start an existing computer without the model this once, set WithoutInference to true."},
+	"snapshot_saving":                  {ErrSessionBusy, "A snapshot is still being stored (snapshot_saving). Try again once ListSnapshots shows its State is ready."},
+	"snapshot_failed":                  {ErrSessionStartFailed, "This snapshot couldn't be stored, so it can't start a computer (snapshot_failed). Save it again under the same name with SaveSnapshot."},
+	"snapshot_unavailable":             {ErrSessionBusy, "Revyl couldn't copy this running computer's disk just now, so no snapshot was saved (snapshot_unavailable). The computer keeps running; call SaveSnapshot again shortly."},
+	"snapshot_unsupported":             {ErrSessionBusy, "This computer's Mac can't snapshot it while it runs yet (snapshot_unsupported). Close its session first (that keeps the disk), then call SaveSnapshot again."},
 	"run_conflict":                     {ErrSessionBusy, "The computer's last run hasn't finished stopping (run_conflict). Its disk is kept; try again in a few minutes."},
 }
 
@@ -86,7 +90,7 @@ type OpenPersistentOptions struct {
 // SaveSnapshotOptions configure SaveSnapshot.
 type SaveSnapshotOptions struct {
 	PersistentOptions
-	// WaitTimeout is how long SaveSnapshot waits for the disk to be ready to snapshot, from 1 second to 1 hour.
+	// WaitTimeout is how long SaveSnapshot waits for the snapshot to be ready, from 1 second to 1 hour.
 	// Zero means 15 minutes. A disk is ready about 5-6 minutes after Close returns.
 	WaitTimeout time.Duration
 }
@@ -141,6 +145,12 @@ type ComputerSnapshot struct {
 	// SavedDiskExpiresAt is when a computer can no longer be created from it, if Revyl reports an end; zero otherwise.
 	// After it, OpenPersistent with FromSnapshot returns ErrSessionStartFailed (snapshot_expired).
 	SavedDiskExpiresAt time.Time
+	// State is "ready" once a computer can be created from it, "saving" while Revyl is still storing it, and "failed"
+	// when it couldn't be stored. SaveSnapshot returns only a ready one.
+	State string
+	// FailureReason is why a failed snapshot couldn't be stored, when Revyl reports it, such as "copy_lost",
+	// "store_timeout" or "save_superseded".
+	FailureReason string
 }
 
 // OpenPersistent opens the persistent computer with this name, a Mac unless OS is "linux", creating it if it doesn't exist, starting it if it is
@@ -188,7 +198,9 @@ func OpenPersistent(ctx context.Context, name string, options ...OpenPersistentO
 // with FromSnapshot can start a new computer from. The computer must be stopped: Close it first, or SaveSnapshot
 // returns ErrSessionBusy. A disk is ready to snapshot about 5-6 minutes after Close returns, once it is copied off
 // its Mac; SaveSnapshot waits for that (and for a stop still in progress) up to WaitTimeout, then returns
-// ErrTimeout. Snapshot names follow the computer-name rule and are unique in your organization: a name already used
+// ErrTimeout. In organizations with running computer snapshots it also takes a running computer, which keeps running,
+// and waits until that snapshot is stored. A snapshot Revyl can't store returns ErrAPI.
+// Snapshot names follow the computer-name rule and are unique in your organization: a name already used
 // for a different save returns ErrInvalidArgument, while calling it again for the same computer and save returns
 // the snapshot it already saved. A snapshot lasts until you delete it.
 func SaveSnapshot(ctx context.Context, computer, snapshot string, options ...SaveSnapshotOptions) (ComputerSnapshot, error) {
@@ -504,6 +516,34 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	storing := false
+	untilReady := func(raw []byte) (ComputerSnapshot, error) {
+		saved, err := decodeSnapshot(raw)
+		if err != nil {
+			return ComputerSnapshot{}, err
+		}
+		if saved.State == "saving" {
+			storing = true
+			say("waiting for snapshot " + snapshot + " to be stored")
+		}
+		for saved.State == "saving" {
+			if err := pause(ctx, 5*time.Second); err != nil {
+				return ComputerSnapshot{}, err
+			}
+			r, err := persistentCall(ctx, c, "GET", persistentBase+"/snapshots/"+saved.ID, nil, false, "Snapshot "+snapshot+" was deleted while it was being stored.")
+			if err != nil {
+				return ComputerSnapshot{}, err
+			}
+			if saved, err = decodeSnapshot(r.body); err != nil {
+				return ComputerSnapshot{}, err
+			}
+		}
+		if saved.State == "failed" {
+			return ComputerSnapshot{}, snapshotNotStored(snapshot, saved.FailureReason)
+		}
+		say("saved snapshot " + snapshot)
+		return saved, nil
+	}
 	result, err := func() (ComputerSnapshot, error) {
 		id, status, err := findPersistentComputer(ctx, c, computer)
 		if err != nil {
@@ -514,29 +554,31 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 		}
 		waiting := false
 		for {
-			r, err := persistentCall(ctx, c, "POST", persistentBase+"/"+id+"/snapshots", map[string]any{"name": snapshot}, true, computerNotFound(computer).(*Error).Message, "computer_not_stopped", "saved_disk_not_durable", "snapshot_name_taken")
+			r, err := persistentCall(ctx, c, "POST", persistentBase+"/"+id+"/snapshots", map[string]any{"name": snapshot}, true, computerNotFound(computer).(*Error).Message, "computer_not_stopped", "saved_disk_not_durable", "snapshot_name_taken", "snapshot_saving")
 			if err != nil {
 				return ComputerSnapshot{}, err
 			}
 			if r.status < 300 {
-				say("saved snapshot " + snapshot)
-				return decodeSnapshot(r.body)
+				return untilReady(r.body)
 			}
 			detail := persistentDetail(r)
 			status, err := readPersistentStatus(ctx, c, id)
 			if err != nil {
 				return ComputerSnapshot{}, err
 			}
-			if detail == "snapshot_name_taken" {
+			if detail == "snapshot_name_taken" || detail == "snapshot_saving" {
 				existing, err := persistentCall(ctx, c, "GET", persistentBase+"/snapshots/"+url.PathEscape(snapshot), nil, false, "", "inaccessible")
 				if err != nil {
 					return ComputerSnapshot{}, err
 				}
 				if existing.status == 200 && status != nil {
 					saved, err := decodeSnapshot(existing.body)
-					if err == nil && saved.ComputerID == id && saved.SavedAt.Equal(status.SavedAt) {
-						return saved, nil
+					if err == nil && saved.ComputerID == id && (saved.State == "saving" || saved.SavedAt.Equal(status.SavedAt)) {
+						return untilReady(existing.body)
 					}
+				}
+				if detail == "snapshot_saving" {
+					return ComputerSnapshot{}, &Error{Code: ErrSessionBusy, HTTPStatus: r.status, Message: "Another snapshot of " + computer + " is still being stored (snapshot_saving). Call SaveSnapshot again once ListSnapshots shows it ready."}
 				}
 				return ComputerSnapshot{}, &Error{Code: ErrInvalidArgument, HTTPStatus: r.status, Message: fmt.Sprintf("Your organization already has a snapshot named %s (snapshot_name_taken). Pick another name, or delete the old one with DeleteSnapshot(ctx, %q) first.", snapshot, snapshot)}
 			}
@@ -556,10 +598,25 @@ func saveSnapshot(ctx context.Context, computer, snapshot string, options SaveSn
 			}
 		}
 	}()
+	if err != nil && storing {
+		return ComputerSnapshot{}, timeoutOr(ctx, err, fmt.Sprintf("Snapshot %s of %s was not stored within %s. Revyl keeps storing it: ListSnapshots shows when its State is ready. Pass a larger WaitTimeout to wait longer.", snapshot, computer, timeout))
+	}
 	if err != nil {
 		return ComputerSnapshot{}, timeoutOr(ctx, err, fmt.Sprintf("%s's disk was not ready to snapshot within %s, so nothing was saved. Call SaveSnapshot again to keep waiting, or pass a larger WaitTimeout.", computer, timeout))
 	}
 	return result, nil
+}
+
+func snapshotNotStored(name, reason string) error {
+	why := map[string]string{
+		"copy_lost":       ": its Mac no longer had the copy of the disk, for example because it ran low on space",
+		"store_timeout":   " in time",
+		"save_superseded": ": the computer was started and saved again first",
+	}[reason]
+	if reason == "" {
+		reason = "snapshot_failed"
+	}
+	return failure(ErrAPI, fmt.Sprintf("Revyl couldn't store snapshot %s%s (%s). The computer isn't affected; call SaveSnapshot again to save a new one under the same name.", name, why, reason))
 }
 
 func deletePersistent(ctx context.Context, computer string, options PersistentOptions) error {
@@ -893,11 +950,20 @@ func decodeSnapshot(raw []byte) (ComputerSnapshot, error) {
 		SavedAt            time.Time  `json:"saved_at"`
 		ExpiresAt          *time.Time `json:"expires_at"`
 		SavedDiskExpiresAt *time.Time `json:"saved_disk_expires_at"`
+		State              string     `json:"state"`
+		FailureReason      string     `json:"failure_reason"`
 	}
 	if json.Unmarshal(raw, &snapshot) != nil || !uuidPattern.MatchString(snapshot.ID) || !uuidPattern.MatchString(snapshot.ComputerID) || snapshot.Name == "" || snapshot.SavedAt.IsZero() {
 		return ComputerSnapshot{}, invalidPersistentResponse()
 	}
-	result := ComputerSnapshot{ID: strings.ToLower(snapshot.ID), Name: snapshot.Name, ComputerID: strings.ToLower(snapshot.ComputerID), SavedAt: snapshot.SavedAt}
+	result := ComputerSnapshot{ID: strings.ToLower(snapshot.ID), Name: snapshot.Name, ComputerID: strings.ToLower(snapshot.ComputerID), SavedAt: snapshot.SavedAt, State: snapshot.State, FailureReason: snapshot.FailureReason}
+	switch result.State {
+	case "":
+		result.State = "ready"
+	case "saving", "ready", "failed":
+	default:
+		return ComputerSnapshot{}, invalidPersistentResponse()
+	}
 	if snapshot.ExpiresAt != nil {
 		result.ExpiresAt = *snapshot.ExpiresAt
 	}
