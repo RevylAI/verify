@@ -432,7 +432,7 @@ def _organization_refusal(response: Response) -> VerifyError | None:
     if reason == "organization_required":
         fix = (
             "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created "
-            "for one organization; Verify doesn't follow `revyl org switch`."
+            "for one organization; Verify doesn't follow `revyl org switch` for this key."
         )
     elif reason == "api_key_organization_not_member":
         fix = "Use an API key whose owner is a member of the organization."

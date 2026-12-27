@@ -130,7 +130,7 @@ func failure(code Code, message string) error { return &Error{Code: code, Messag
 const changeOrganization = "Set REVYL_ORG_ID to the ID of an organization this API key works in, or unset it."
 
 var organizationRefusals = map[RefusalReason]string{
-	ReasonOrganizationRequired:         "In Verify, set REVYL_ORG_ID to that organization's ID or use an API key created for one organization; Verify doesn't follow `revyl org switch`.",
+	ReasonOrganizationRequired:         "In Verify, set REVYL_ORG_ID to that organization's ID or use an API key created for one organization; Verify doesn't follow `revyl org switch` for this key.",
 	ReasonOrganizationNotMember:        changeOrganization,
 	ReasonOrganizationMismatch:         changeOrganization,
 	ReasonOrganizationHeaderMalformed:  changeOrganization,

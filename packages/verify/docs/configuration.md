@@ -83,7 +83,7 @@ If you belong to one Revyl organization, skip this. If you belong to several, te
 - Use an API key created for one organization. It works only there, so leave `REVYL_ORG_ID` unset. This suits CI best.
 - Or set `REVYL_ORG_ID` to the organization's id (a UUID, not its name). Verify sends it with every request to Revyl's API, and nowhere else. Signing in and out ignores it.
 
-With neither, Revyl refuses requests that don't say which organization they are for, and Verify throws `AUTH_REJECTED` with reason `organization_required` and a message listing your organizations and their ids. Verify doesn't follow `revyl org switch`, even when it uses the Revyl CLI's saved login. Verify reads `REVYL_ORG_ID` when it opens a session, so a session stays in the organization it started in.
+With neither, Revyl refuses requests that don't say which organization they are for, and Verify throws `AUTH_REJECTED` with reason `organization_required` and a message listing your organizations and their ids. With the Revyl CLI's saved login, `revyl org switch` changes Verify's organization only when it switches to a login made for one organization. Verify doesn't follow it for a login or key that works in several, so set `REVYL_ORG_ID` there. Verify reads `REVYL_ORG_ID` when it opens a session, so a session stays in the organization it started in.
 
 ## Command line
 

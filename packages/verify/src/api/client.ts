@@ -343,7 +343,7 @@ export function edgeBlockedError(response: RawResponse): VerifyError | undefined
   return new VerifyError('EDGE_BLOCKED', 'Revyl request was blocked at the network edge (HTTP 403). Check network access or contact support. Verify will not retry this request.', { httpStatus: response.status });
 }
 
-const CHOOSE_ORGANIZATION = "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created for one organization; Verify doesn't follow `revyl org switch`.";
+const CHOOSE_ORGANIZATION = "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created for one organization; Verify doesn't follow `revyl org switch` for this key.";
 const CHANGE_ORGANIZATION = 'Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it.';
 const ORGANIZATION_REFUSALS: Record<OrganizationRefusalReason, string> = {
   organization_required: CHOOSE_ORGANIZATION,
