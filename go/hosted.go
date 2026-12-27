@@ -162,6 +162,9 @@ func (s *Session) Open(ctx context.Context, target Target) (*Session, error) {
 		request["inference"] = "local"
 	}
 	r, err := s.client.send(ctx, http.MethodPost, "/api/v1/execution/start_device", request, false, 2*time.Minute, false)
+	if isOrganizationRefusal(err) {
+		return nil, err
+	}
 	reason := refusalReason(r)
 	if err == nil && ((r.status >= 400 && r.status < 500 && r.status != 408) || (r.status == 503 && reason != "" && reason != ReasonRequestTimeout && reason != ReasonProtocolError)) {
 		return nil, hostedStartError(r, target, parentInference)

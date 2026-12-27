@@ -24,9 +24,10 @@ const (
 )
 
 type client struct {
-	base  string
-	token string
-	http  *http.Client
+	base           string
+	token          string
+	organizationID string
+	http           *http.Client
 }
 
 type response struct {
@@ -46,6 +47,10 @@ func newClient(options OpenOptions) (*client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	organizationID, err := configuredOrganizationID()
+	if err != nil {
+		return nil, "", err
+	}
 	base, err := validatedOrigin(configuredOrigin(options.BackendURL, "REVYL_BACKEND_URL", backendURL))
 	if err != nil {
 		return nil, "", err
@@ -61,7 +66,7 @@ func newClient(options OpenOptions) (*client, string, error) {
 		h = *options.HTTPClient
 	}
 	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &client{base: base, token: token, http: &h}, viewer, nil
+	return &client{base: base, token: token, organizationID: organizationID, http: &h}, viewer, nil
 }
 
 var namedBackendHost = regexp.MustCompile(`^backend-([a-z0-9-]+)\.revyl\.ai$`)
@@ -76,6 +81,15 @@ func appOfBackend(base string) string {
 		return "https://" + match[1] + ".revyl.ai"
 	}
 	return appURL
+}
+
+// configuredOrganizationID is the organization REVYL_ORG_ID chooses, or empty.
+func configuredOrganizationID() (string, error) {
+	id := strings.ToLower(strings.TrimSpace(os.Getenv("REVYL_ORG_ID")))
+	if id != "" && !uuidPattern.MatchString(id) {
+		return "", failure(ErrConfigInvalid, "REVYL_ORG_ID must be an organization's ID (a UUID), not its name.")
+	}
+	return id, nil
 }
 
 func configuredOrigin(explicit, variable, fallback string) string {
@@ -166,6 +180,9 @@ func (c *client) send(ctx context.Context, method, path string, body any, retry 
 			return response{}, contextError(ctx)
 		}
 		result, err := c.sendOnce(ctx, method, path, encoded, timeout, worker)
+		if refusal := organizationRefusal(result); err == nil && refusal != nil {
+			return result, refusal
+		}
 		transient := err != nil || result.status == 502 || result.status == 503 || result.status == 504
 		if !retry || !transient || attempt >= 2 || ctx.Err() != nil {
 			return result, err
@@ -191,6 +208,9 @@ func (c *client) sendOnce(ctx context.Context, method, path string, body []byte,
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "revyl-verify/"+Version+" "+runtime.Version())
 	req.Header.Set("X-Revyl-Client", "verify")
+	if c.organizationID != "" {
+		req.Header.Set("X-Revyl-Organization-Id", c.organizationID)
+	}
 	if worker {
 		req.Header.Set("X-Revyl-Agent", "Verify")
 		if agent, ok := ctx.Value(attributionKey{}).([2]string); ok {

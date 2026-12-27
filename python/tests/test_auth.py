@@ -8,7 +8,7 @@ from test_device import APP_ID, PROXY, START, FakeRevyl, Reply, fake, isolated_e
 
 import revyl_verify as verify
 from revyl_verify import Target, VerifyError
-from revyl_verify._transport import Client, credentials
+from revyl_verify._transport import Client, Json, credentials
 
 __all__ = ["fake", "isolated_environment"]
 
@@ -226,3 +226,21 @@ def test_backend_errors_never_echo_secrets(fake: FakeRevyl, status: int) -> None
     assert caught.value.code == ("AUTH_REJECTED" if status in (401, 403) else "API_ERROR")
     assert "secret-token" not in str(caught.value)
     assert "?key=" not in str(caught.value)
+
+
+def test_refused_organization_is_an_auth_error_not_a_busy_computer(
+    fake: FakeRevyl, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    organization = "aaaaaaaa-1111-4111-8111-111111111111"
+    monkeypatch.setenv("REVYL_ORG_ID", organization)
+    detail: dict[str, Json] = {
+        "error": "Conflict",
+        "code": "organization_required",
+        "message": "Say which organization: Acme or Beta.",
+    }
+    fake.handler = lambda r: Reply(409, {"detail": detail})
+    with pytest.raises(VerifyError) as caught:
+        fake.open(Target(platform="mac"))
+    assert (caught.value.code, caught.value.reason) == ("AUTH_REJECTED", "organization_required")
+    assert "Acme or Beta" in str(caught.value)
+    assert [r.headers["X-Revyl-Organization-Id"] for r in fake.requests] == [organization]

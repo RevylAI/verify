@@ -53,6 +53,8 @@ Verify never opens a browser when stdin or stderr is not a terminal or `CI` is s
 
 Credential precedence matches the other SDKs: a usable stored CLI login marked `local_auth_override`, then `REVYL_API_KEY`, then another usable CLI login. An expired access token can fall back to its stored API key. Never pass keys in argv, source, screenshots or logs.
 
+If you belong to several Revyl organizations, use an API key created for one of them, or set `REVYL_ORG_ID` to the organization's id. With neither, calls raise `AUTH_REJECTED` with `reason="organization_required"` and a message listing your organizations. Verify doesn't follow `revyl org switch`.
+
 ## Inside a revyl-macos GitHub Actions job
 
 `current_computer()` and `async_current_computer()` attach to `REVYL_COMPUTER_ID` with normal credential resolution, non-owning by default. They never create a computer, raise `COMPUTER_ID_MISSING` when the ID is unset or blank, and reject invalid IDs with `INVALID_ARGUMENT`. The job's owner releases the computer; closing the attachment only cleans up hosted children.

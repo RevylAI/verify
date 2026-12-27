@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { VerifyError, errorMessage, type RefusalReason } from '../errors.js';
+import { VerifyError, errorMessage, isVerifyError, type OrganizationRefusalReason, type RefusalReason } from '../errors.js';
 import { VERSION } from '../version.js';
 import { profileRefusalError, type SessionProfilePlan } from '../session-profile.js';
 import type {
@@ -21,6 +21,9 @@ export const DEFAULT_APP_URL = 'https://app.revyl.ai';
 /** Sent on every request so Revyl can attribute sessions that Verify starts. */
 export const CLIENT_HEADER_VALUE = 'verify';
 
+const ORGANIZATION_HEADER = 'X-Revyl-Organization-Id';
+const ORGANIZATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [500, 1500];
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
@@ -28,6 +31,8 @@ const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 export interface RevylClientOptions {
   token: string;
   backendUrl?: string;
+  /** The organization requests are for. Defaults to REVYL_ORG_ID; null names none, for signing in and out. */
+  organizationId?: string | null;
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
 }
@@ -49,16 +54,18 @@ export interface RawResponse {
 
 export class RevylClient {
   readonly backendUrl: string;
-  /** Tells clients for different backends or keys apart, for per-process caches, without holding the key itself. */
+  /** Tells clients for different backends, keys or organizations apart, for per-process caches, without holding the key itself. */
   readonly identity: string;
   private readonly token: string;
+  private readonly organizationId: string | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
 
   constructor(options: RevylClientOptions) {
     this.token = options.token;
     this.backendUrl = validateBackendUrl(options.backendUrl ?? (process.env.REVYL_BACKEND_URL?.trim() || DEFAULT_BACKEND_URL));
-    this.identity = createHash('sha256').update(`${this.backendUrl}\n${options.token}`).digest('hex');
+    this.organizationId = options.organizationId === null ? undefined : validateOrganizationId(options.organizationId ?? process.env.REVYL_ORG_ID);
+    this.identity = createHash('sha256').update(`${this.backendUrl}\n${options.token}\n${this.organizationId ?? ''}`).digest('hex');
     this.fetchImpl = options.fetch ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
@@ -76,6 +83,8 @@ export class RevylClient {
       const retryable = outcome instanceof Error || RETRYABLE_STATUSES.has(outcome.status);
       if (!retryable || attempt >= attempts || options.signal?.aborted) {
         if (outcome instanceof Error) throw outcome;
+        const refusal = organizationRefusal(outcome);
+        if (refusal) throw refusal;
         return outcome;
       }
       await delay(RETRY_DELAYS_MS[attempt - 1] ?? 1500, undefined, { signal: options.signal }).catch(() => undefined);
@@ -209,6 +218,7 @@ export class RevylClient {
       'User-Agent': `revyl-verify/${VERSION} node/${process.versions.node}`,
       'X-Revyl-Client': CLIENT_HEADER_VALUE,
       Accept: 'application/json',
+      ...(this.organizationId ? { [ORGANIZATION_HEADER]: this.organizationId } : {}),
       ...options.headers,
     };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -333,6 +343,37 @@ export function edgeBlockedError(response: RawResponse): VerifyError | undefined
   return new VerifyError('EDGE_BLOCKED', 'Revyl request was blocked at the network edge (HTTP 403). Check network access or contact support. Verify will not retry this request.', { httpStatus: response.status });
 }
 
+const CHOOSE_ORGANIZATION = "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created for one organization; Verify doesn't follow `revyl org switch`.";
+const CHANGE_ORGANIZATION = 'Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it.';
+const ORGANIZATION_REFUSALS: Record<OrganizationRefusalReason, string> = {
+  organization_required: CHOOSE_ORGANIZATION,
+  organization_not_member: CHANGE_ORGANIZATION,
+  organization_mismatch: CHANGE_ORGANIZATION,
+  organization_header_malformed: CHANGE_ORGANIZATION,
+  organization_header_not_allowed: CHANGE_ORGANIZATION,
+  api_key_organization_mismatch: CHANGE_ORGANIZATION,
+  api_key_organization_not_member: 'Use an API key whose owner is a member of the organization.',
+};
+
+/** Revyl's refusal of the organization a request is for, which it answers before doing anything. */
+function organizationRefusal(response: RawResponse): VerifyError | undefined {
+  if (![400, 403, 409].includes(response.status)) return undefined;
+  let detail: { code?: unknown; message?: unknown } | null | undefined;
+  try {
+    detail = (JSON.parse(new TextDecoder().decode(response.body)) as { detail?: typeof detail } | null)?.detail;
+  } catch {
+    return undefined;
+  }
+  const reason = detail?.code;
+  if (typeof reason !== 'string' || !Object.hasOwn(ORGANIZATION_REFUSALS, reason)) return undefined;
+  const message = typeof detail?.message === 'string' ? ` ${detail.message.trim()}` : '';
+  return new VerifyError('AUTH_REJECTED', `Revyl refused this request's organization (HTTP ${response.status}, ${reason}).${message} ${ORGANIZATION_REFUSALS[reason as OrganizationRefusalReason]}`, { reason: reason as OrganizationRefusalReason, httpStatus: response.status });
+}
+
+export function isOrganizationRefusal(error: unknown): error is VerifyError {
+  return isVerifyError(error) && error.reason !== undefined && Object.hasOwn(ORGANIZATION_REFUSALS, error.reason);
+}
+
 const REFUSAL_REASONS = new Set<RefusalReason>([
   'web_runtime_unavailable', 'web_runtime_not_configured', 'computer_limit', 'runtime_unavailable', 'computer_runtime_unavailable',
   'computer_at_capacity', 'computer_platform_at_capacity', 'computer_not_running', 'computer_cannot_host_platform', 'computer_not_found',
@@ -388,6 +429,13 @@ function responseKnownDetail<T extends string>(response: RawResponse, codes: Rea
   } catch {
     return undefined;
   }
+}
+
+function validateOrganizationId(raw: string | undefined): string | undefined {
+  const id = raw?.trim().toLowerCase();
+  if (!id) return undefined;
+  if (!ORGANIZATION_ID.test(id)) throw new VerifyError('CONFIG_INVALID', "REVYL_ORG_ID must be an organization's id (a UUID), not its name.");
+  return id;
 }
 
 function validateBackendUrl(raw: string, label = 'backend'): string {

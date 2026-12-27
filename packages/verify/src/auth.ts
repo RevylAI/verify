@@ -59,7 +59,7 @@ export function missingCredentialsMessage(options: { backendUrl?: string; appUrl
 
 function apiKeysOrigin(options: { backendUrl?: string; appUrl?: string }): string {
   try {
-    return appUrl(options.appUrl, new RevylClient({ token: '', backendUrl: options.backendUrl }).backendUrl);
+    return appUrl(options.appUrl, new RevylClient({ token: '', backendUrl: options.backendUrl, organizationId: null }).backendUrl);
   } catch {
     return DEFAULT_APP_URL;
   }

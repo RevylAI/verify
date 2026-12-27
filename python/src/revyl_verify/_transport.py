@@ -51,8 +51,18 @@ _ResponseRefusalReason = Literal[
     "protocol_error",
     "computer_local_inference_unavailable",
 ]
+OrganizationRefusalReason = Literal[
+    "organization_required",
+    "organization_not_member",
+    "organization_mismatch",
+    "organization_header_malformed",
+    "organization_header_not_allowed",
+    "api_key_organization_mismatch",
+    "api_key_organization_not_member",
+]
 RefusalReason = Literal[
     _ResponseRefusalReason,
+    OrganizationRefusalReason,
     "session_profile_undefined",
     "session_profile_source_required",
     "session_profile_files_need_named",
@@ -396,6 +406,53 @@ def _configured_origin(explicit: str | None, variable: str, default: str, app: b
     return default
 
 
+def _organization_id() -> str | None:
+    """The organization REVYL_ORG_ID chooses, if any."""
+    value = os.environ.get("REVYL_ORG_ID", "").strip().lower()
+    if not value:
+        return None
+    if not re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value):
+        raise VerifyError(
+            "CONFIG_INVALID", "REVYL_ORG_ID must be an organization's id (a UUID), not its name."
+        )
+    return value
+
+
+def _organization_refusal(response: Response) -> VerifyError | None:
+    """Revyl's refusal of the organization a request is for, answered before doing anything."""
+    if response.status not in (400, 403, 409):
+        return None
+    try:
+        detail = obj(response.json()).get("detail")
+    except VerifyError:
+        return None
+    reason = detail.get("code") if isinstance(detail, dict) else None
+    if not isinstance(detail, dict) or reason not in get_args(OrganizationRefusalReason):
+        return None
+    if reason == "organization_required":
+        fix = (
+            "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created "
+            "for one organization; Verify doesn't follow `revyl org switch`."
+        )
+    elif reason == "api_key_organization_not_member":
+        fix = "Use an API key whose owner is a member of the organization."
+    else:
+        fix = "Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it."
+    said = detail.get("message")
+    message = f" {said.strip()}" if isinstance(said, str) else ""
+    return VerifyError(
+        "AUTH_REJECTED",
+        f"Revyl refused this request's organization (HTTP {response.status}, {reason})."
+        f"{message} {fix}",
+        reason=cast(OrganizationRefusalReason, reason),
+        http_status=response.status,
+    )
+
+
+def is_organization_refusal(error: VerifyError) -> bool:
+    return error.reason in get_args(OrganizationRefusalReason)
+
+
 def refusal_reason(response: Response) -> RefusalReason | None:
     try:
         raw = obj(response.json())
@@ -619,6 +676,7 @@ class Client:
     ) -> None:
         self.base = backend_origin(backend_url)
         self.app = app_origin(app_url, self.base)
+        self._organization_id = _organization_id()
         self._token = credentials(self.base, self.app, cancellation)
 
     def request(
@@ -640,6 +698,9 @@ class Client:
                 if not retry or attempt == 2:
                     raise
             else:
+                refusal = _organization_refusal(response)
+                if refusal is not None:
+                    raise refusal
                 if not retry or response.status not in (502, 503, 504) or attempt == 2:
                     return response
             deadline.pause((0.5, 1.5)[min(attempt, 1)])
@@ -660,6 +721,8 @@ class Client:
             "User-Agent": "revyl-verify/0.7.5 python",
             "X-Revyl-Client": "verify",
         }
+        if self._organization_id is not None:
+            headers["X-Revyl-Organization-Id"] = self._organization_id
         if worker:
             headers["X-Revyl-Agent"] = "Verify"
         if method == "POST" and path.endswith("/operations"):

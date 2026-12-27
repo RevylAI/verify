@@ -14,7 +14,7 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
   const existing = options.force ? undefined : await resolveCredentials();
   if (existing) return existing;
   if (!process.stdin.isTTY || !process.stderr.isTTY || process.env.CI) throw new VerifyError('AUTH_MISSING', `${missingCredentialsMessage(options)} Set the REVYL_API_KEY secret for non-interactive runs.`);
-  const backendUrl = new RevylClient({ token: '', backendUrl: options.backendUrl }).backendUrl;
+  const backendUrl = new RevylClient({ token: '', backendUrl: options.backendUrl, organizationId: null }).backendUrl;
   const viewerOrigin = new URL(appUrl(options.appUrl, backendUrl)).origin;
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -47,11 +47,11 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
       if (credential.state === 'denied') throw new VerifyError('AUTH_REJECTED', 'The Revyl login request was denied. Run your script again to sign in, or run npx @revyl/verify login.');
       if (credential.state !== 'approved') throw invalidResponse();
       const token = requiredString(credential, 'api_key_token');
-      const who = await new RevylClient({ token, backendUrl }).whoAmI();
+      const who = await new RevylClient({ token, backendUrl, organizationId: null }).whoAmI();
       const concurrent = await resolveCredentials();
       if (concurrent) {
         try {
-          await new RevylClient({ token: concurrent.token, backendUrl }).whoAmI();
+          await new RevylClient({ token: concurrent.token, backendUrl, organizationId: null }).whoAmI();
           return concurrent;
         } catch (error) {
           if (!isVerifyError(error) || error.code !== 'AUTH_REJECTED') throw error;

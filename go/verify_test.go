@@ -441,6 +441,24 @@ func TestCredentials(t *testing.T) {
 	}
 }
 
+func TestRefusedOrganizationIsAnAuthErrorNotABusyComputer(t *testing.T) {
+	const organization = "aaaaaaaa-1111-4111-8111-111111111111"
+	f := newFake(t)
+	t.Setenv("REVYL_ORG_ID", organization)
+	f.handler = func(w http.ResponseWriter, _ *http.Request, _ map[string]any) bool {
+		writeJSON(w, 409, map[string]any{"detail": map[string]any{"error": "Conflict", "code": "organization_required", "message": "Say which organization: Acme or Beta."}})
+		return true
+	}
+	_, err := verify.Open(context.Background(), verify.Target{Platform: verify.Mac}, verify.OpenOptions{BackendURL: f.server.URL})
+	requireCode(t, err, verify.ErrAuthRejected)
+	if !strings.Contains(err.Error(), "Acme or Beta") {
+		t.Fatalf("error lost Revyl's message: %v", err)
+	}
+	if len(f.requests) != 1 || f.requests[0].Header.Get("X-Revyl-Organization-Id") != organization {
+		t.Fatalf("requests = %+v, want one naming the organization", f.requests)
+	}
+}
+
 func TestReadRetriesButNoMutationReplay(t *testing.T) {
 	t.Run("read-retry", func(t *testing.T) {
 		f := newFake(t)

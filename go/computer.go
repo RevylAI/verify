@@ -734,6 +734,9 @@ func (s *Session) computerRequestTimeout(ctx context.Context, method, suffix str
 			return r, &Error{Code: ErrTimeout, HTTPStatus: 409, Message: fmt.Sprintf("The %s computer's session profile%s is still running, so Revyl refused this call without running it (session_profile_running), and Verify stopped waiting at its timeout. Wait for the profile to finish, then try again. See %s", s.platform, name, s.viewer)}
 		}
 	}
+	if isOrganizationRefusal(err) {
+		return r, err
+	}
 	if err != nil {
 		var typed *Error
 		cause := err

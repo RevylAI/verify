@@ -74,6 +74,16 @@ Computers do not accept `idleTimeoutSeconds`, image, provider, or cwd. The serve
 | Variable | Meaning |
 | --- | --- |
 | `REVYL_API_KEY` | API key. Wins over a stored CLI login unless that login is usable and marked `local_auth_override`. Without an environment key, a usable stored login is used; expired access tokens fall back to a stored API key. |
+| `REVYL_ORG_ID` | The id of the organization to work in, when you belong to several. See [choose an organization](#choose-an-organization). |
+
+## Choose an organization
+
+If you belong to one Revyl organization, skip this. If you belong to several, tell Verify which one to work in, in TypeScript, Python and Go alike:
+
+- Use an API key created for one organization. It works only there, so leave `REVYL_ORG_ID` unset. This suits CI best.
+- Or set `REVYL_ORG_ID` to the organization's id (a UUID, not its name). Verify sends it with every request to Revyl's API, and nowhere else. Signing in and out ignores it.
+
+With neither, Revyl refuses requests that don't say which organization they are for, and Verify throws `AUTH_REJECTED` with reason `organization_required` and a message listing your organizations and their ids. Verify doesn't follow `revyl org switch`, even when it uses the Revyl CLI's saved login. Verify reads `REVYL_ORG_ID` when it opens a session, so a session stays in the organization it started in.
 
 ## Command line
 

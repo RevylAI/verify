@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RevylClient } from '../src/api/client.js';
+import { ComputerSession } from '../src/computer-session.js';
 import { FakeRevyl, json } from './helpers/fake-revyl.js';
 
 describe('RevylClient', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it('does not echo a malformed backend setting into a printable error', () => {
     expect(() => new RevylClient({ token: 'test', backendUrl: 'not-a-url private-value' })).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID', message: 'The backend URL is not a valid URL.' }));
   });
@@ -33,6 +36,15 @@ describe('RevylClient', () => {
   it('turns 401 into an actionable auth error', async () => {
     const fake = new FakeRevyl().on('GET', /get_user_uuid/, () => json({ detail: 'Invalid token' }, 401));
     await expect(fake.client().whoAmI()).rejects.toMatchObject({ code: 'AUTH_REJECTED', message: expect.stringContaining('REVYL_API_KEY') });
+  });
+
+  it('reports a refused organization as an auth error, not a busy computer', async () => {
+    const organization = 'aaaaaaaa-1111-4111-8111-111111111111';
+    vi.stubEnv('REVYL_ORG_ID', organization);
+    const fake = new FakeRevyl().on('POST', /computer-runs$/, () => json({ detail: { error: 'Conflict', code: 'organization_required', message: 'Say which organization: Acme or Beta.' } }, 409));
+    const start = ComputerSession.start(fake.client(), { name: 'mac', platform: 'mac', startTimeout: 10_000 }, { stepTimeout: 1_000, log: undefined, appUrl: undefined });
+    await expect(start).rejects.toMatchObject({ code: 'AUTH_REJECTED', reason: 'organization_required', message: expect.stringContaining('Acme or Beta') });
+    expect(fake.requests.map((request) => request.headers.get('x-revyl-organization-id'))).toEqual([organization]);
   });
 
   it('refuses a plain-HTTP backend that is not loopback', () => {

@@ -82,6 +82,7 @@ from ._transport import (
     VerifyError,
     edge_blocked_error,
     http_error,
+    is_organization_refusal,
     obj,
     refusal_reason,
     seconds,
@@ -380,9 +381,17 @@ class Session:
                 track(session)
             for attempt in range(len(REPOSITORY_RETRY_DELAYS) + 1):
                 refused = False
-                response = client.request(
-                    "POST", "/api/v1/execution/start_device", body, deadline=deadline, timeout=120
-                )
+                try:
+                    response = client.request(
+                        "POST",
+                        "/api/v1/execution/start_device",
+                        body,
+                        deadline=deadline,
+                        timeout=120,
+                    )
+                except VerifyError as request_error:
+                    refused = is_organization_refusal(request_error)
+                    raise
                 if 200 <= response.status < 300:
                     break
                 refused = response.status in (400, 401, 403, 404, 405, 422, 429)
@@ -1785,7 +1794,7 @@ class Session:
         self._computer_only()
 
 
-_WEB_APP_IDS: dict[tuple[str, str, str, str], str] = {}
+_WEB_APP_IDS: dict[tuple[str, str, str, str, str], str] = {}
 _WEB_APP_LOCK = threading.Lock()
 
 
@@ -1837,7 +1846,7 @@ def _web_app_id(
     )
     host = hostname if parts.port in (None, 443) else f"{hostname}:{parts.port}"
     app_name = trim_app_name(target.app_name) if target.app_name is not None else None
-    key = (client.base, client._token, host, app_name or "")
+    key = (client.base, client._token, client._organization_id or "", host, app_name or "")
     with _WEB_APP_LOCK:
         cached = _WEB_APP_IDS.get(key)
     if cached:

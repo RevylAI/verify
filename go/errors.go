@@ -3,6 +3,7 @@ package verify
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -54,6 +55,14 @@ const (
 	ReasonInferenceUnavailable              RefusalReason = "inference_unavailable"
 	ReasonStepEngineUnavailable             RefusalReason = "step_engine_unavailable"
 	ReasonFileTransferUnsupported           RefusalReason = "file_transfer_unsupported"
+
+	ReasonOrganizationRequired         RefusalReason = "organization_required"
+	ReasonOrganizationNotMember        RefusalReason = "organization_not_member"
+	ReasonOrganizationMismatch         RefusalReason = "organization_mismatch"
+	ReasonOrganizationHeaderMalformed  RefusalReason = "organization_header_malformed"
+	ReasonOrganizationHeaderNotAllowed RefusalReason = "organization_header_not_allowed"
+	ReasonAPIKeyOrganizationMismatch   RefusalReason = "api_key_organization_mismatch"
+	ReasonAPIKeyOrganizationNotMember  RefusalReason = "api_key_organization_not_member"
 )
 
 func (c Code) Error() string { return string(c) }
@@ -117,6 +126,48 @@ func (e *Error) Is(target error) bool {
 }
 
 func failure(code Code, message string) error { return &Error{Code: code, Message: message} }
+
+const changeOrganization = "Set REVYL_ORG_ID to the ID of an organization this API key works in, or unset it."
+
+var organizationRefusals = map[RefusalReason]string{
+	ReasonOrganizationRequired:         "In Verify, set REVYL_ORG_ID to that organization's ID or use an API key created for one organization; Verify doesn't follow `revyl org switch`.",
+	ReasonOrganizationNotMember:        changeOrganization,
+	ReasonOrganizationMismatch:         changeOrganization,
+	ReasonOrganizationHeaderMalformed:  changeOrganization,
+	ReasonOrganizationHeaderNotAllowed: changeOrganization,
+	ReasonAPIKeyOrganizationMismatch:   changeOrganization,
+	ReasonAPIKeyOrganizationNotMember:  "Use an API key whose owner is a member of the organization.",
+}
+
+// organizationRefusal is Revyl's refusal of the organization a request is for, which it answers before doing anything, or nil.
+func organizationRefusal(r response) error {
+	if r.status != 400 && r.status != 403 && r.status != 409 {
+		return nil
+	}
+	var body struct {
+		Detail struct {
+			Code    RefusalReason `json:"code"`
+			Message string        `json:"message"`
+		} `json:"detail"`
+	}
+	if json.Unmarshal(r.body, &body) != nil {
+		return nil
+	}
+	fix, ok := organizationRefusals[body.Detail.Code]
+	if !ok {
+		return nil
+	}
+	message := strings.TrimSpace(body.Detail.Message)
+	if message != "" {
+		message += " "
+	}
+	return &Error{Code: ErrAuthRejected, Reason: body.Detail.Code, HTTPStatus: r.status, Message: fmt.Sprintf("Revyl refused this request's organization (HTTP %d, %s). %s%s", r.status, body.Detail.Code, message, fix)}
+}
+
+func isOrganizationRefusal(err error) bool {
+	var typed *Error
+	return errors.As(err, &typed) && organizationRefusals[typed.Reason] != ""
+}
 
 func refusalReason(r response) RefusalReason {
 	var raw struct {
