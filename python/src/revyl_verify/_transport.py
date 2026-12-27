@@ -290,30 +290,37 @@ def _invalid_constant(value: str) -> None:
     raise ValueError
 
 
-def stored_or_env_token() -> str:
+def read_stored_credentials() -> dict[str, Json]:
+    """credentials.json: the login in use, beside the CLI's logins for other organizations."""
     try:
         raw = (Path.home() / ".revyl" / "credentials.json").read_bytes()
     except FileNotFoundError:
-        stored: dict[str, Json] = {}
+        return {}
     except OSError:
         raise VerifyError(
             "AUTH_MISSING", "Cannot read the Revyl CLI login. Run 'revyl auth login' again."
         ) from None
-    else:
-        try:
-            stored = obj(Response(200, raw).json())
+    try:
+        stored = obj(Response(200, raw).json())
+        others = stored.get("other_logins") or []
+        if not isinstance(others, list):
+            raise ValueError
+        for login in (stored, *map(obj, others)):
             for field in ("api_key", "access_token", "expires_at"):
-                if field in stored and not isinstance(stored[field], str):
+                if field in login and not isinstance(login[field], str):
                     raise ValueError
-            if "local_auth_override" in stored and not isinstance(
-                stored["local_auth_override"], bool
-            ):
-                raise ValueError
-        except (VerifyError, ValueError):
-            raise VerifyError(
-                "AUTH_MISSING",
-                "Revyl CLI credentials are not valid JSON. Run 'revyl auth login' again.",
-            ) from None
+        if "local_auth_override" in stored and not isinstance(stored["local_auth_override"], bool):
+            raise ValueError
+    except (VerifyError, ValueError):
+        raise VerifyError(
+            "AUTH_MISSING",
+            "Revyl CLI credentials are not valid JSON. Run 'revyl auth login' again.",
+        ) from None
+    return stored
+
+
+def login_token(stored: dict[str, Json]) -> str:
+    """The token a saved login authenticates with now, or an empty string."""
     api_key = stored.get("api_key")
     token = api_key if isinstance(api_key, str) else ""
     access = stored.get("access_token")
@@ -327,14 +334,27 @@ def stored_or_env_token() -> str:
                 usable = False
         if usable:
             token = access
+    return token
+
+
+def stored_or_env_token() -> str:
+    return _stored_or_env()[0]
+
+
+def _stored_or_env() -> tuple[str, str | None]:
+    """The token to use, and the organization `revyl org switch` saved when it's a saved login's."""
+    stored = read_stored_credentials()
+    token = login_token(stored)
     key = os.environ.get("REVYL_API_KEY", "").strip()
     if (
         key
         and not key.startswith("${")
         and not (stored.get("local_auth_override") is True and token)
     ):
-        token = key
-    return token
+        return key, None
+    switched = stored.get("switched_organization")
+    organization = switched.get("id") if isinstance(switched, dict) else None
+    return token, organization if isinstance(organization, str) else None
 
 
 def credentials(
@@ -406,14 +426,13 @@ def _configured_origin(explicit: str | None, variable: str, default: str, app: b
     return default
 
 
-def _organization_id() -> str | None:
-    """The organization REVYL_ORG_ID chooses, if any."""
-    value = os.environ.get("REVYL_ORG_ID", "").strip().lower()
+def _organization_id(source: str, raw: str | None) -> str | None:
+    value = (raw or "").strip().lower()
     if not value:
         return None
     if not re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value):
         raise VerifyError(
-            "CONFIG_INVALID", "REVYL_ORG_ID must be an organization's id (a UUID), not its name."
+            "CONFIG_INVALID", f"{source} must be an organization's id (a UUID), not its name."
         )
     return value
 
@@ -431,13 +450,17 @@ def _organization_refusal(response: Response) -> VerifyError | None:
         return None
     if reason == "organization_required":
         fix = (
-            "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created "
-            "for one organization; Verify doesn't follow `revyl org switch` for this key."
+            "In Verify, set REVYL_ORG_ID to that organization's id, use an API key created "
+            "for one organization, or, with a saved Revyl login, run `revyl org switch`; "
+            "REVYL_API_KEY doesn't follow the switch."
         )
     elif reason == "api_key_organization_not_member":
         fix = "Use an API key whose owner is a member of the organization."
     else:
-        fix = "Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it."
+        fix = (
+            "Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it. "
+            "With a saved Revyl login, run `revyl org switch` instead."
+        )
     said = detail.get("message")
     message = f" {said.strip()}" if isinstance(said, str) else ""
     return VerifyError(
@@ -676,8 +699,14 @@ class Client:
     ) -> None:
         self.base = backend_origin(backend_url)
         self.app = app_origin(app_url, self.base)
-        self._organization_id = _organization_id()
+        self._organization_id = _organization_id("REVYL_ORG_ID", os.environ.get("REVYL_ORG_ID"))
         self._token = credentials(self.base, self.app, cancellation)
+        if self._organization_id is None:
+            token, switched = _stored_or_env()
+            if token == self._token:
+                self._organization_id = _organization_id(
+                    "The organization `revyl org switch` saved", switched
+                )
 
     def request(
         self,

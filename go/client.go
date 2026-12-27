@@ -43,11 +43,14 @@ type response struct {
 type attributionKey struct{}
 
 func newClient(options OpenOptions) (*client, string, error) {
-	token, err := credentials()
+	token, switchedOrganizationID, err := credentials()
 	if err != nil {
 		return nil, "", err
 	}
-	organizationID, err := configuredOrganizationID()
+	organizationID, err := validatedOrganizationID("REVYL_ORG_ID", os.Getenv("REVYL_ORG_ID"))
+	if err == nil && organizationID == "" {
+		organizationID, err = validatedOrganizationID("The organization `revyl org switch` saved", switchedOrganizationID)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -83,11 +86,10 @@ func appOfBackend(base string) string {
 	return appURL
 }
 
-// configuredOrganizationID is the organization REVYL_ORG_ID chooses, or empty.
-func configuredOrganizationID() (string, error) {
-	id := strings.ToLower(strings.TrimSpace(os.Getenv("REVYL_ORG_ID")))
+func validatedOrganizationID(source, raw string) (string, error) {
+	id := strings.ToLower(strings.TrimSpace(raw))
 	if id != "" && !uuidPattern.MatchString(id) {
-		return "", failure(ErrConfigInvalid, "REVYL_ORG_ID must be an organization's ID (a UUID), not its name.")
+		return "", failure(ErrConfigInvalid, source+" must be an organization's ID (a UUID), not its name.")
 	}
 	return id, nil
 }
@@ -114,24 +116,28 @@ func validatedOrigin(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-func credentials() (string, error) {
+// credentials returns the token to use and, when it is a saved login's, the organization `revyl org switch` saved.
+func credentials() (token, switchedOrganizationID string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", failure(ErrAuthMissing, "Cannot locate the Revyl CLI login directory.")
+		return "", "", failure(ErrAuthMissing, "Cannot locate the Revyl CLI login directory.")
 	}
 	var stored struct {
 		APIKey            string `json:"api_key"`
 		AccessToken       string `json:"access_token"`
 		ExpiresAt         string `json:"expires_at"`
 		LocalAuthOverride bool   `json:"local_auth_override"`
+		Switched          struct {
+			ID string `json:"id"`
+		} `json:"switched_organization"`
 	}
 	raw, err := os.ReadFile(filepath.Join(home, ".revyl", "credentials.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", failure(ErrAuthMissing, "Cannot read the Revyl CLI login. Run 'revyl auth login' again.")
+		return "", "", failure(ErrAuthMissing, "Cannot read the Revyl CLI login. Run 'revyl auth login' again.")
 	}
 	if err == nil {
 		if json.Unmarshal(raw, &stored) != nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return "", failure(ErrAuthMissing, "Revyl CLI credentials are not valid JSON. Run 'revyl auth login' again.")
+			return "", "", failure(ErrAuthMissing, "Revyl CLI credentials are not valid JSON. Run 'revyl auth login' again.")
 		}
 	}
 	storedToken := stored.APIKey
@@ -143,12 +149,12 @@ func credentials() (string, error) {
 	}
 	key := strings.TrimSpace(os.Getenv("REVYL_API_KEY"))
 	if key != "" && !strings.HasPrefix(key, "${") && !(stored.LocalAuthOverride && storedToken != "") {
-		return key, nil
+		return key, "", nil
 	}
 	if storedToken != "" {
-		return storedToken, nil
+		return storedToken, stored.Switched.ID, nil
 	}
-	return "", failure(ErrAuthMissing, "No Revyl credentials found. Set REVYL_API_KEY or run 'revyl auth login'.")
+	return "", "", failure(ErrAuthMissing, "No Revyl credentials found. Set REVYL_API_KEY or run 'revyl auth login'.")
 }
 
 func contextError(ctx context.Context) error {

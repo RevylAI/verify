@@ -114,6 +114,8 @@ export interface WhoAmI {
   user_id?: string | null;
   org_id?: string | null;
   org_name?: string | null;
+  /** Whether the credentials work only in org_id. */
+  organization_pinned?: boolean;
   email?: string | null;
 }
 

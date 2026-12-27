@@ -31,7 +31,7 @@ const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 export interface RevylClientOptions {
   token: string;
   backendUrl?: string;
-  /** The organization requests are for. Defaults to REVYL_ORG_ID; null names none, for signing in and out. */
+  /** The organization requests are for when REVYL_ORG_ID names none. null names none either way, for signing in and out. */
   organizationId?: string | null;
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
@@ -64,7 +64,7 @@ export class RevylClient {
   constructor(options: RevylClientOptions) {
     this.token = options.token;
     this.backendUrl = validateBackendUrl(options.backendUrl ?? (process.env.REVYL_BACKEND_URL?.trim() || DEFAULT_BACKEND_URL));
-    this.organizationId = options.organizationId === null ? undefined : validateOrganizationId(options.organizationId ?? process.env.REVYL_ORG_ID);
+    this.organizationId = options.organizationId === null ? undefined : validateOrganizationId('REVYL_ORG_ID', process.env.REVYL_ORG_ID) ?? validateOrganizationId('The organization `revyl org switch` saved', options.organizationId);
     this.identity = createHash('sha256').update(`${this.backendUrl}\n${options.token}\n${this.organizationId ?? ''}`).digest('hex');
     this.fetchImpl = options.fetch ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -343,8 +343,8 @@ export function edgeBlockedError(response: RawResponse): VerifyError | undefined
   return new VerifyError('EDGE_BLOCKED', 'Revyl request was blocked at the network edge (HTTP 403). Check network access or contact support. Verify will not retry this request.', { httpStatus: response.status });
 }
 
-const CHOOSE_ORGANIZATION = "In Verify, set REVYL_ORG_ID to that organization's id or use an API key created for one organization; Verify doesn't follow `revyl org switch` for this key.";
-const CHANGE_ORGANIZATION = 'Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it.';
+const CHOOSE_ORGANIZATION = "In Verify, set REVYL_ORG_ID to that organization's id, use an API key created for one organization, or, with a saved Revyl login, run `revyl org switch`; REVYL_API_KEY doesn't follow the switch.";
+const CHANGE_ORGANIZATION = 'Set REVYL_ORG_ID to the id of an organization this API key works in, or unset it. With a saved Revyl login, run `revyl org switch` instead.';
 const ORGANIZATION_REFUSALS: Record<OrganizationRefusalReason, string> = {
   organization_required: CHOOSE_ORGANIZATION,
   organization_not_member: CHANGE_ORGANIZATION,
@@ -431,10 +431,10 @@ function responseKnownDetail<T extends string>(response: RawResponse, codes: Rea
   }
 }
 
-function validateOrganizationId(raw: string | undefined): string | undefined {
+function validateOrganizationId(source: string, raw: string | undefined): string | undefined {
   const id = raw?.trim().toLowerCase();
   if (!id) return undefined;
-  if (!ORGANIZATION_ID.test(id)) throw new VerifyError('CONFIG_INVALID', "REVYL_ORG_ID must be an organization's id (a UUID), not its name.");
+  if (!ORGANIZATION_ID.test(id)) throw new VerifyError('CONFIG_INVALID', `${source} must be an organization's id (a UUID), not its name.`);
   return id;
 }
 

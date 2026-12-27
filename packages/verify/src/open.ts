@@ -51,7 +51,7 @@ export async function attach(computerId: string, options: AttachOptions = {}): P
   if (options.stopOnClose !== undefined && typeof options.stopOnClose !== 'boolean') throw new VerifyError('INVALID_ARGUMENT', 'stopOnClose must be a boolean.');
   const credentials = await credentialsForUse(options);
   const log = options.log === false ? undefined : (options.log ?? ((line: string) => void process.stderr.write(`[verify] ${line}\n`)));
-  return ComputerSession.attach(new RevylClient({ token: credentials.token, backendUrl: options.backendUrl }), computerId, { stepTimeout: DEFAULT_STEP_TIMEOUT_MS, log, appUrl: options.appUrl, stopOnClose: options.stopOnClose });
+  return ComputerSession.attach(new RevylClient({ token: credentials.token, organizationId: credentials.organizationId, backendUrl: options.backendUrl }), computerId, { stepTimeout: DEFAULT_STEP_TIMEOUT_MS, log, appUrl: options.appUrl, stopOnClose: options.stopOnClose });
 }
 
 export async function currentComputer(options: AttachOptions = {}): Promise<ComputerSession> {
@@ -87,7 +87,7 @@ export async function open(target: string | TargetConfig, options: OpenOptions =
   const profile = await planSessionProfile(options.profile, resolved.platform, process.cwd());
   const credentials = await credentialsForUse(options);
   const log = options.log === false ? undefined : (options.log ?? ((line: string) => void process.stderr.write(`[verify] ${line}\n`)));
-  const client = new RevylClient({ token: credentials.token, backendUrl: options.backendUrl });
+  const client = new RevylClient({ token: credentials.token, organizationId: credentials.organizationId, backendUrl: options.backendUrl });
   const chosen = resolved;
   const start = (plan: SessionProfilePlan | undefined): Promise<OpenedSession> =>
     chosen.platform === 'mac' || chosen.platform === 'linux'

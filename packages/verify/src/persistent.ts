@@ -342,7 +342,7 @@ export async function deleteSnapshot(snapshot: string, options: PersistentOption
 async function connect(options: PersistentOptions): Promise<{ client: RevylClient; log: ((line: string) => void) | undefined }> {
   const credentials = await credentialsForUse(options);
   const log = options.log === false ? undefined : (options.log ?? ((line: string) => void process.stderr.write(`[verify] ${line}\n`)));
-  return { client: new RevylClient({ token: credentials.token, backendUrl: options.backendUrl }), log };
+  return { client: new RevylClient({ token: credentials.token, organizationId: credentials.organizationId, backendUrl: options.backendUrl }), log };
 }
 
 async function findComputer(client: RevylClient, reference: string, signal: AbortSignal): Promise<{ id: string; status?: PersistentComputer }> {

@@ -9,15 +9,28 @@ export type CredentialSource = 'REVYL_API_KEY' | 'revyl-cli-login';
 export interface Credentials {
   token: string;
   source: CredentialSource;
+  /** The organization `revyl org switch` saved, which only a saved login follows. */
+  organizationId?: string;
 }
 
-export interface StoredRevylCredentials {
+export interface StoredRevylLogin {
   api_key?: string;
   /** The id of the API key a browser sign-in created, which logout revokes. */
   api_key_id?: string;
   access_token?: string;
   expires_at?: string;
+  user_id?: string;
+  org_id?: string;
+  org_name?: string;
+  /** Whether the login works only in org_id. */
+  organization_pinned?: boolean;
   local_auth_override?: boolean;
+}
+
+/** credentials.json: the login in use, and beside it the Revyl CLI's logins for other organizations. */
+export interface StoredRevylCredentials extends StoredRevylLogin {
+  other_logins?: StoredRevylLogin[];
+  switched_organization?: { id?: string };
 }
 
 const ACCESS_TOKEN_EXPIRY_MARGIN_MS = 60_000;
@@ -44,9 +57,31 @@ export async function resolveCredentials(
     return { token: envKey, source: 'REVYL_API_KEY' };
   }
   if (storedToken) {
-    return { token: storedToken, source: 'revyl-cli-login' };
+    return { token: storedToken, source: 'revyl-cli-login', organizationId: stored?.switched_organization?.id };
   }
   return undefined;
+}
+
+/** Every saved login, the one in use first. */
+export function storedLogins(stored: StoredRevylCredentials): StoredRevylLogin[] {
+  const { other_logins: others, switched_organization: _switched, ...active } = stored;
+  return [active, ...(others ?? [])];
+}
+
+/**
+ * The saved logins that signing in as login leaves in use, as the Revyl CLI keeps them: not another person's active login,
+ * nor one login replaces, whose key Revyl revokes.
+ */
+export function loginsKeptBeside(login: StoredRevylLogin, stored: StoredRevylCredentials | undefined): StoredRevylLogin[] {
+  if (!stored) return [];
+  const pin = (of: StoredRevylLogin) => (of.organization_pinned ? (of.org_id ?? '') : '');
+  return storedLogins(stored)
+    .filter((old, index) => {
+      const samePerson = old.user_id === login.user_id;
+      const replaced = samePerson && (pin(old) === pin(login) || pin(old) === login.org_id);
+      return usableStoredToken(old, Date.now()) !== undefined && (index > 0 || samePerson) && !replaced;
+    })
+    .map(({ local_auth_override: _override, ...old }) => old);
 }
 
 export function missingCredentialsMessage(options: { backendUrl?: string; appUrl?: string } = {}): string {
@@ -76,6 +111,8 @@ export async function readStoredCredentials(path: string): Promise<StoredRevylCr
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+    const others = (parsed as { other_logins?: unknown }).other_logins;
+    if (others != null && !(Array.isArray(others) && others.every((login) => typeof login === 'object' && login !== null))) throw new Error('other_logins is not a list of logins');
     return parsed as StoredRevylCredentials;
   } catch (error) {
     throw new VerifyError(
@@ -86,7 +123,7 @@ export async function readStoredCredentials(path: string): Promise<StoredRevylCr
   }
 }
 
-function usableStoredToken(stored: StoredRevylCredentials, nowMs: number): string | undefined {
+function usableStoredToken(stored: StoredRevylLogin, nowMs: number): string | undefined {
   if (stored.access_token && !isExpired(stored.expires_at, nowMs)) return stored.access_token;
   return stored.api_key || undefined;
 }

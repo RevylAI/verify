@@ -8,7 +8,7 @@ Open a Revyl cloud browser or mobile device for instruction and validation steps
 
 Use Go 1.26.9 or later and a Revyl account. Set `REVYL_API_KEY` through your shell or CI secret manager, or use a login saved in `~/.revyl/credentials.json`: run `npx @revyl/verify login` or `revyl auth login` once, or let the TypeScript or Python SDK sign you in. The Go SDK never opens a browser itself. A usable stored login marked `local_auth_override` takes precedence over the environment key; otherwise the environment key wins.
 
-If you belong to several Revyl organizations, use an API key created for one of them, or set `REVYL_ORG_ID` to the organization's ID. With neither, calls return `ErrAuthRejected` with `ReasonOrganizationRequired` and a message listing your organizations. Verify doesn't follow `revyl org switch` for a login or key that works in several organizations.
+If you belong to several Revyl organizations, use an API key created for one of them, run `revyl org switch` when you use the CLI's saved login, or set `REVYL_ORG_ID` to the organization's ID, which wins over the switch. With none of these, calls return `ErrAuthRejected` with `ReasonOrganizationRequired` and a message listing your organizations. `REVYL_API_KEY` never follows the switch.
 
 The module lives in the repository's `go/` subdirectory. Install the tagged release with:
 

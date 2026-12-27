@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appUrl, CLIENT_HEADER_VALUE, RevylClient } from '../api/client.js';
-import { missingCredentialsMessage, resolveCredentials, type Credentials } from '../auth.js';
+import { loginsKeptBeside, missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath, type Credentials } from '../auth.js';
 import { isVerifyError, VerifyError } from '../errors.js';
 
 const AUTH_PATH = '/api/v1/entity/users/cli-device-authorizations';
@@ -62,10 +62,13 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
         ...(keyId ? { api_key: token, api_key_id: keyId, auth_method: 'browser_api_key' } : { access_token: token, expires_at: tokenExpiry(token), auth_method: 'browser' }),
         ...(who.email || optionalString(credential, 'email') ? { email: who.email || optionalString(credential, 'email') } : {}),
         ...(who.org_id || optionalString(credential, 'org_id') ? { org_id: who.org_id || optionalString(credential, 'org_id') } : {}),
+        ...(who.org_name ? { org_name: who.org_name } : {}),
+        ...(who.organization_pinned ? { organization_pinned: true } : {}),
         ...(who.user_id || optionalString(credential, 'user_id') ? { user_id: who.user_id || optionalString(credential, 'user_id') } : {}),
         ...(process.env.REVYL_API_KEY?.trim() ? { local_auth_override: true } : {}),
       };
-      await writePrivateState('credentials.json', stored);
+      const others = loginsKeptBeside(stored, await readStoredCredentials(revylCredentialsPath()));
+      await writePrivateState('credentials.json', { ...stored, ...(others.length > 0 ? { other_logins: others } : {}) });
       return { token, source: 'revyl-cli-login' };
     }
     throw new VerifyError('AUTH_MISSING', 'The Revyl login request expired. Run your script again to sign in, or run npx @revyl/verify login.');
