@@ -88,9 +88,9 @@ export class RevylClient {
     return parseJson<T>(response, `${method} ${path}`);
   }
 
-  async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan): Promise<StartDeviceResponse> {
+  async startDevice(request: StartDeviceRequest, signal?: AbortSignal, profile?: SessionProfilePlan, headers?: Record<string, string>): Promise<StartDeviceResponse> {
     const path = '/api/v1/execution/start_device';
-    const response = await this.send('POST', path, { body: request, retry: false, timeoutMs: 120_000, signal });
+    const response = await this.send('POST', path, { body: request, retry: false, timeoutMs: 120_000, signal, ...(headers ? { headers } : {}) });
     if (response.status < 200 || response.status >= 300) {
       throw (profile && profileRefusalError(response, profile, request.platform)) || (request.platform !== 'web' && mobileStartRefusal(response)) || apiError('POST', path, response);
     }

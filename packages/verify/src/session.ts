@@ -33,7 +33,8 @@ import type { HostedTargetConfig, ResolvedDeviceTarget } from './config.js';
 import { VerifyError, errorMessage, isVerifyError } from './errors.js';
 import { screenFingerprint } from './screen-readiness.js';
 import { WEB_KEYS, checkKey, runLocalStep, type DeviceAction, type Key, type KeyModifier, type LocalAgent, type Location, type ModelRun, type Point, type SwipeDirection } from './agent/loop.js';
-import { chooseAgent, type ModelOption } from './agent/providers.js';
+import { chooseAgent, modelSourceHeader, type ModelOption } from './agent/providers.js';
+import { assertChatGPTReady } from './chatgpt/model.js';
 
 const POLL_INTERVAL_MS = 2_000;
 const DEVICE_CONNECT_TIMEOUT_MS = 90_000;
@@ -351,7 +352,7 @@ export class DeviceSession implements Session {
         },
         ...options.profile?.fields,
       };
-      const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile));
+      const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile, modelSourceHeader(options.agent)));
       if (response.session_id !== sessionId) {
         throw new VerifyError(
           'SESSION_START_FAILED',
@@ -378,7 +379,7 @@ export class DeviceSession implements Session {
       ...(target.device?.osVersion ? { os_version: target.device.osVersion } : {}),
       ...options.profile?.fields,
     };
-    const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile));
+    const response = await withRepositoryRetry(() => client.startDevice(request, undefined, options.profile, modelSourceHeader(options.agent)));
     if (!response.workflow_run_id) {
       throw new VerifyError(
         'SESSION_START_FAILED',
@@ -421,7 +422,7 @@ export class DeviceSession implements Session {
     try {
       session.readySignal.throwIfAborted();
       submitted = true;
-      const response = await client.send('POST', '/api/v1/execution/start_device', { body: request, retry: false, signal: session.readySignal, timeoutMs: 120_000 });
+      const response = await client.send('POST', '/api/v1/execution/start_device', { body: request, retry: false, signal: session.readySignal, timeoutMs: 120_000, headers: modelSourceHeader(options.agent) });
       if (response.status < 200 || response.status >= 300) {
         const reason = responseRefusalReason(response);
         refused = [400, 401, 403, 404, 405, 409, 422, 429].includes(response.status) || (response.status === 503 && reason !== undefined && reason !== 'request_timeout' && reason !== 'protocol_error');
@@ -749,6 +750,7 @@ export class DeviceSession implements Session {
       'X-Revyl-Agent-Session-Id': randomUUID(),
     };
     try {
+      await assertChatGPTReady(agent.model, signal);
       return await runLocalStep(type, description, agent, this.agentControls(), signal, (line) => this.log(line));
     } catch (error) {
       if (signal.aborted && !(isVerifyError(error) && error.code !== 'TIMEOUT')) {
