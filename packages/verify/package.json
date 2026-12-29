@@ -37,8 +37,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "verify": "./dist/cli/main.js",
-    "revyl-verify": "./dist/cli/main.js"
+    "revyl-verify": "./dist/cli/main.js",
+    "verify": "./dist/cli/main.js"
   },
   "files": [
     "dist",
