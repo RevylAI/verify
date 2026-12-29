@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import stat
 from pathlib import Path
 
 from ._transport import Json, VerifyError
@@ -34,7 +35,7 @@ def read_upload_file(path: str | Path) -> dict[str, Json]:
         raise VerifyError("INVALID_ARGUMENT", "upload_file() takes the path of a local file.")
     file = Path(path)
     try:
-        if not file.is_file():
+        if not stat.S_ISREG(file.stat().st_mode):
             raise VerifyError(
                 "INVALID_ARGUMENT", f"upload_file() takes a file, and {file} isn't one."
             )

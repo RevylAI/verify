@@ -1093,8 +1093,13 @@ def test_select_and_upload_check_arguments_first(fake: FakeRevyl, tmp_path: Path
         with pytest.raises(VerifyError) as caught:
             session.select("Country", option)
         assert caught.value.code == "INVALID_ARGUMENT"
-    for path in ("", tmp_path, tmp_path / "missing", large):
-        with pytest.raises(VerifyError) as caught:
+    for path, message in (
+        ("", "takes the path"),
+        (tmp_path, "isn't one"),
+        (tmp_path / "missing", "can't read"),
+        (large, "at most 10 MiB"),
+    ):
+        with pytest.raises(VerifyError, match=message) as caught:
             session.upload_file("Upload", path)
         assert caught.value.code == "INVALID_ARGUMENT"
     assert not fake.calls("POST", PROXY + "resolve_target")
