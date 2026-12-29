@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -26,7 +26,7 @@ afterEach(async () => {
   await Promise.allSettled(started.splice(0).map((session) => session.close()));
 });
 
-async function start(fake: FakeRevyl, target: Record<string, unknown>, lines: string[] = []): Promise<Session> {
+async function start(fake: FakeRevyl, target: Record<string, unknown>, lines: string[] = []): Promise<DeviceSession> {
   const session = await DeviceSession.start(fake.client(), validateTarget(target) as ResolvedDeviceTarget, { stepTimeout: 5_000, log: (line) => lines.push(line) });
   started.push(session);
   return session;
@@ -232,6 +232,67 @@ describe('instruction and validation', () => {
     await expect(session.instruction('Open profile')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('one step at a time') });
     await first;
     await expect(session.validation('   ')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+});
+
+describe('dropdowns and file uploads', () => {
+  const found = { found: true, x: 100, y: 200, screen_token: 'token-1' };
+  const fakePage = (action: string, reply: () => Response = () => json({ success: true, action })) =>
+    fakeWeb(new FakeRevyl()).on('POST', /resolve_target$/, () => json(found)).on('POST', new RegExp(`/${action}$`), reply);
+  const tempFile = async (name: string, content: string) => {
+    const path = join(await mkdtemp(join(tmpdir(), 'verify-upload-')), name);
+    await writeFile(path, content);
+    return path;
+  };
+
+  it('chooses an option by its label', async () => {
+    const fake = fakePage('select');
+    const session = await start(fake, web);
+    expect(await session.select({ target: 'Country' }, 'Canada')).toEqual({ x: 100, y: 200 });
+    await session.select({ x: 5, y: 6 }, 'Canada', { settle: false });
+    expect(fake.calls('POST', /\/select$/).map((call) => call.body)).toEqual([
+      { x: 100, y: 200, screen_token: 'token-1', target: 'Country', option_label: 'Canada' },
+      { x: 5, y: 6, option_label: 'Canada', skip_settle: true },
+    ]);
+  });
+
+  it('sends a local file with its name and type', async () => {
+    const fake = fakePage('upload_file');
+    const session = await start(fake, web);
+    expect(await session.uploadFile({ target: 'Upload avatar' }, await tempFile('avatar.PNG', 'hello'))).toEqual({ x: 100, y: 200 });
+    await session.uploadFile({ x: 5, y: 6 }, await tempFile('notes.unknown', ''), { settle: false });
+    expect(fake.calls('POST', /\/upload_file$/).map((call) => call.body)).toEqual([
+      { x: 100, y: 200, screen_token: 'token-1', target: 'Upload avatar', file: { name: 'avatar.PNG', media_type: 'image/png', content_base64: 'aGVsbG8=' } },
+      { x: 5, y: 6, file: { name: 'notes.unknown', media_type: 'application/octet-stream', content_base64: '' }, skip_settle: true },
+    ]);
+  });
+
+  it.each([
+    ['select', 404, 'exact visible label'],
+    ['upload_file', 409, 'no file chooser opened'],
+  ])('says why %s found nothing to act on, without repeating it', async (action, status, message) => {
+    const fake = fakePage(action, () => json({ success: false, action, error: 'target_not_found', execution_uncertain: true }, status));
+    const session = await start(fake, web);
+    const call = action === 'select' ? session.select({ x: 5, y: 6 }, 'Nope') : session.uploadFile({ x: 5, y: 6 }, await tempFile('a.txt', 'a'));
+    await expect(call).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining(message) });
+    expect(fake.calls('POST', new RegExp(`/${action}$`))).toHaveLength(1);
+  });
+
+  it('refuses bad arguments and other platforms before sending anything', async () => {
+    const fake = fakeWeb(new FakeRevyl());
+    const session = await start(fake, web);
+    const large = await tempFile('large.bin', '');
+    await truncate(large, 10 * 1024 * 1024 + 1);
+    const at = { target: 'Control' };
+    await expect(session.select(at, '')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(session.select(at, 'x'.repeat(257))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    for (const path of ['', tmpdir(), join(tmpdir(), 'verify-no-such-file'), large]) {
+      await expect(session.uploadFile(at, path)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    const mobile = await start(fakeAndroid(new FakeRevyl()), android);
+    await expect(mobile.select(at, 'Canada')).rejects.toMatchObject({ code: 'NOT_AVAILABLE_ON_PLATFORM' });
+    await expect(mobile.uploadFile(at, large)).rejects.toMatchObject({ code: 'NOT_AVAILABLE_ON_PLATFORM' });
+    expect(fake.calls('POST', /resolve_target$/)).toHaveLength(0);
   });
 });
 

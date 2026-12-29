@@ -167,6 +167,14 @@ class AsyncSession:
     async def back(self) -> None:
         await self._call(self._session.back)
 
+    async def select(self, at: Location, option: str, *, settle: bool = True) -> Point:
+        return await self._call(functools.partial(self._session.select, at, option, settle=settle))
+
+    async def upload_file(self, at: Location, path: str | Path, *, settle: bool = True) -> Point:
+        return await self._call(
+            functools.partial(self._session.upload_file, at, path, settle=settle)
+        )
+
     async def go_home(self) -> None:
         await self._call(self._session.go_home)
 

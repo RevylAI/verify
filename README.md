@@ -72,6 +72,8 @@ await session.swipe('up');                                            // scrolls
 await session.tap({ x: 196, y: 640 });                                // or a point in screenshot pixels
 await session.longPress({ target: 'First message row' });             // press and hold, 1.5 s by default
 await session.drag({ target: 'Third item handle' }, { target: 'First item' });  // press, move, release
+await session.select({ target: 'Country dropdown' }, 'Canada');         // a native dropdown, web only
+await session.uploadFile({ target: 'Upload avatar button' }, 'avatar.png');  // a local file, web only
 await session.instruction('Accept the terms if they are shown');      // the agent where it's fuzzy
 await session.validation('The welcome screen is shown');
 ```
@@ -122,6 +124,7 @@ Since TypeScript (`@revyl/verify`) 0.4.0, Python (`revyl-verify`) 0.2.0 and Go v
 | `locate` | Yes | Yes | Yes | No, use `tap({ target })`, which returns the point it clicked, or read the point off `screenshot()` | Same | Same |
 | `type({ target }, text)`, the way to type | Yes | Yes | Yes | Yes: clicks the field, selects its text unless `{ clear: false }`, then types | Same | Same |
 | `doubleTap`, `longPress`, `swipe`, `drag` | Yes | Yes | Yes | No | Same | Same |
+| `select(at, option)`, `uploadFile(at, path)`, since 0.9.5 | Yes | No | No | No | Same | Same |
 | `pressKey(key, { modifiers })` | Yes: `'enter'`, `'backspace'`, `'tab'`, `'escape'`, arrows and more, with modifiers | `'enter'` and `'backspace'` only | `'enter'` and `'backspace'` only | Yes: the Web keys and modifiers, where `'meta'` is Command | Same | Same |
 | `typeFocused(text, { clear })` | Yes, types into the focused field; `ACTION_FAILED` (`no_focused_input`) when none has focus | Yes since 0.8.1, the same; a real iPhone throws `NOT_AVAILABLE_ON_PLATFORM` (`focused_input_unavailable`) | Yes since 0.8.1, the same | Yes, with `{ clear: false }` | Same | Same |
 | `back()` | Yes, browser history | No, tap the on-screen back control | Yes, the system back button | No | Same | Same |

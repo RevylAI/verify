@@ -1912,6 +1912,12 @@ class ComputerSession(Session):
     ) -> NoReturn:
         self._unavailable("long_press")
 
+    def select(self, at: Location, option: str, *, settle: bool = True) -> NoReturn:
+        self._unavailable("select")
+
+    def upload_file(self, at: Location, path: str | Path, *, settle: bool = True) -> NoReturn:
+        self._unavailable("upload_file")
+
     def swipe(
         self, direction: SwipeDirection, *, from_: Location | None = None, settle: bool = True
     ) -> NoReturn:

@@ -20,7 +20,7 @@ import pytest
 from PIL import Image
 
 import revyl_verify as verify
-from revyl_verify import Session, SignIn, Target, VerifyError, Viewport
+from revyl_verify import Point, Session, SignIn, Target, VerifyError, Viewport
 from revyl_verify._models import Platform
 from revyl_verify._session import non_blank_png
 from revyl_verify._transport import Cancellation, Client, Deadline, Json
@@ -996,3 +996,115 @@ def test_truncated_chunked_response_never_confirms_or_replays_post(fake: FakeRev
         fake.open()
     assert caught.value.code == "API_ERROR"
     assert len(fake.calls("POST", START)) == 1
+
+
+WEB = Target(platform="web", app_id=APP_ID, build_id=BUILD_ID)
+
+
+def web_actions(status: int = 200, body: Json = None) -> Callable[[Request], Reply | None]:
+    def handler(request: Request) -> Reply | None:
+        if request.path == PROXY + "resolve_target":
+            return Reply(body={"found": True, "x": 10, "y": 12, "screen_token": "token-1"})
+        if request.path in (PROXY + "select", PROXY + "upload_file"):
+            return Reply(status, body or {"success": True})
+        return None
+
+    return handler
+
+
+def test_select_sends_the_option_label(fake: FakeRevyl) -> None:
+    session = fake.open(WEB)
+    fake.handler = web_actions()
+    assert session.select("Country", "Canada") == Point(10, 12)
+    session.select(Point(5, 6), "Canada", settle=False)
+    assert [call.body for call in fake.calls("POST", PROXY + "select")] == [
+        {
+            "x": 10,
+            "y": 12,
+            "screen_token": "token-1",
+            "target": "Country",
+            "option_label": "Canada",
+        },
+        {"x": 5, "y": 6, "option_label": "Canada", "skip_settle": True},
+    ]
+
+
+def test_upload_file_sends_name_type_and_content(fake: FakeRevyl, tmp_path: Path) -> None:
+    session = fake.open(WEB)
+    fake.handler = web_actions()
+    image, other = tmp_path / "avatar.PNG", tmp_path / "notes.unknown"
+    image.write_bytes(b"hello")
+    other.write_bytes(b"")
+    assert session.upload_file("Upload avatar", image) == Point(10, 12)
+    session.upload_file(Point(5, 6), str(other), settle=False)
+    assert [call.body for call in fake.calls("POST", PROXY + "upload_file")] == [
+        {
+            "x": 10,
+            "y": 12,
+            "screen_token": "token-1",
+            "target": "Upload avatar",
+            "file": {
+                "name": "avatar.PNG",
+                "media_type": "image/png",
+                "content_base64": "aGVsbG8=",
+            },
+        },
+        {
+            "x": 5,
+            "y": 6,
+            "file": {
+                "name": "notes.unknown",
+                "media_type": "application/octet-stream",
+                "content_base64": "",
+            },
+            "skip_settle": True,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("action", "status", "message"),
+    [("select", 404, "exact visible label"), ("upload_file", 409, "no file chooser opened")],
+)
+def test_select_and_upload_explain_a_missing_target(
+    fake: FakeRevyl, tmp_path: Path, action: str, status: int, message: str
+) -> None:
+    session = fake.open(WEB)
+    fake.handler = web_actions(
+        status, {"success": False, "error": "target_not_found", "execution_uncertain": True}
+    )
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"a")
+    with pytest.raises(VerifyError) as caught:
+        if action == "select":
+            session.select(Point(5, 6), "Nope")
+        else:
+            session.upload_file(Point(5, 6), path)
+    assert caught.value.code == "ACTION_FAILED" and message in str(caught.value)
+    assert len(fake.calls("POST", PROXY + action)) == 1
+
+
+def test_select_and_upload_check_arguments_first(fake: FakeRevyl, tmp_path: Path) -> None:
+    session = fake.open(WEB)
+    large = tmp_path / "large.bin"
+    with large.open("wb") as file:
+        file.truncate(10 * 1024 * 1024 + 1)
+    for option in ("", "x" * 257):
+        with pytest.raises(VerifyError) as caught:
+            session.select("Country", option)
+        assert caught.value.code == "INVALID_ARGUMENT"
+    for path in ("", tmp_path, tmp_path / "missing", large):
+        with pytest.raises(VerifyError) as caught:
+            session.upload_file("Upload", path)
+        assert caught.value.code == "INVALID_ARGUMENT"
+    assert not fake.calls("POST", PROXY + "resolve_target")
+
+
+def test_select_and_upload_are_web_only(fake: FakeRevyl, tmp_path: Path) -> None:
+    session = fake.open()
+    with pytest.raises(VerifyError) as caught:
+        session.select("Country", "Canada")
+    assert caught.value.code == "NOT_AVAILABLE_ON_PLATFORM"
+    with pytest.raises(VerifyError) as caught:
+        session.upload_file("Upload", tmp_path / "a.txt")
+    assert caught.value.code == "NOT_AVAILABLE_ON_PLATFORM"
