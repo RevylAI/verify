@@ -705,6 +705,9 @@ func (s *Session) perform(ctx context.Context, action deviceAction, screenToken 
 			direction = map[SwipeDirection]SwipeDirection{SwipeUp: SwipeDown, SwipeDown: SwipeUp, SwipeLeft: SwipeRight, SwipeRight: SwipeLeft}[direction]
 		}
 		body["direction"], body["duration_ms"] = string(direction), 500
+		if s.platform == Android {
+			body["direction_as_seen"] = true
+		}
 		return nil, s.act(ctx, "swipe", s.settleBody(body, action))
 	case "key":
 		key := strings.ToUpper(string(action.key))

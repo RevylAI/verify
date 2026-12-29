@@ -992,7 +992,7 @@ export class DeviceSession implements Session {
       case 'swipe': {
         const point = action.from ? await this.resolve(action.from, screenToken, signal) : await this.readScreenSize(signal).then((size) => ({ x: Math.floor(size.width / 2), y: Math.floor(size.height / 2) }));
         const direction = this.platform === 'web' ? ({ up: 'down', down: 'up', left: 'right', right: 'left' } as const)[action.direction] : action.direction;
-        await this.act('swipe', { ...pointBody(point, action.from), direction, duration_ms: 500 }, signal, settle);
+        await this.act('swipe', { ...pointBody(point, action.from), direction, ...(this.platform === 'android' ? { direction_as_seen: true } : {}), duration_ms: 500 }, signal, settle);
         return undefined;
       }
       case 'key':

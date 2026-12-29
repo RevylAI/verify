@@ -1268,6 +1268,8 @@ class Session:
                 else action.direction,
                 duration_ms=500,
             )
+            if self.platform == "android":
+                body["direction_as_seen"] = True
             self._act("swipe", body, deadline, uncertain, settle)
             return None
         if isinstance(action, PressKey):
