@@ -31,6 +31,7 @@ import { trackSession, untrackSession } from './cleanup.js';
 import { missingBranchNotice, profileFailedError, profileNotReportedError, reportedSessionProfile, withRepositoryRetry, type ReportedSessionProfile, type SessionProfilePlan } from './session-profile.js';
 import type { HostedTargetConfig, ResolvedDeviceTarget } from './config.js';
 import { VerifyError, errorMessage, isVerifyError } from './errors.js';
+import { readUploadFile } from './upload.js';
 import { screenFingerprint } from './screen-readiness.js';
 import { WEB_KEYS, checkKey, runLocalStep, type DeviceAction, type Key, type KeyModifier, type LocalAgent, type Location, type ModelRun, type Point, type SwipeDirection } from './agent/loop.js';
 import { chooseAgent, modelSourceHeader, type ModelOption } from './agent/providers.js';
@@ -45,6 +46,7 @@ const STEP_POLL_MAX_MS = 5_000;
 const LIVE_STEP_GRACE_MS = 10_000;
 const LIVE_STEP_NOT_FOUND = /^live step not found/i;
 const STEP_CANCEL_TIMEOUT_MS = 5_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 const MAX_STEP_TEXT_LENGTH = 4_000;
 const ENDED_STATUSES = new Set(['completed', 'failed', 'cancelled', 'timeout', 'stopping']);
 export const FINAL_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'timeout']);
@@ -96,7 +98,7 @@ export interface ValidationOptions extends StepOptions {
   soft?: boolean;
 }
 
-/** Options every tap, doubleTap, longPress, type, typeFocused, swipe, drag and pressKey takes. */
+/** Options every tap, doubleTap, longPress, type, typeFocused, select, uploadFile, swipe, drag and pressKey takes. */
 export interface ActionOptions {
   /**
    * Wait for the screen to settle before the call returns. Defaults to true. On web the runtime otherwise waits up to
@@ -244,6 +246,10 @@ export interface OpenedSession extends Session {
   doubleTap(at: Location, options?: ActionOptions): Promise<Point>;
   /** Presses and holds a point or element for duration milliseconds (1 to 5000, default 1500). Returns the point, in screenshot pixels. Browsers and devices only. */
   longPress(at: Location, options?: { duration?: number } & ActionOptions): Promise<Point>;
+  /** Chooses an option in a native dropdown (a <select> element) by the option's exact visible label. Returns the point used, in screenshot pixels. Web only. */
+  select(at: Location, option: string, options?: ActionOptions): Promise<Point>;
+  /** Clicks the control that opens a page's file chooser and picks one local file of at most 10 MiB. Returns the point clicked, in screenshot pixels. Web only. */
+  uploadFile(at: Location, path: string, options?: ActionOptions): Promise<Point>;
   /** Swipes from a point or the screen's center. 'up' moves the finger up, which scrolls content down. Browsers and devices only. */
   swipe(direction: SwipeDirection, options?: { from?: Location } & ActionOptions): Promise<void>;
   /** Presses at one point or element, moves to another and releases. Browsers and devices only. */
@@ -820,6 +826,29 @@ export class DeviceSession implements Session {
     return this.toScreenshot((await this.perform({ kind: 'long_press', at: location, ...(duration !== undefined ? { durationMs: duration } : {}) }, undefined, undefined, settle))!);
   }
 
+  /** Chooses an option in a native dropdown (a <select> element) by the option's exact visible label. Returns the point used, in screenshot pixels. Web only. */
+  async select(at: Location, option: string, options: ActionOptions = {}): Promise<Point> {
+    if (this.platform !== 'web') throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', 'select() is available only on web sessions; on iOS and Android, tap the control and then the option.');
+    if (typeof option !== 'string' || option === '' || [...option].length > 256) throw new VerifyError('INVALID_ARGUMENT', "select() takes the option's visible label, 1 to 256 characters.");
+    const settle = checkSettle(options.settle);
+    const location = await this.toDevice(checkLocation(at));
+    const point = await this.resolve(location);
+    await this.act('select', { ...pointBody(point, location), option_label: option }, undefined, settle);
+    return this.toScreenshot({ x: point.x, y: point.y });
+  }
+
+  /** Clicks the control that opens a page's file chooser and picks one local file of at most 10 MiB. Returns the point clicked, in screenshot pixels. Web only. */
+  async uploadFile(at: Location, path: string, options: ActionOptions = {}): Promise<Point> {
+    if (this.platform !== 'web') throw new VerifyError('NOT_AVAILABLE_ON_PLATFORM', 'uploadFile() is available only on web sessions.');
+    const settle = checkSettle(options.settle);
+    const checked = checkLocation(at);
+    const file = await readUploadFile(path);
+    const location = await this.toDevice(checked);
+    const point = await this.resolve(location);
+    await this.act('upload_file', { ...pointBody(point, location), file }, undefined, settle, UPLOAD_TIMEOUT_MS);
+    return this.toScreenshot({ x: point.x, y: point.y });
+  }
+
   /** Swipes from a point or the screen's center. 'up' moves the finger up, which scrolls content down. */
   async swipe(direction: SwipeDirection, options: { from?: Location } & ActionOptions = {}): Promise<void> {
     if (!['up', 'down', 'left', 'right'].includes(direction)) throw new VerifyError('INVALID_ARGUMENT', "swipe() takes 'up', 'down', 'left' or 'right'.");
@@ -1026,10 +1055,10 @@ export class DeviceSession implements Session {
     return { x: Math.round(result.x), y: Math.round(result.y), ...(result.screen_token ? { screenToken: result.screen_token } : {}) };
   }
 
-  private async act(action: string, body: Record<string, unknown> | undefined, signal?: AbortSignal, settle = true): Promise<void> {
+  private async act(action: string, body: Record<string, unknown> | undefined, signal?: AbortSignal, settle = true, timeoutMs?: number): Promise<void> {
     signal?.throwIfAborted();
     const sent = settle || this.platform !== 'web' ? body ?? {} : { ...body, skip_settle: true };
-    const result = parseJson<WorkerActionResult>(await this.worker('POST', action, { body: sent, ...(signal ? { signal } : {}) }), action);
+    const result = parseJson<WorkerActionResult>(await this.worker('POST', action, { body: sent, ...(signal ? { signal } : {}), ...(timeoutMs ? { timeoutMs } : {}) }), action);
     if (result.success !== true) throw new VerifyError('ACTION_FAILED', `${action} failed on the ${this.target} session: ${result.error ?? 'no reason given'}. See ${this.viewerUrl}`);
   }
 
@@ -1159,6 +1188,12 @@ export class DeviceSession implements Session {
     }
     if (focusCode === 'focused_input_unavailable') {
       return new VerifyError('NOT_AVAILABLE_ON_PLATFORM', `Nothing was typed: this device can't tell which field has focus (focused_input_unavailable), so typeFocused() can't type on it. Use type({ target: 'the email field' }, text), which taps the field and types into it. See ${this.viewerUrl}`, { reason: 'focused_input_unavailable', httpStatus: response.status });
+    }
+    if (code === 'target_not_found' && baseAction === 'select') {
+      return new VerifyError('ACTION_FAILED', `select() found no dropdown there with that option (target_not_found). Point it at a native <select> element and pass the option's exact visible label; a disabled option can't be chosen. See ${this.viewerUrl}`, { httpStatus: response.status });
+    }
+    if (code === 'target_not_found' && baseAction === 'upload_file') {
+      return new VerifyError('ACTION_FAILED', `uploadFile() clicked there, but no file chooser opened (target_not_found). Point it at the page's upload button, its label or the file input. See ${this.viewerUrl}`, { httpStatus: response.status });
     }
     if (WEB_TARGET_ERRORS.has(code ?? detail ?? '')) {
       return new VerifyError('ACTION_FAILED', `${baseAction} could not act on the screen (${code ?? detail}). Take a fresh screenshot and try again. See ${this.viewerUrl}`);

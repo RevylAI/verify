@@ -305,6 +305,14 @@ export class ComputerSession implements Session {
     return this.unavailable('longPress');
   }
 
+  select(): Promise<never> {
+    return this.unavailable('select');
+  }
+
+  uploadFile(): Promise<never> {
+    return this.unavailable('uploadFile');
+  }
+
   swipe(): Promise<never> {
     return this.unavailable('swipe');
   }

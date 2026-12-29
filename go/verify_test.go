@@ -810,3 +810,108 @@ func TestErrorWrapping(t *testing.T) {
 		t.Fatal("code does not implement error")
 	}
 }
+
+func openWebPage(t *testing.T, status int, reply map[string]any) (*fakeRevyl, *verify.Session) {
+	t.Helper()
+	f := newFake(t)
+	f.handler = func(w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+		switch r.URL.Path {
+		case proxyPath + "resolve_target":
+			writeJSON(w, 200, map[string]any{"found": true, "x": 100, "y": 200, "screen_token": "token-1"})
+		case proxyPath + "select", proxyPath + "upload_file":
+			writeJSON(w, status, reply)
+		default:
+			return false
+		}
+		return true
+	}
+	return f, f.open(verify.Target{Platform: verify.Web, AppID: appID, BuildID: buildID})
+}
+
+func writeUpload(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func requireBodies(t *testing.T, calls []recordedRequest, want ...map[string]any) {
+	t.Helper()
+	if len(calls) != len(want) {
+		t.Fatalf("got %d calls, want %d", len(calls), len(want))
+	}
+	for i, call := range calls {
+		if !reflect.DeepEqual(call.Body, want[i]) {
+			t.Fatalf("body %d = %#v, want %#v", i, call.Body, want[i])
+		}
+	}
+}
+
+func TestSelect(t *testing.T) {
+	f, s := openWebPage(t, 200, map[string]any{"success": true})
+	point, err := s.Select(context.Background(), verify.Element("Country"), "Canada")
+	if err != nil || point != (verify.Point{X: 100, Y: 200}) {
+		t.Fatalf("Select = %v, %v", point, err)
+	}
+	if _, err := s.Select(context.Background(), verify.Point{X: 5, Y: 6}, "Canada", verify.TapOptions{Settle: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	requireBodies(t, f.calls("POST", proxyPath+"select"),
+		map[string]any{"x": 100.0, "y": 200.0, "screen_token": "token-1", "target": "Country", "option_label": "Canada"},
+		map[string]any{"x": 5.0, "y": 6.0, "option_label": "Canada", "skip_settle": true})
+}
+
+func TestUploadFile(t *testing.T) {
+	f, s := openWebPage(t, 200, map[string]any{"success": true})
+	point, err := s.UploadFile(context.Background(), verify.Element("Upload avatar"), writeUpload(t, "avatar.PNG", "hello"))
+	if err != nil || point != (verify.Point{X: 100, Y: 200}) {
+		t.Fatalf("UploadFile = %v, %v", point, err)
+	}
+	if _, err := s.UploadFile(context.Background(), verify.Point{X: 5, Y: 6}, writeUpload(t, "notes.unknown", ""), verify.TapOptions{Settle: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	requireBodies(t, f.calls("POST", proxyPath+"upload_file"),
+		map[string]any{"x": 100.0, "y": 200.0, "screen_token": "token-1", "target": "Upload avatar", "file": map[string]any{"name": "avatar.PNG", "media_type": "image/png", "content_base64": "aGVsbG8="}},
+		map[string]any{"x": 5.0, "y": 6.0, "skip_settle": true, "file": map[string]any{"name": "notes.unknown", "media_type": "application/octet-stream", "content_base64": ""}})
+}
+
+func TestSelectAndUploadFileErrors(t *testing.T) {
+	ctx := context.Background()
+	missing := map[string]any{"success": false, "error": "target_not_found", "execution_uncertain": true}
+	f, s := openWebPage(t, 404, missing)
+	_, err := s.Select(ctx, verify.Point{X: 5, Y: 6}, "Nope")
+	requireCode(t, err, verify.ErrActionFailed)
+	if !strings.Contains(err.Error(), "exact visible label") || len(f.calls("POST", proxyPath+"select")) != 1 {
+		t.Fatalf("error = %v", err)
+	}
+	f, s = openWebPage(t, 409, missing)
+	_, err = s.UploadFile(ctx, verify.Point{X: 5, Y: 6}, writeUpload(t, "a.txt", "a"))
+	requireCode(t, err, verify.ErrActionFailed)
+	if !strings.Contains(err.Error(), "no file chooser opened") || len(f.calls("POST", proxyPath+"upload_file")) != 1 {
+		t.Fatalf("error = %v", err)
+	}
+
+	large := writeUpload(t, "large.bin", "")
+	if err := os.Truncate(large, 10<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, option := range []string{"", strings.Repeat("x", 257)} {
+		_, err = s.Select(ctx, verify.Element("Country"), option)
+		requireCode(t, err, verify.ErrInvalidArgument)
+	}
+	for _, path := range []string{"", t.TempDir(), filepath.Join(t.TempDir(), "missing"), large} {
+		_, err = s.UploadFile(ctx, verify.Element("Upload"), path)
+		requireCode(t, err, verify.ErrInvalidArgument)
+	}
+	if len(f.calls("POST", proxyPath+"resolve_target")) != 0 {
+		t.Fatal("invalid arguments reached the network")
+	}
+
+	mobile := newFake(t).open(verify.Target{Platform: verify.Android, AppID: appID})
+	_, err = mobile.Select(ctx, verify.Element("Country"), "Canada")
+	requireCode(t, err, verify.ErrNotAvailableOnPlatform)
+	_, err = mobile.UploadFile(ctx, verify.Element("Upload"), large)
+	requireCode(t, err, verify.ErrNotAvailableOnPlatform)
+}

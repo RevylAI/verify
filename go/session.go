@@ -873,6 +873,10 @@ func (s *Session) workerError(method, action string, r response) error {
 		return &Error{Code: ErrActionFailed, Reason: ReasonNoFocusedInput, HTTPStatus: r.status, Message: "Nothing was typed: no text field has focus (no_focused_input). Use session.Type(ctx, verify.Element(\"the email field\"), text), which taps the field and types into it, or tap the field first. See " + s.viewer}
 	case focusCode == "focused_input_unavailable":
 		return &Error{Code: ErrNotAvailableOnPlatform, Reason: ReasonFocusedInputUnavailable, HTTPStatus: r.status, Message: "Nothing was typed: this device can't tell which field has focus (focused_input_unavailable), so TypeFocused can't type on it. Use session.Type(ctx, verify.Element(\"the email field\"), text), which taps the field and types into it. See " + s.viewer}
+	case detail.Error == "target_not_found" && action == "select":
+		return responseFailure(r, ErrActionFailed, "Select found no dropdown there with that option (target_not_found). Point it at a native <select> element and pass the option's exact visible label; a disabled option can't be chosen. See "+s.viewer)
+	case detail.Error == "target_not_found" && action == "upload_file":
+		return responseFailure(r, ErrActionFailed, "UploadFile clicked there, but no file chooser opened (target_not_found). Point it at the page's upload button, its label or the file input. See "+s.viewer)
 	case webTargetErrors[targetError]:
 		return responseFailure(r, ErrActionFailed, fmt.Sprintf("%s could not act on the screen (%s). Take a fresh screenshot and try again. See %s", strings.Split(action, "/")[0], targetError, s.viewer))
 	case r.status == 404 || r.status == 410:

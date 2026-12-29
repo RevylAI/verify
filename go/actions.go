@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Location is where an exact action acts: a Point in screenshot pixels, or an Element that Revyl's grounding
@@ -106,7 +107,7 @@ type LongPressOptions struct {
 	Settle *bool
 }
 
-// TapOptions configures Tap and DoubleTap.
+// TapOptions configures Tap, DoubleTap, Select and UploadFile.
 type TapOptions struct {
 	// Settle waits for the screen to settle before the call returns. Defaults to true. On Web the runtime otherwise
 	// waits up to about 6 seconds after each action for the page to stop changing; new(false) returns as soon as the
@@ -345,6 +346,43 @@ func (s *Session) pointAction(ctx context.Context, action deviceAction) (Point, 
 		return Point{}, err
 	}
 	return s.toScreenshot(ctx, *point)
+}
+
+// Select chooses an option in a native dropdown (a <select> element) by the option's exact visible label, and returns
+// the point it used in screenshot pixels. Web only.
+func (s *Session) Select(ctx context.Context, at Location, option string, options ...TapOptions) (Point, error) {
+	if s.platform.computer() {
+		return Point{}, s.computerAgentUnavailable("Select")
+	}
+	if s.platform != Web {
+		return Point{}, failure(ErrNotAvailableOnPlatform, "Select is available only on web sessions; on iOS and Android, tap the control and then the option.")
+	}
+	if len(options) > 1 {
+		return Point{}, failure(ErrInvalidArgument, "Select accepts at most one options value.")
+	}
+	if length := utf8.RuneCountInString(option); length == 0 || length > 256 || !utf8.ValidString(option) {
+		return Point{}, failure(ErrInvalidArgument, "Select takes the option's visible label, 1 to 256 characters.")
+	}
+	return s.pointAction(ctx, deviceAction{kind: "select", at: at, text: option, skipSettle: len(options) == 1 && skipSettle(options[0].Settle)})
+}
+
+// UploadFile clicks the control that opens a page's file chooser and picks one local file of at most 10 MiB. It returns
+// the point it clicked in screenshot pixels. Web only.
+func (s *Session) UploadFile(ctx context.Context, at Location, path string, options ...TapOptions) (Point, error) {
+	if s.platform.computer() {
+		return Point{}, s.computerAgentUnavailable("UploadFile")
+	}
+	if s.platform != Web {
+		return Point{}, failure(ErrNotAvailableOnPlatform, "UploadFile is available only on web sessions.")
+	}
+	if len(options) > 1 {
+		return Point{}, failure(ErrInvalidArgument, "UploadFile accepts at most one options value.")
+	}
+	file, err := readUploadFile(path)
+	if err != nil {
+		return Point{}, err
+	}
+	return s.pointAction(ctx, deviceAction{kind: "upload_file", at: at, file: file, skipSettle: len(options) == 1 && skipSettle(options[0].Settle)})
 }
 
 // Drag presses at one location, moves to another and releases, such as to reorder a list or move a slider.
@@ -673,6 +711,18 @@ func (s *Session) perform(ctx context.Context, action deviceAction, screenToken 
 		body := pointBody(point, token, action.at)
 		body["text"], body["clear_first"] = action.text, action.clear
 		return &point, s.act(ctx, "input", s.settleBody(body, action))
+	case "select", "upload_file":
+		point, token, err := s.resolve(ctx, action.at, screenToken)
+		if err != nil {
+			return nil, err
+		}
+		body := pointBody(point, token, action.at)
+		if action.kind == "select" {
+			body["option_label"] = action.text
+		} else {
+			body["file"] = action.file
+		}
+		return &point, s.act(ctx, action.kind, s.settleBody(body, action))
 	case "type_focused":
 		return nil, s.act(ctx, "input", s.settleBody(map[string]any{"text": action.text, "clear_first": action.clear}, action))
 	case "drag":
@@ -800,7 +850,11 @@ func (s *Session) post(ctx context.Context, action string, body map[string]any) 
 	if ctx.Err() != nil {
 		return response{}, contextError(ctx)
 	}
-	r, err := s.worker(ctx, http.MethodPost, action, body, false, 30*time.Second)
+	timeout := 30 * time.Second
+	if action == "upload_file" {
+		timeout = 2 * time.Minute
+	}
+	r, err := s.worker(ctx, http.MethodPost, action, body, false, timeout)
 	if action == "resolve_target" {
 		return r, err
 	}

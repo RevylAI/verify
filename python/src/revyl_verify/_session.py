@@ -87,6 +87,7 @@ from ._transport import (
     seconds,
     timestamp,
 )
+from ._upload import read_upload_file
 
 _FINAL_STATUSES: tuple[str, ...] = ("completed", "failed", "cancelled", "timeout")
 _REPORT_SETTLE_SECONDS: float = 5.0
@@ -110,6 +111,7 @@ _CDP_WEB_ONLY = (
     "validation(), screenshot() and exact actions such as tap(); a Mac computer has no "
     "browser CDP endpoint, so use exec() and screenshot()."
 )
+_UPLOAD_TIMEOUT = 120.0
 _WEB_TARGET_ERRORS = {
     "stale_target",
     "target_unstable",
@@ -734,7 +736,7 @@ class Session:
         except VerifyError:
             return
 
-    def _worker_error(self, method: str, response: Response) -> VerifyError:
+    def _worker_error(self, method: str, response: Response, action: str = "") -> VerifyError:
         blocked = edge_blocked_error(response)
         if blocked is not None:
             return blocked
@@ -772,6 +774,22 @@ class Session:
                 'type("the email field", text), which taps the field and types into it. '
                 f"See {self.viewer_url}",
                 reason="focused_input_unavailable",
+                http_status=response.status,
+            )
+        elif error == "target_not_found" and action == "select":
+            return VerifyError(
+                "ACTION_FAILED",
+                "select() found no dropdown there with that option (target_not_found). Point it at "
+                "a native <select> element and pass the option's exact visible label; a disabled "
+                f"option can't be chosen. See {self.viewer_url}",
+                http_status=response.status,
+            )
+        elif error == "target_not_found" and action == "upload_file":
+            return VerifyError(
+                "ACTION_FAILED",
+                "upload_file() clicked there, but no file chooser opened (target_not_found). Point "
+                "it at the page's upload button, its label or the file input. "
+                f"See {self.viewer_url}",
                 http_status=response.status,
             )
         elif screen_error in _WEB_TARGET_ERRORS:
@@ -835,7 +853,7 @@ class Session:
             headers=self._attribution,
         )
         if not 200 <= response.status < 300 and not (allow and allow(response)):
-            raise self._worker_error(method, response)
+            raise self._worker_error(method, response, action)
         return response
 
     def instruction(
@@ -991,6 +1009,47 @@ class Session:
         return self._to_screenshot(
             cast(Point, self._perform(LongPress(location, duration_ms), settle=settle))
         )
+
+    def select(self, at: Location, option: str, *, settle: bool = True) -> Point:
+        """Chooses an option in a native dropdown (a <select> element) by the option's exact
+        visible label. Web only."""
+        if self.platform != "web":
+            raise VerifyError(
+                "NOT_AVAILABLE_ON_PLATFORM",
+                "select() is available only on web sessions; on iOS and Android, tap the control "
+                "and then the option.",
+            )
+        if not isinstance(option, str) or not 1 <= len(option) <= 256:
+            raise VerifyError(
+                "INVALID_ARGUMENT",
+                "select() takes the option's visible label, 1 to 256 characters.",
+            )
+        _check_settle(settle)
+        location = self._to_device(_location(at))
+        deadline = Deadline(self._step_timeout, self._cancellation)
+        point, token = self._resolve(location, None, deadline)
+        body = _point_body(point, token, location)
+        body["option_label"] = option
+        self._act("select", body, deadline, False, settle)
+        return self._to_screenshot(point)
+
+    def upload_file(self, at: Location, path: str | Path, *, settle: bool = True) -> Point:
+        """Clicks the control that opens a page's file chooser and picks one local file of at most
+        10 MiB. Web only."""
+        if self.platform != "web":
+            raise VerifyError(
+                "NOT_AVAILABLE_ON_PLATFORM", "upload_file() is available only on web sessions."
+            )
+        _check_settle(settle)
+        checked = _location(at)
+        file = read_upload_file(path)
+        location = self._to_device(checked)
+        deadline = Deadline(self._step_timeout, self._cancellation)
+        point, token = self._resolve(location, None, deadline)
+        body = _point_body(point, token, location)
+        body["file"] = file
+        self._act("upload_file", body, deadline, False, settle, timeout=_UPLOAD_TIMEOUT)
+        return self._to_screenshot(point)
 
     def swipe(
         self, direction: SwipeDirection, *, from_: Location | None = None, settle: bool = True
@@ -1333,11 +1392,13 @@ class Session:
         deadline: Deadline,
         uncertain: bool,
         settle: bool = True,
+        *,
+        timeout: float = 30,
     ) -> None:
         deadline.remaining()
         if not settle and self.platform == "web":
             body = {**body, "skip_settle": True}
-        result = self._post(action, body, deadline, uncertain)
+        result = self._post(action, body, deadline, uncertain, timeout=timeout)
         if result.get("success") is not True:
             error = result.get("error")
             raise VerifyError(

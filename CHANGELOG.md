@@ -4,6 +4,7 @@
 
 Released together with Python 0.7.5 and Go v0.8.5: the three are the same release, with the same features.
 
+- Web sessions can choose from dropdowns and upload files: `select({ target: 'Country dropdown' }, 'Canada')` chooses an option in a native `<select>` element by its exact visible label, and `uploadFile({ target: 'Upload avatar button' }, 'avatar.png')` picks one local file of at most 10 MiB in the page's file chooser. Both resolve with the point used and take `{ settle: false }`. On iOS, Android and computers they throw `NOT_AVAILABLE_ON_PLATFORM`.
 - A persistent computer can be Linux: `openPersistent(name, { os: 'linux' })` creates a persistent Linux computer instead of a Mac. `os` is `'macos'` (the default, so existing calls are unchanged) or `'linux'`, and anything else throws `INVALID_ARGUMENT` before anything is sent. Like `fromSnapshot` and `inference`, it is used only when the call creates the computer, which keeps that OS for good; an existing computer, opened by name or ID, opens as the OS it was created with, and its session's `platform` follows that OS. Snapshots of a Linux computer work as on a Mac, and a copy made with `fromSnapshot` must pass the OS of the computer the snapshot saved, or Revyl refuses it with `INVALID_ARGUMENT`. Needs a Revyl backend that offers persistent Linux computers.
 - `open()` returns sooner on iOS and Android, about 0.9 seconds in the middle case and up to 2. While a device starts, Verify now checks it every 100 ms for the first 5 seconds of each wait, every 250 ms until 30 seconds, every 500 ms until a minute, then every 2 seconds as before; it used to wait 2 seconds between every two checks. A check that can't reach the device is still followed by a 2-second pause. A start that waits for a session profile is checked the same way.
 
@@ -12,11 +13,13 @@ Released together with Python 0.7.5 and Go v0.8.5: the three are the same releas
 
 ## Go 0.8.5 (unreleased)
 
+- `Session.Select` and `Session.UploadFile` choose a dropdown option and upload a local file on Web, as `select` and `uploadFile` do in TypeScript 0.9.5.
 - `OpenPersistentOptions.OS` creates a persistent Linux computer with `"linux"`, as `os` does in TypeScript 0.9.5. Empty or `"macos"` creates a Mac, as before; any other value returns `ErrInvalidArgument`. An existing computer opens as the OS it was created with, and a copy from `FromSnapshot` must set its snapshot's computer's OS.
 - `Open` returns sooner on iOS and Android, about 0.9 seconds in the middle case and up to 2, by checking a starting device more often at first, as in TypeScript 0.9.5.
 
 ## Python 0.7.5 (unreleased)
 
+- `select()` and `upload_file()` choose a dropdown option and upload a local file on Web, as `select` and `uploadFile` do in TypeScript 0.9.5.
 - `open_persistent(name, os="linux")` creates a persistent Linux computer, as `os` does in TypeScript 0.9.5. `"macos"`, the default, creates a Mac, as before; any other value raises `INVALID_ARGUMENT`. An existing computer opens as the OS it was created with, and a copy from `from_snapshot` must pass its snapshot's computer's OS.
 - `open()` returns sooner on iOS and Android, about 0.9 seconds in the middle case and up to 2, by checking a starting device more often at first, as in TypeScript 0.9.5.
 
