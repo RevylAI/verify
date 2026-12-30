@@ -2,6 +2,7 @@ package verify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,9 @@ func credentials() (token, switchedOrganizationID string, err error) {
 		Switched          struct {
 			ID string `json:"id"`
 		} `json:"switched_organization"`
+		RequestedOrganization string `json:"requested_organization"`
+		OrgID                 string `json:"org_id"`
+		OrgName               string `json:"org_name"`
 	}
 	raw, err := os.ReadFile(filepath.Join(home, ".revyl", "credentials.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -152,6 +156,9 @@ func credentials() (token, switchedOrganizationID string, err error) {
 		return key, "", nil
 	}
 	if storedToken != "" {
+		if stored.RequestedOrganization != "" && stored.Switched.ID == "" && strings.TrimSpace(os.Getenv("REVYL_ORG_ID")) == "" {
+			return "", "", organizationNotApproved(stored.RequestedOrganization, cmp.Or(stored.OrgName, stored.OrgID, "another one"))
+		}
 		return storedToken, stored.Switched.ID, nil
 	}
 	return "", "", failure(ErrAuthMissing, "No Revyl credentials found. Set REVYL_API_KEY or run 'revyl auth login'.")

@@ -355,6 +355,11 @@ const ORGANIZATION_REFUSALS: Record<OrganizationRefusalReason, string> = {
   api_key_organization_not_member: 'Use an API key whose owner is a member of the organization.',
 };
 
+/** A saved login approved for another organization than its sign-in asked for, with none chosen since. */
+export function organizationNotApproved(requested: string, approved: string | undefined): VerifyError {
+  return new VerifyError('AUTH_REJECTED', `The last Revyl sign-in asked for the organization "${requested}", but the login you approved is for ${approved ?? 'another one'}, so Verify sent nothing. Choose an organization. ${CHOOSE_ORGANIZATION}`, { reason: 'organization_required' });
+}
+
 /** Revyl's refusal of the organization a request is for, which it answers before doing anything. */
 function organizationRefusal(response: RawResponse): VerifyError | undefined {
   if (![400, 403, 409].includes(response.status)) return undefined;

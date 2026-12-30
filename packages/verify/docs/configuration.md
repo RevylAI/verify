@@ -81,7 +81,7 @@ Computers do not accept `idleTimeoutSeconds`, image, provider, or cwd. The serve
 If you belong to one Revyl organization, skip this. If you belong to several, tell Verify which one to work in, in TypeScript, Python and Go alike:
 
 - Use an API key created for one organization. It works only there, so leave `REVYL_ORG_ID` unset. This suits CI best.
-- Or run `revyl org switch` in the Revyl CLI. Verify follows it when it uses the CLI's saved login; `REVYL_API_KEY` never does.
+- Or run `revyl org switch` in the Revyl CLI. Verify follows it when it uses the CLI's saved login; `REVYL_API_KEY` never does. If `revyl auth login --org` asked for one organization and you approved another, Verify sends nothing with that login and throws `AUTH_REJECTED` with reason `organization_required` until you choose one here or with `REVYL_ORG_ID`, unless an earlier choice still stands.
 - Or set `REVYL_ORG_ID` to the organization's id (a UUID, not its name). Verify sends it with every request to Revyl's API, and nowhere else. It wins over the switch. Signing in and out ignores it. The saved login or key in use must work in that organization: with separate saved logins for each, use `revyl org switch`, which also changes the login.
 
 With none of these, Revyl refuses requests that don't say which organization they are for, and Verify throws `AUTH_REJECTED` with reason `organization_required` and a message listing your organizations and their ids. Verify reads the choice when it opens a session, so a session stays in the organization it started in.

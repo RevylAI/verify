@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_APP_URL, RevylClient, appUrl } from './api/client.js';
+import { DEFAULT_APP_URL, RevylClient, appUrl, organizationNotApproved } from './api/client.js';
 import { VerifyError } from './errors.js';
 
 export type CredentialSource = 'REVYL_API_KEY' | 'revyl-cli-login';
@@ -33,6 +33,8 @@ export interface StoredRevylLogin {
 export interface StoredRevylCredentials extends StoredRevylLogin {
   other_logins?: StoredRevylLogin[];
   switched_organization?: { id?: string };
+  /** The organization a sign-in asked for when another was approved and none has been chosen since. */
+  requested_organization?: string;
 }
 
 const ACCESS_TOKEN_EXPIRY_MARGIN_MS = 60_000;
@@ -59,14 +61,18 @@ export async function resolveCredentials(
     return { token: envKey, source: 'REVYL_API_KEY' };
   }
   if (storedToken) {
-    return { token: storedToken, source: 'revyl-cli-login', organizationId: stored?.switched_organization?.id };
+    const organizationId = stored?.switched_organization?.id;
+    if (stored?.requested_organization && !organizationId && !env.REVYL_ORG_ID?.trim()) {
+      throw organizationNotApproved(stored.requested_organization, stored.org_name ?? stored.org_id);
+    }
+    return { token: storedToken, source: 'revyl-cli-login', organizationId };
   }
   return undefined;
 }
 
 /** Every saved login, the one in use first. */
 export function storedLogins(stored: StoredRevylCredentials): StoredRevylLogin[] {
-  const { other_logins: others, switched_organization: _switched, ...active } = stored;
+  const { other_logins: others, switched_organization: _switched, requested_organization: _requested, ...active } = stored;
   return [active, ...(others ?? [])];
 }
 

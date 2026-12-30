@@ -181,7 +181,12 @@ def _logins_kept_beside(login: dict[str, Json], stored: dict[str, Json]) -> list
         same_person = old.get("user_id") == login.get("user_id")
         replaced = same_person and pin(old) in (pin(login), login.get("org_id"))
         if login_token(old) and (index > 0 or same_person) and not replaced:
-            dropped = ("other_logins", "switched_organization", "local_auth_override")
+            dropped = (
+                "other_logins",
+                "switched_organization",
+                "requested_organization",
+                "local_auth_override",
+            )
             kept.append({key: value for key, value in old.items() if key not in dropped})
     return kept
 

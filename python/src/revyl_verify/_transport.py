@@ -354,6 +354,16 @@ def _stored_or_env() -> tuple[str, str | None]:
         return key, None
     switched = stored.get("switched_organization")
     organization = switched.get("id") if isinstance(switched, dict) else None
+    requested = stored.get("requested_organization")
+    if token and requested and not organization and not os.environ.get("REVYL_ORG_ID", "").strip():
+        approved = stored.get("org_name") or stored.get("org_id") or "another one"
+        raise VerifyError(
+            "AUTH_REJECTED",
+            f'The last Revyl sign-in asked for the organization "{requested}", but the login you '
+            f"approved is for {approved}, so Verify sent nothing. Choose an organization. "
+            f"{_CHOOSE_ORGANIZATION}",
+            reason="organization_required",
+        )
     return token, organization if isinstance(organization, str) else None
 
 
@@ -437,6 +447,13 @@ def _organization_id(source: str, raw: str | None) -> str | None:
     return value
 
 
+_CHOOSE_ORGANIZATION = (
+    "In Verify, set REVYL_ORG_ID to that organization's id, use an API key created "
+    "for one organization, or, with a saved Revyl login, run `revyl org switch`; "
+    "REVYL_API_KEY doesn't follow the switch."
+)
+
+
 def _organization_refusal(response: Response) -> VerifyError | None:
     """Revyl's refusal of the organization a request is for, answered before doing anything."""
     if response.status not in (400, 403, 409):
@@ -449,11 +466,7 @@ def _organization_refusal(response: Response) -> VerifyError | None:
     if not isinstance(detail, dict) or reason not in get_args(OrganizationRefusalReason):
         return None
     if reason == "organization_required":
-        fix = (
-            "In Verify, set REVYL_ORG_ID to that organization's id, use an API key created "
-            "for one organization, or, with a saved Revyl login, run `revyl org switch`; "
-            "REVYL_API_KEY doesn't follow the switch."
-        )
+        fix = _CHOOSE_ORGANIZATION
     elif reason == "api_key_organization_not_member":
         fix = "Use an API key whose owner is a member of the organization."
     else:

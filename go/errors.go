@@ -139,6 +139,11 @@ var organizationRefusals = map[RefusalReason]string{
 	ReasonAPIKeyOrganizationNotMember:  "Use an API key whose owner is a member of the organization.",
 }
 
+// organizationNotApproved reports a saved login approved for another organization than its sign-in asked for, with none chosen since.
+func organizationNotApproved(requested, approved string) error {
+	return &Error{Code: ErrAuthRejected, Reason: ReasonOrganizationRequired, Message: fmt.Sprintf("The last Revyl sign-in asked for the organization %q, but the login you approved is for %s, so Verify sent nothing. Choose an organization. %s", requested, approved, organizationRefusals[ReasonOrganizationRequired])}
+}
+
 // organizationRefusal is Revyl's refusal of the organization a request is for, which it answers before doing anything, or nil.
 func organizationRefusal(r response) error {
 	if r.status != 400 && r.status != 403 && r.status != 409 {
