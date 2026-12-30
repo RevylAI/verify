@@ -286,7 +286,7 @@ async function logoutCommand(): Promise<number> {
     if (login.api_key && login.api_key_id) {
       let status: number | string;
       try {
-        status = (await new RevylClient({ token: login.api_key, organizationId: null }).send('POST', '/api/v1/entity/users/revoke_cli_api_key', { body: { api_key_id: login.api_key_id }, retry: false, timeoutMs: 15_000 })).status;
+        status = (await new RevylClient({ token: login.api_key, backendUrl: login.origin, organizationId: null }).send('POST', '/api/v1/entity/users/revoke_cli_api_key', { body: { api_key_id: login.api_key_id }, retry: false, timeoutMs: 15_000 })).status;
       } catch (error) {
         status = errorMessage(error);
       }

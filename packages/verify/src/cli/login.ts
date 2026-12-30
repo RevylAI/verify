@@ -66,6 +66,7 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
         ...(who.org_name ? { org_name: who.org_name } : {}),
         ...(who.organization_pinned ? { organization_pinned: true } : {}),
         ...(who.user_id || optionalString(credential, 'user_id') ? { user_id: who.user_id || optionalString(credential, 'user_id') } : {}),
+        origin: backendUrl,
         ...(process.env.REVYL_API_KEY?.trim() ? { local_auth_override: true } : {}),
       };
       const others = loginsKeptBeside(stored, await readStoredCredentials(revylCredentialsPath()));

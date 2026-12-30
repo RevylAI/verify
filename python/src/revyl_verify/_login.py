@@ -155,6 +155,7 @@ def _approve(backend: str, viewer: str, deadline: Deadline) -> str:
             value = _optional(who, field) or _optional(credential, field)
             if value:
                 stored[field] = value
+        stored["origin"] = backend
         if who.get("organization_pinned") is True:
             stored["organization_pinned"] = True
         others = _logins_kept_beside(stored, read_stored_credentials())

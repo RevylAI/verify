@@ -24,6 +24,8 @@ export interface StoredRevylLogin {
   org_name?: string;
   /** Whether the login works only in org_id. */
   organization_pinned?: boolean;
+  /** The origin of the backend that issued the login. */
+  origin?: string;
   local_auth_override?: boolean;
 }
 
