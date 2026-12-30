@@ -269,7 +269,7 @@ func openStart(callerCtx context.Context, c *client, viewer string, target Targe
 
 var (
 	webAppsMu sync.Mutex
-	webApps   = map[[4]string]string{}
+	webApps   = map[[5]string]string{}
 )
 
 // webAppID returns the target's AppID, or the Revyl web app for its URL's origin, found or created once per process and
@@ -301,7 +301,7 @@ func (c *client) webAppID(ctx context.Context, t Target, log func(string)) (stri
 		}
 	}
 	appName := trimAppName(t.AppName)
-	key := [4]string{c.base, c.token, host, appName}
+	key := [5]string{c.base, c.token, c.organizationID, host, appName}
 	webAppsMu.Lock()
 	id, ok := webApps[key]
 	webAppsMu.Unlock()

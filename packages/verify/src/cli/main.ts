@@ -2,9 +2,9 @@
 import { rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { DEFAULT_BACKEND_URL, RevylClient } from '../api/client.js';
+import { DEFAULT_BACKEND_URL, RevylClient, isOrganizationRefusal } from '../api/client.js';
 import type { Platform } from '../api/types.js';
-import { missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath } from '../auth.js';
+import { missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath, storedLogins } from '../auth.js';
 import { VerifyError, errorMessage, isVerifyError } from '../errors.js';
 import { report, type SessionReport } from '../report.js';
 import { PACKAGE_NAME, VERSION } from '../version.js';
@@ -203,7 +203,7 @@ async function signInAndCheck(interactive: boolean): Promise<number> {
   try {
     return await whoamiCommand();
   } catch (error) {
-    if (!interactive || !isVerifyError(error) || error.code !== 'AUTH_REJECTED') throw error;
+    if (!interactive || !isVerifyError(error) || error.code !== 'AUTH_REJECTED' || isOrganizationRefusal(error)) throw error;
     await signIn({ force: true });
     return whoamiCommand();
   }
@@ -228,7 +228,7 @@ async function askInitQuestions(appId: string | undefined, url: string | undefin
 async function whoamiCommand(): Promise<number> {
   const credentials = await resolveCredentials();
   if (!credentials) throw new VerifyError('AUTH_MISSING', missingCredentialsMessage());
-  const client = new RevylClient({ token: credentials.token });
+  const client = new RevylClient({ token: credentials.token, organizationId: credentials.organizationId });
   const who = await client.whoAmI();
   const name = who.email ?? who.user_id ?? 'an unnamed user';
   const org = who.org_name ?? who.org_id;
@@ -278,26 +278,32 @@ async function logoutCommand(): Promise<number> {
     process.stdout.write(`No saved Revyl login on this computer.\n${envNote}`);
     return 0;
   }
-  let keyNote = '';
-  if (stored.api_key && stored.api_key_id) {
-    let status: number | string;
-    try {
-      status = (await new RevylClient({ token: stored.api_key }).send('POST', '/api/v1/entity/users/revoke_cli_api_key', { body: { api_key_id: stored.api_key_id }, retry: false, timeoutMs: 15_000 })).status;
-    } catch (error) {
-      status = errorMessage(error);
+  const logins = storedLogins(stored);
+  const notes: string[] = [];
+  const failures: string[] = [];
+  for (const login of logins) {
+    const whose = logins.length > 1 && login.org_name ? ` for ${login.org_name}` : '';
+    if (login.api_key && login.api_key_id) {
+      let status: number | string;
+      try {
+        status = (await new RevylClient({ token: login.api_key, backendUrl: login.origin, organizationId: null }).send('POST', '/api/v1/entity/users/revoke_cli_api_key', { body: { api_key_id: login.api_key_id }, retry: false, timeoutMs: 15_000 })).status;
+      } catch (error) {
+        status = errorMessage(error);
+      }
+      if (status === 401 || status === 404) notes.push(` Its API key${whose} was already revoked or deleted in Revyl.`);
+      else if (typeof status === 'number' && status >= 200 && status < 300) notes.push(` Revoked its API key${whose} in Revyl, so the key no longer works anywhere.`);
+      else failures.push(`Revyl didn't revoke this login's API key${whose} (${typeof status === 'number' ? `HTTP ${status}` : status}), so the key still works and nothing was removed.`);
+    } else if (login.api_key) {
+      notes.push(` The API key it held${whose} didn't come from a browser sign-in here, so it still works until you delete it in Revyl (Settings → API keys).`);
     }
-    if (status === 401 || status === 404) keyNote = ' Its API key was already revoked or deleted in Revyl.';
-    else if (typeof status === 'number' && status >= 200 && status < 300) keyNote = ' Revoked its API key in Revyl, so the key no longer works anywhere.';
-    else {
-      throw new VerifyError('API_ERROR', `Revyl didn't revoke this login's API key (${typeof status === 'number' ? `HTTP ${status}` : status}), so the key still works and nothing was removed. Run npx ${PACKAGE_NAME} logout again, or delete the key in Revyl (Settings → API keys) and then remove ${path}.`);
-    }
-  } else if (stored.api_key) {
-    keyNote = " The API key it held didn't come from a browser sign-in here, so it still works until you delete it in Revyl (Settings → API keys).";
+  }
+  if (failures.length > 0) {
+    throw new VerifyError('API_ERROR', `${failures.join(' ')} Run npx ${PACKAGE_NAME} logout again, or delete the key in Revyl (Settings → API keys) and then remove ${path}.`);
   }
   await rm(path, { force: true }).catch((error: unknown) => {
     throw new VerifyError('AUTH_MISSING', `Could not remove ${path}: ${errorMessage(error)}`);
   });
-  process.stdout.write(`Signed out: removed ${path}, which the Revyl CLI shares.${keyNote}\n${envNote}`);
+  process.stdout.write(`Signed out: removed ${path}, which the Revyl CLI shares.${notes.join('')}\n${envNote}`);
   return 0;
 }
 

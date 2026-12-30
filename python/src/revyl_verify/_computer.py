@@ -58,6 +58,7 @@ from ._transport import (
     decode_bytes,
     edge_blocked_error,
     exchange,
+    is_organization_refusal,
     mac_upgrade_message,
     obj,
     refusal_reason,
@@ -683,6 +684,8 @@ class ComputerSession(Session):
                     retry=method == "GET" and suffix != "/screen/screenshot",
                 )
             except VerifyError as error:
+                if is_organization_refusal(error):
+                    raise
                 if suffix == "/screen/actions":
                     raise VerifyError(
                         "ACTION_UNCERTAIN",

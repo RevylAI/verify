@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appUrl, CLIENT_HEADER_VALUE, RevylClient } from '../api/client.js';
-import { missingCredentialsMessage, resolveCredentials, type Credentials } from '../auth.js';
+import { loginsKeptBeside, missingCredentialsMessage, readStoredCredentials, resolveCredentials, revylCredentialsPath, type Credentials } from '../auth.js';
 import { isVerifyError, VerifyError } from '../errors.js';
 import { writePrivateState } from '../private-state.js';
 
@@ -15,7 +15,7 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
   const existing = options.force ? undefined : await resolveCredentials();
   if (existing) return existing;
   if (!process.stdin.isTTY || !process.stderr.isTTY || process.env.CI) throw new VerifyError('AUTH_MISSING', `${missingCredentialsMessage(options)} Set the REVYL_API_KEY secret for non-interactive runs.`);
-  const backendUrl = new RevylClient({ token: '', backendUrl: options.backendUrl }).backendUrl;
+  const backendUrl = new RevylClient({ token: '', backendUrl: options.backendUrl, organizationId: null }).backendUrl;
   const viewerOrigin = new URL(appUrl(options.appUrl, backendUrl)).origin;
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -48,11 +48,11 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
       if (credential.state === 'denied') throw new VerifyError('AUTH_REJECTED', 'The Revyl login request was denied. Run your script again to sign in, or run npx @revyl/verify login.');
       if (credential.state !== 'approved') throw invalidResponse();
       const token = requiredString(credential, 'api_key_token');
-      const who = await new RevylClient({ token, backendUrl }).whoAmI();
+      const who = await new RevylClient({ token, backendUrl, organizationId: null }).whoAmI();
       const concurrent = await resolveCredentials();
       if (concurrent) {
         try {
-          await new RevylClient({ token: concurrent.token, backendUrl }).whoAmI();
+          await new RevylClient({ token: concurrent.token, backendUrl, organizationId: null }).whoAmI();
           return concurrent;
         } catch (error) {
           if (!isVerifyError(error) || error.code !== 'AUTH_REJECTED') throw error;
@@ -63,10 +63,14 @@ export async function signIn(options: { force?: boolean; backendUrl?: string; ap
         ...(keyId ? { api_key: token, api_key_id: keyId, auth_method: 'browser_api_key' } : { access_token: token, expires_at: tokenExpiry(token), auth_method: 'browser' }),
         ...(who.email || optionalString(credential, 'email') ? { email: who.email || optionalString(credential, 'email') } : {}),
         ...(who.org_id || optionalString(credential, 'org_id') ? { org_id: who.org_id || optionalString(credential, 'org_id') } : {}),
+        ...(who.org_name ? { org_name: who.org_name } : {}),
+        ...(who.organization_pinned ? { organization_pinned: true } : {}),
         ...(who.user_id || optionalString(credential, 'user_id') ? { user_id: who.user_id || optionalString(credential, 'user_id') } : {}),
+        origin: backendUrl,
         ...(process.env.REVYL_API_KEY?.trim() ? { local_auth_override: true } : {}),
       };
-      await writePrivateState('credentials.json', stored);
+      const others = loginsKeptBeside(stored, await readStoredCredentials(revylCredentialsPath()));
+      await writePrivateState('credentials.json', { ...stored, ...(others.length > 0 ? { other_logins: others } : {}) });
       return { token, source: 'revyl-cli-login' };
     }
     throw new VerifyError('AUTH_MISSING', 'The Revyl login request expired. Run your script again to sign in, or run npx @revyl/verify login.');

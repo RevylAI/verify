@@ -8,6 +8,7 @@ import {
   RevylClient,
   apiError,
   edgeBlockedError,
+  isOrganizationRefusal,
   parseJson,
   responseDetail,
   responseErrorCode,
@@ -422,7 +423,10 @@ export class DeviceSession implements Session {
     try {
       session.readySignal.throwIfAborted();
       submitted = true;
-      const response = await client.send('POST', '/api/v1/execution/start_device', { body: request, retry: false, signal: session.readySignal, timeoutMs: 120_000, headers: modelSourceHeader(options.agent) });
+      const response = await client.send('POST', '/api/v1/execution/start_device', { body: request, retry: false, signal: session.readySignal, timeoutMs: 120_000, headers: modelSourceHeader(options.agent) }).catch((error: unknown): never => {
+        refused = isOrganizationRefusal(error);
+        throw error;
+      });
       if (response.status < 200 || response.status >= 300) {
         const reason = responseRefusalReason(response);
         refused = [400, 401, 403, 404, 405, 409, 422, 429].includes(response.status) || (response.status === 503 && reason !== undefined && reason !== 'request_timeout' && reason !== 'protocol_error');

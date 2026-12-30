@@ -71,6 +71,8 @@ Use manual setup when you need to control the package manager or keep the genera
 2. Otherwise, `REVYL_API_KEY`, an API key you create in Revyl's settings.
 3. Otherwise, a usable login in `~/.revyl/credentials.json`, saved by Verify's browser sign-in or the Revyl CLI. Expired access tokens fall back to a stored API key when present.
 
+If you belong to several Revyl organizations, also [choose the one to work in](configuration.md#choose-an-organization).
+
 ```bash
 npx @revyl/verify login          # signs in through your browser; or: export REVYL_API_KEY=...
 npx @revyl/verify whoami         # checks the credentials without starting a session

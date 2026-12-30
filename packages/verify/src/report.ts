@@ -71,7 +71,7 @@ export async function report(sessionId: string, options: ReportOptions = {}): Pr
   }
   appUrl(options.appUrl);
   const credentials = await credentialsForUse(options);
-  const client = new RevylClient({ token: credentials.token, backendUrl: options.backendUrl });
+  const client = new RevylClient({ token: credentials.token, organizationId: credentials.organizationId, backendUrl: options.backendUrl });
   const sessionPath = `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}`;
   const sessionResponse = await client.send('GET', sessionPath);
   if (sessionResponse.status === 404 && !edgeBlockedError(sessionResponse)) {

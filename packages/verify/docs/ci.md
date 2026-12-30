@@ -4,7 +4,7 @@ Verify is a library, so it runs wherever your code runs. Browsers, devices, and 
 
 ## A script in GitHub Actions
 
-Add `REVYL_API_KEY` as a repository secret, then run your script with `node`. Name it `.mts`, as `init` does, so Node runs it as an ES module whatever your `package.json` says. A failed instruction or validation makes the script exit non-zero, which fails the job.
+Add `REVYL_API_KEY` as a repository secret, then run your script with `node`. If you belong to several Revyl organizations, use a key created for one of them, or set `REVYL_ORG_ID` ([choose an organization](configuration.md#choose-an-organization)). Name it `.mts`, as `init` does, so Node runs it as an ES module whatever your `package.json` says. A failed instruction or validation makes the script exit non-zero, which fails the job.
 
 ```yaml
 name: Verify

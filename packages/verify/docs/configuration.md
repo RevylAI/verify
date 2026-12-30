@@ -74,6 +74,17 @@ Computers do not accept `idleTimeoutSeconds`, image, provider, or cwd. The serve
 | Variable | Meaning |
 | --- | --- |
 | `REVYL_API_KEY` | API key. Wins over a stored CLI login unless that login is usable and marked `local_auth_override`. Without an environment key, a usable stored login is used; expired access tokens fall back to a stored API key. |
+| `REVYL_ORG_ID` | The id of the organization to work in, when you belong to several. See [choose an organization](#choose-an-organization). |
+
+## Choose an organization
+
+If you belong to one Revyl organization, skip this. If you belong to several, tell Verify which one to work in, in TypeScript, Python and Go alike:
+
+- Use an API key created for one organization. It works only there, so leave `REVYL_ORG_ID` unset. This suits CI best.
+- Or run `revyl org switch` in the Revyl CLI. Verify follows it when it uses the CLI's saved login; `REVYL_API_KEY` never does. If `revyl auth login --org` asked for one organization and you approved another, Verify sends nothing with that login and throws `AUTH_REJECTED` with reason `organization_required` until you choose one here or with `REVYL_ORG_ID`, unless an earlier choice still stands.
+- Or set `REVYL_ORG_ID` to the organization's id (a UUID, not its name). Verify sends it with every request to Revyl's API, and nowhere else. It wins over the switch. Signing in and out ignores it. The saved login or key in use must work in that organization: with separate saved logins for each, use `revyl org switch`, which also changes the login.
+
+With none of these, Revyl refuses requests that don't say which organization they are for, and Verify throws `AUTH_REJECTED` with reason `organization_required` and a message listing your organizations and their ids. Verify reads the choice when it opens a session, so a session stays in the organization it started in.
 
 ## Command line
 
@@ -98,7 +109,7 @@ npx @revyl/verify --version
 - `init` installs Verify from the project's lockfile when needed and signs in through Revyl's browser approval flow when no credentials are available. Use `--yes` or `--no-install` to control installation. Non-interactive runs do not prompt or open a browser and require `REVYL_API_KEY`.
 - `init` checks the sign-in after it writes the files. If it can't confirm one (no key, a rejected key, or Revyl unreachable), it prints `Could not confirm a Revyl sign-in:` with the reason, makes signing in step 1 under `Next:`, and exits 0: the files are written and need no change, so don't run `init` again. Sign in with `npx @revyl/verify login` or `REVYL_API_KEY`, check it with `whoami`, then run the example.
 - `login` signs in through Revyl's browser approval flow and saves the login to `~/.revyl/credentials.json`, which the Revyl CLI shares. It needs a terminal; in CI, set `REVYL_API_KEY`.
-- `logout` revokes the API key your browser sign-in created, so it stops working everywhere, then deletes `~/.revyl/credentials.json`, which the Revyl CLI shares. It says so: `Revoked its API key in Revyl`. If Revyl can't revoke the key, `logout` exits 1 and removes nothing, so you can run it again; a key that wasn't created by a sign-in here, such as one you saved yourself, keeps working until you delete it in Revyl under Settings → API keys. A `REVYL_API_KEY` in the environment still authenticates after `logout`.
+- `logout` revokes the API key of every login saved there by a browser sign-in, for all your organizations, so they stop working everywhere, then deletes `~/.revyl/credentials.json`, which the Revyl CLI shares. It says so: `Revoked its API key in Revyl`. If Revyl can't revoke one of them, `logout` exits 1 and removes nothing, so you can run it again; a key that wasn't created by a sign-in here, such as one you saved yourself, keeps working until you delete it in Revyl under Settings → API keys. A `REVYL_API_KEY` in the environment still authenticates after `logout`.
 - Browser sign-in (`init`, `login` or a first `open()`) creates an API key named after Verify, the project directory and the day, such as `Verify (shop-app, 2026-11-30)`, so you can find it in Revyl under Settings → API keys.
 - `whoami` prints the Revyl account and organization your credentials belong to.
 - `report <session-id>` reads a finished session from Revyl, including after the script that ran it exited: its status, link and each step's verdict, with the first line of the reasoning or error. `--json` prints the [`SessionReport`](api.md#reportsessionid-options) as JSON. It exits 0 whenever it read the report, whatever the session's outcome, so check the status or the steps' verdicts:

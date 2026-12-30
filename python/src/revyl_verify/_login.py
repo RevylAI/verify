@@ -20,7 +20,9 @@ from ._transport import (
     Json,
     Response,
     VerifyError,
+    login_token,
     obj,
+    read_stored_credentials,
     stored_or_env_token,
 )
 
@@ -149,14 +151,44 @@ def _approve(backend: str, viewer: str, deadline: Deadline) -> str:
             if key_id
             else {"access_token": token, "expires_at": _expiry(token), "auth_method": "browser"}
         )
-        for field in ("email", "org_id", "user_id"):
+        for field in ("email", "org_id", "org_name", "user_id"):
             value = _optional(who, field) or _optional(credential, field)
             if value:
                 stored[field] = value
+        stored["origin"] = backend
+        if who.get("organization_pinned") is True:
+            stored["organization_pinned"] = True
+        others = _logins_kept_beside(stored, read_stored_credentials())
+        if others:
+            stored["other_logins"] = others
         if os.environ.get("REVYL_API_KEY", "").strip():
             stored["local_auth_override"] = True
         _write_private_state("credentials.json", stored)
         return token
+
+
+def _logins_kept_beside(login: dict[str, Json], stored: dict[str, Json]) -> list[Json]:
+    """The saved logins that signing in as login leaves in use, as the Revyl CLI keeps them: not
+    another person's active login, nor one login replaces, whose key Revyl revokes."""
+
+    def pin(of: dict[str, Json]) -> Json:
+        return of.get("org_id") if of.get("organization_pinned") is True else None
+
+    others = stored.get("other_logins")
+    logins = [stored, *map(obj, others if isinstance(others, list) else [])]
+    kept: list[Json] = []
+    for index, old in enumerate(logins):
+        same_person = old.get("user_id") == login.get("user_id")
+        replaced = same_person and pin(old) in (pin(login), login.get("org_id"))
+        if login_token(old) and (index > 0 or same_person) and not replaced:
+            dropped = (
+                "other_logins",
+                "switched_organization",
+                "requested_organization",
+                "local_auth_override",
+            )
+            kept.append({key: value for key, value in old.items() if key not in dropped})
+    return kept
 
 
 def _open_browser(url: str) -> None:
