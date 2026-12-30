@@ -12,6 +12,7 @@ import { SKILL_DIRECTORIES, SKILL_NAME, setUpAgents } from './agents.js';
 import { existingInitFiles, initProject, validateInitAnswers, type InitAnswers } from './init.js';
 import { installVerify, packageHasVerify } from './install.js';
 import { signIn } from './login.js';
+import { CHATGPT_USAGE, chatgptCommand } from './chatgpt.js';
 
 const INIT_USAGE = `npx ${PACKAGE_NAME} init [--platform ios|android|web|mac] [--app-id <id>] [--url <https-url>] [--force] [--yes] [--no-install] [--no-config] [--no-agents-md] [--no-skill]`;
 const DOCS = `https://github.com/RevylAI/verify/tree/v${VERSION}/packages/verify/docs`;
@@ -27,6 +28,8 @@ Usage
       Revoke the API key your browser sign-in created and remove the saved login from this computer
   npx ${PACKAGE_NAME} whoami
       Check which Revyl account your credentials belong to
+  ${CHATGPT_USAGE}
+      Run your own-model steps on your ChatGPT plan: sign in, sign out, or check the sign-in and models
   npx ${PACKAGE_NAME} report <session-id> [--json]
       Print a session's status, link and steps, also after the script that ran it exited.
       Exits 0 whenever the report was read, whatever the session's outcome.
@@ -97,6 +100,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'report':
       return reportCommand(rest);
+    case 'chatgpt':
+      return chatgptCommand(rest);
     default:
       process.stderr.write(`Unknown command: ${command}\n\n${HELP}`);
       return 2;

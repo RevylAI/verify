@@ -13,6 +13,7 @@ These files ship inside the npm package at `node_modules/@revyl/verify/docs/`, s
 | [computers.md](computers.md) | Open a Mac computer for commands, files, processes, screenshots, clicks and keys on its screen, and optional recording metadata |
 | [ci.md](ci.md) | Call Verify from CI or from a test runner you already use |
 | [own-model.md](own-model.md) | Run instructions and validations on your own model, such as Claude, GPT or a local model |
+| [chatgpt.md](chatgpt.md) | Sign in with ChatGPT and run instructions and validations on your ChatGPT plan, with no API key |
 | [errors.md](errors.md) | Understand an error code and fix it, or troubleshoot a common problem |
 | [agents.md](agents.md) | Use Verify as a coding agent |
 | [guides/check-an-ios-change.md](guides/check-an-ios-change.md) | Have a coding agent check its iOS change on a cloud simulator and share the live link |
